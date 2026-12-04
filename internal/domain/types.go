@@ -84,7 +84,7 @@ type TrackedRepo struct {
 	IsPrivate           bool                   `json:"is_private"`
 	GroupID             string                 `json:"group"`
 	Priority            Priority               `json:"priority"`
-	Origin              RepoOrigin             `json:"source"`
+	Origin              RepoOrigin             `json:"origin"`
 	TrackMode           TrackMode              `json:"track_mode"`
 	IncludePrereleases  bool                   `json:"include_prereleases"`
 	BranchOverride      string                 `json:"branch_override,omitempty"`

@@ -33,6 +33,41 @@ var (
 	reWhitespace    = regexp.MustCompile(`\s+`)
 )
 
+func releaseToUpdate(r FetchedRelease) Update {
+	ts := r.PublishedAt
+	if ts.IsZero() {
+		ts = r.CreatedAt
+	}
+	title := strings.TrimSpace(r.Name)
+	if title == "" {
+		title = r.TagName
+	}
+	return Update{
+		Kind:         KindRelease,
+		Label:        r.TagName,
+		Title:        title,
+		Summary:      SummarizeMarkdown(r.Body, DefaultSummaryMaxRunes),
+		Body:         r.Body,
+		PublishedAt:  ts.UTC(),
+		URL:          r.URL,
+		IsPrerelease: r.IsPrerelease,
+	}
+}
+
+func tagToUpdate(t FetchedTag) Update {
+	title := FirstLine(t.Message)
+	if title == "" {
+		title = t.Name
+	}
+	return Update{
+		Kind:        KindTag,
+		Label:       t.Name,
+		Title:       title,
+		PublishedAt: t.CommittedAt.UTC(),
+		URL:         t.URL,
+	}
+}
+
 // ResolveTrackMode selects the Latest Update for a repo according to its Track Mode and pre-release policy.
 func ResolveTrackMode(mode TrackMode, includePrereleases bool, releases []FetchedRelease, tags []FetchedTag, commit *FetchedCommit) *Update {
 	if mode == "" {
@@ -41,30 +76,11 @@ func ResolveTrackMode(mode TrackMode, includePrereleases bool, releases []Fetche
 
 	pickRelease := func() *Update {
 		for _, r := range releases {
-			if r.IsDraft {
+			if r.IsDraft || (r.IsPrerelease && !includePrereleases) {
 				continue
 			}
-			if r.IsPrerelease && !includePrereleases {
-				continue
-			}
-			ts := r.PublishedAt
-			if ts.IsZero() {
-				ts = r.CreatedAt
-			}
-			title := strings.TrimSpace(r.Name)
-			if title == "" {
-				title = r.TagName
-			}
-			return &Update{
-				Kind:         KindRelease,
-				Label:        r.TagName,
-				Title:        title,
-				Summary:      SummarizeMarkdown(r.Body, DefaultSummaryMaxRunes),
-				Body:         r.Body,
-				PublishedAt:  ts.UTC(),
-				URL:          r.URL,
-				IsPrerelease: r.IsPrerelease,
-			}
+			u := releaseToUpdate(r)
+			return &u
 		}
 		return nil
 	}
@@ -73,18 +89,8 @@ func ResolveTrackMode(mode TrackMode, includePrereleases bool, releases []Fetche
 		if len(tags) == 0 {
 			return nil
 		}
-		t := tags[0]
-		title := FirstLine(t.Message)
-		if title == "" {
-			title = t.Name
-		}
-		return &Update{
-			Kind:        KindTag,
-			Label:       t.Name,
-			Title:       title,
-			PublishedAt: t.CommittedAt.UTC(),
-			URL:         t.URL,
-		}
+		u := tagToUpdate(tags[0])
+		return &u
 	}
 
 	pickCommit := func() *Update {
@@ -133,41 +139,26 @@ func CollectHistoryUpdates(mode TrackMode, includePrereleases bool, releases []F
 		out = append(out, *latest)
 	}
 
+	hasQualifyingReleases := false
 	if mode == TrackAuto || mode == TrackRelease {
 		for _, r := range releases {
-			if len(out) >= limit {
-				break
-			}
 			if r.IsDraft || (r.IsPrerelease && !includePrereleases) {
 				continue
+			}
+			hasQualifyingReleases = true
+			if len(out) >= limit {
+				break
 			}
 			key := string(KindRelease) + ":" + r.TagName
 			if _, ok := seen[key]; ok {
 				continue
 			}
 			seen[key] = struct{}{}
-			ts := r.PublishedAt
-			if ts.IsZero() {
-				ts = r.CreatedAt
-			}
-			title := strings.TrimSpace(r.Name)
-			if title == "" {
-				title = r.TagName
-			}
-			out = append(out, Update{
-				Kind:         KindRelease,
-				Label:        r.TagName,
-				Title:        title,
-				Summary:      SummarizeMarkdown(r.Body, DefaultSummaryMaxRunes),
-				Body:         r.Body,
-				PublishedAt:  ts.UTC(),
-				URL:          r.URL,
-				IsPrerelease: r.IsPrerelease,
-			})
+			out = append(out, releaseToUpdate(r))
 		}
 	}
 
-	if mode == TrackTag || (mode == TrackAuto && len(out) == 0) {
+	if mode == TrackTag || (mode == TrackAuto && !hasQualifyingReleases) {
 		for _, t := range tags {
 			if len(out) >= limit {
 				break
@@ -177,17 +168,7 @@ func CollectHistoryUpdates(mode TrackMode, includePrereleases bool, releases []F
 				continue
 			}
 			seen[key] = struct{}{}
-			title := FirstLine(t.Message)
-			if title == "" {
-				title = t.Name
-			}
-			out = append(out, Update{
-				Kind:        KindTag,
-				Label:       t.Name,
-				Title:       title,
-				PublishedAt: t.CommittedAt.UTC(),
-				URL:         t.URL,
-			})
+			out = append(out, tagToUpdate(t))
 		}
 	}
 

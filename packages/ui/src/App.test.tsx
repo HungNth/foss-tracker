@@ -41,7 +41,7 @@ function recomputeStats(feed: FeedResponse): FeedResponse {
   const byKind: Record<string, number> = { release: 0, tag: 0, commit: 0 };
 
   for (const r of feed.repos) {
-    if (r.archived && r.source === "starred") {
+    if (r.archived && r.origin === "starred") {
       archivedHidden++;
     }
     visible++;
@@ -161,7 +161,7 @@ export function createTestAdapter(initial: FeedResponse = KNOWN_TOTALS_FEED): {
         is_private: false,
         group: input.group,
         priority: input.priority,
-        source: "custom",
+        origin: "custom",
         track_mode: input.track_mode,
         include_prereleases: input.include_prereleases,
         branch_override: input.branch_override,
@@ -178,7 +178,7 @@ export function createTestAdapter(initial: FeedResponse = KNOWN_TOTALS_FEED): {
       const repo = state.feed.repos.find((r) => r.id === repoId);
       if (!repo) throw new Error("Not found");
       Object.assign(repo, patch);
-      if (repo.source === "starred") repo.source = "custom+starred";
+      if (repo.origin === "starred") repo.origin = "custom+starred";
       return repo;
     },
     async deleteRepo(repoId) {
@@ -440,14 +440,50 @@ describe("Ticket 08: Detail Drawer XSS Sanitization, Inline Editing, Settings & 
     await user.click(within(addDialog).getByRole("button", { name: "Add repository" }));
     await waitFor(() => expect(screen.getByText("BurntSushi/ripgrep")).toBeInTheDocument());
 
-    // 4. Manage Groups modal
+    // 4. Manage Groups modal (create, rename, recolor)
     const sidebar = screen.getByRole("complementary", { name: "Feed navigation" });
     await user.click(within(sidebar).getByRole("button", { name: "Edit" }));
     const groupDialog = await screen.findByRole("dialog", { name: "Manage Groups" });
     await user.type(within(groupDialog).getByPlaceholderText(/Slug/i), "sec");
     await user.type(within(groupDialog).getByPlaceholderText(/Display name/i), "Security");
     await user.click(within(groupDialog).getByRole("button", { name: "Add group" }));
-    await waitFor(() => expect(within(groupDialog).getByText("Security")).toBeInTheDocument());
+    await waitFor(() => expect(within(groupDialog).getByLabelText("Name for sec")).toHaveValue("Security"));
+
+    const secNameInput = within(groupDialog).getByLabelText("Name for sec");
+    await user.clear(secNameInput);
+    await user.type(secNameInput, "SecOps");
+    await user.click(within(groupDialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(within(groupDialog).getByLabelText("Name for sec")).toHaveValue("SecOps"));
+  });
+
+  it("keeps Extension Connection settings editable even when server is offline", async () => {
+    const user = userEvent.setup();
+    const { adapter } = createTestAdapter();
+    adapter.kind = "extension";
+    adapter.fetchSettings = vi.fn().mockRejectedValue(new Error("Offline"));
+    adapter.fetchExcluded = vi.fn().mockRejectedValue(new Error("Offline"));
+    const saveExt = vi.fn().mockResolvedValue(undefined);
+    adapter.getExtensionSettings = vi.fn().mockResolvedValue({
+      serverUrl: "http://localhost:8080",
+      apiToken: "",
+      refreshMinutes: 60,
+    });
+    adapter.saveExtensionSettings = saveExt;
+
+    render(<App adapter={adapter} now={FIXTURE_NOW} />);
+    await user.click(await screen.findByRole("button", { name: "Settings" }));
+    const settingsDialog = await screen.findByRole("dialog", { name: "Settings" });
+    const serverInput = await within(settingsDialog).findByLabelText("Server URL");
+    await user.clear(serverInput);
+    await user.type(serverInput, "https://my-tracker.example.com");
+    await user.click(within(settingsDialog).getByRole("button", { name: "Save connection" }));
+    await waitFor(() =>
+      expect(saveExt).toHaveBeenCalledWith({
+        serverUrl: "https://my-tracker.example.com",
+        apiToken: "",
+        refreshMinutes: 60,
+      })
+    );
   });
 
   it("renders Login screen when AUTH_TOKEN is enabled and supports sign in and sign out", async () => {

@@ -12,6 +12,7 @@ export const REFRESH_ALARM_NAME = "foss-tracker-refresh";
 
 export interface RefreshOutcome {
   status: "updated" | "not_modified" | "error";
+  feed?: FeedResponse;
   error?: string;
 }
 
@@ -39,7 +40,12 @@ export async function refreshCachedFeed(
       if (local.last_fetch_error) {
         await writeLocalSnapshot(storage, { last_fetch_error: "" });
       }
-      return { status: "not_modified" };
+      return { status: "not_modified", feed: local.cached_feed };
+    }
+    if (resp.status === 401) {
+      const msg = "Unauthorized: verify API token in Settings";
+      await writeLocalSnapshot(storage, { last_fetch_error: msg });
+      return { status: "error", error: msg };
     }
     if (!resp.ok) {
       const msg = `Server returned HTTP ${resp.status}`;
@@ -53,7 +59,7 @@ export async function refreshCachedFeed(
       cached_etag: etag,
       last_fetch_error: "",
     });
-    return { status: "updated" };
+    return { status: "updated", feed };
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Network error";
     await writeLocalSnapshot(storage, { last_fetch_error: msg });

@@ -13,7 +13,7 @@ import type {
   TrackedRepo,
   Update,
 } from "@foss-tracker/ui";
-import { ensureRefreshAlarm } from "./background";
+import { ensureRefreshAlarm, refreshCachedFeed } from "./background";
 import {
   defaultChromeStorage,
   readLocalSnapshot,
@@ -67,10 +67,23 @@ export function createExtensionAdapter(deps: ExtensionAdapterDeps = {}): Runtime
     return (await resp.text()) as unknown as T;
   }
 
-  async function updateCachedFeed(mutator: (feed: FeedResponse) => FeedResponse): Promise<void> {
+  async function withOptimisticFeedUpdate<T>(
+    mutator: (feed: FeedResponse) => FeedResponse,
+    action: () => Promise<T>
+  ): Promise<T> {
     const snap = await readLocalSnapshot(storage);
-    if (!snap.cached_feed) return;
-    await writeLocalSnapshot(storage, { cached_feed: mutator(snap.cached_feed) });
+    const prevFeed = snap.cached_feed;
+    if (prevFeed) {
+      await writeLocalSnapshot(storage, { cached_feed: mutator(prevFeed) });
+    }
+    try {
+      return await action();
+    } catch (err) {
+      if (prevFeed) {
+        await writeLocalSnapshot(storage, { cached_feed: prevFeed });
+      }
+      throw new Error(`Offline or sync failed: ${err instanceof Error ? err.message : "unknown error"}`);
+    }
   }
 
   return {
@@ -83,36 +96,19 @@ export function createExtensionAdapter(deps: ExtensionAdapterDeps = {}): Runtime
       };
     },
     async fetchFeed(includeArchivedStars = false) {
-      const cfg = await readSyncSettings(storage);
+      if (includeArchivedStars) {
+        return request<FeedResponse>("/api/feed?archived=all");
+      }
+      const outcome = await refreshCachedFeed(storage, fetchFn);
+      if (outcome.status === "error") {
+        throw new Error(outcome.error ?? "Failed to fetch feed");
+      }
+      if (outcome.feed) {
+        return outcome.feed;
+      }
       const local = await readLocalSnapshot(storage);
-      const suffix = includeArchivedStars ? "?archived=all" : "";
-      const headers: Record<string, string> = {};
-      if (cfg.apiToken) {
-        headers.Authorization = `Bearer ${cfg.apiToken}`;
-      }
-      if (!includeArchivedStars && local.cached_etag) {
-        headers["If-None-Match"] = local.cached_etag;
-      }
-      const resp = await fetchFn(`${cfg.serverUrl}/api/feed${suffix}`, { headers });
-      if (resp.status === 304 && local.cached_feed) {
-        return local.cached_feed;
-      }
-      if (resp.status === 401) {
-        throw new Error("Unauthorized: verify API token in Settings");
-      }
-      if (!resp.ok) {
-        throw new Error(`HTTP ${resp.status}`);
-      }
-      const feed = (await resp.json()) as FeedResponse;
-      if (!includeArchivedStars) {
-        const etag = resp.headers.get("ETag") ?? "";
-        await writeLocalSnapshot(storage, {
-          cached_feed: feed,
-          cached_etag: etag,
-          last_fetch_error: "",
-        });
-      }
-      return feed;
+      if (local.cached_feed) return local.cached_feed;
+      return request<FeedResponse>("/api/feed");
     },
     async fetchUpdates(repoId) {
       const res = await request<{ updates: Update[] }>(`/api/repos/${repoId}/updates`);
@@ -124,50 +120,37 @@ export function createExtensionAdapter(deps: ExtensionAdapterDeps = {}): Runtime
     refreshRepo(repoId) {
       return request<TrackedRepo>(`/api/repos/${repoId}/refresh`, { method: "POST" });
     },
-    async markSeen(repoId) {
-      const snap = await readLocalSnapshot(storage);
-      const prevFeed = snap.cached_feed;
-      // Optimistically update local cache immediately
-      await updateCachedFeed((feed) => ({
-        ...feed,
-        repos: feed.repos.map((r) =>
-          r.id === repoId ? { ...r, unread: false, seen_label: r.latest?.label ?? r.seen_label } : r
-        ),
-      }));
-      try {
-        return await request<TrackedRepo>(`/api/repos/${repoId}/seen`, { method: "POST" });
-      } catch (err) {
-        if (prevFeed) {
-          await writeLocalSnapshot(storage, { cached_feed: prevFeed });
-        }
-        throw new Error(`Offline or sync failed: ${err instanceof Error ? err.message : "unknown error"}`);
-      }
+    markSeen(repoId) {
+      return withOptimisticFeedUpdate(
+        (feed) => ({
+          ...feed,
+          repos: feed.repos.map((r) =>
+            r.id === repoId ? { ...r, unread: false, seen_label: r.latest?.label ?? r.seen_label } : r
+          ),
+        }),
+        () => request<TrackedRepo>(`/api/repos/${repoId}/seen`, { method: "POST" })
+      );
     },
     async bulkMarkSeen(input: BulkSeenInput) {
-      const snap = await readLocalSnapshot(storage);
-      const prevFeed = snap.cached_feed;
-      await updateCachedFeed((feed) => ({
-        ...feed,
-        repos: feed.repos.map((r) => {
-          const match =
-            input.all ||
-            (input.group && r.group === input.group) ||
-            (input.repo_ids && input.repo_ids.includes(r.id));
-          return match ? { ...r, unread: false, seen_label: r.latest?.label ?? r.seen_label } : r;
+      return withOptimisticFeedUpdate(
+        (feed) => ({
+          ...feed,
+          repos: feed.repos.map((r) => {
+            const match =
+              input.all ||
+              (input.group && r.group === input.group) ||
+              (input.repo_ids && input.repo_ids.includes(r.id));
+            return match ? { ...r, unread: false, seen_label: r.latest?.label ?? r.seen_label } : r;
+          }),
         }),
-      }));
-      try {
-        const res = await request<{ marked_count: number }>("/api/seen/bulk", {
-          method: "POST",
-          body: JSON.stringify(input),
-        });
-        return res.marked_count;
-      } catch (err) {
-        if (prevFeed) {
-          await writeLocalSnapshot(storage, { cached_feed: prevFeed });
+        async () => {
+          const res = await request<{ marked_count: number }>("/api/seen/bulk", {
+            method: "POST",
+            body: JSON.stringify(input),
+          });
+          return res.marked_count;
         }
-        throw new Error(`Offline or sync failed: ${err instanceof Error ? err.message : "unknown error"}`);
-      }
+      );
     },
     createRepo(input: CreateRepoInput) {
       return request<TrackedRepo>("/api/repos", { method: "POST", body: JSON.stringify(input) });

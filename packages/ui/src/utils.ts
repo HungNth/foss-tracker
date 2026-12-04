@@ -80,7 +80,7 @@ export function filterAndSortRepos(
   else if (filter.timeframe === "30d") cutoffMs = now.getTime() - 30 * 24 * 3600 * 1000;
 
   const list = feed.repos.filter((r) => {
-    if (!filter.showArchivedStars && r.archived && r.source === "starred") {
+    if (!filter.showArchivedStars && r.archived && r.origin === "starred") {
       return false;
     }
     if (filter.sidebarView === "unread" && !r.unread) return false;

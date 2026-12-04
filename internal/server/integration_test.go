@@ -228,6 +228,14 @@ func TestTicket01_TrackModesStaleReleaseSummaryAndETag(t *testing.T) {
 						"commitUrl":     "https://github.com/owner/only-pre-and-tag/commit/1112223",
 					},
 				},
+				{
+					"name": "v0.7.0",
+					"target": map[string]any{
+						"abbreviatedOid": "0001112", "messageHeadline": "Release tag 0.7.0",
+						"committedDate": now.Add(-12 * 24 * time.Hour).Format(time.RFC3339),
+						"commitUrl":     "https://github.com/owner/only-pre-and-tag/commit/0001112",
+					},
+				},
 			},
 		},
 		"defaultBranchRef": map[string]any{
@@ -389,6 +397,18 @@ func TestTicket01_TrackModesStaleReleaseSummaryAndETag(t *testing.T) {
 	}
 	if r2.StaleRelease {
 		t.Fatal("expected stale_release = false for 4d commit gap")
+	}
+	r2UpResp, err := http.Get(fmt.Sprintf("%s/api/repos/%d/updates", apiSrv.URL, r2.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r2Up struct {
+		Updates []domain.Update `json:"updates"`
+	}
+	_ = json.NewDecoder(r2UpResp.Body).Decode(&r2Up)
+	r2UpResp.Body.Close()
+	if len(r2Up.Updates) != 2 || r2Up.Updates[0].Label != "v0.8.0" || r2Up.Updates[1].Label != "v0.7.0" {
+		t.Fatalf("expected 2 tag updates in history on auto tag fallback, got %+v", r2Up.Updates)
 	}
 
 	r3 := byName["owner/commit-only"]

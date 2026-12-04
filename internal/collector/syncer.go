@@ -69,11 +69,10 @@ func (s *Syncer) StartScheduler(ctx context.Context) {
 	}()
 }
 
-// MaybeStartInitialSync triggers a non-blocking initial Sync Run when the database has no Tracked Repos yet
-// and a GitHub token (or custom GraphQL endpoint) is configured.
+// MaybeStartInitialSync triggers a non-blocking initial Sync Run on first boot before any Sync Run exists.
 func (s *Syncer) MaybeStartInitialSync(ctx context.Context) {
-	count, err := s.store.CountTrackedRepos()
-	if err != nil || count > 0 {
+	lastRun, err := s.store.LatestSyncRun()
+	if err != nil || lastRun != nil {
 		return
 	}
 	if s.client.token == "" && s.client.endpoint == DefaultGitHubGraphQLURL {

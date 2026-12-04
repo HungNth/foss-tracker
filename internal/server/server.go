@@ -73,7 +73,6 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/excluded", s.handleListExcluded)
 	s.mux.HandleFunc("POST /api/excluded", s.handleAddExcluded)
 	s.mux.HandleFunc("DELETE /api/excluded", s.handleDeleteExcluded)
-	s.mux.HandleFunc("DELETE /api/excluded/{owner}/{name}", s.handleDeleteExcludedPath)
 	s.mux.HandleFunc("GET /api/settings", s.handleGetSettings)
 	s.mux.HandleFunc("PATCH /api/settings", s.handlePatchSettings)
 	s.mux.HandleFunc("POST /api/config/import", s.handleConfigImport)
@@ -121,13 +120,6 @@ func (s *Server) handleGetFeed(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePostSync(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Query().Get("async") == "true" {
-		go func() {
-			_, _ = s.syncer.TriggerSync(r.Context(), "manual")
-		}()
-		writeJSON(w, http.StatusAccepted, map[string]string{"status": "started"})
-		return
-	}
 	run, err := s.syncer.TriggerSync(r.Context(), "manual")
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -260,15 +252,6 @@ func (s *Server) handleDeleteExcluded(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "full_name query parameter required")
 		return
 	}
-	if err := s.store.RemoveExcludedRepo(fullName); err != nil {
-		mapStoreError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "removed"})
-}
-
-func (s *Server) handleDeleteExcludedPath(w http.ResponseWriter, r *http.Request) {
-	fullName := r.PathValue("owner") + "/" + r.PathValue("name")
 	if err := s.store.RemoveExcludedRepo(fullName); err != nil {
 		mapStoreError(w, err)
 		return
@@ -424,7 +407,6 @@ func (s *Server) handleDeleteGroup(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleCreateRepo(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Repo               string           `json:"repo"`
-		FullName           string           `json:"full_name"`
 		GroupID            string           `json:"group"`
 		Priority           domain.Priority  `json:"priority"`
 		TrackMode          domain.TrackMode `json:"track_mode"`
@@ -437,12 +419,8 @@ func (s *Server) handleCreateRepo(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	name := body.FullName
-	if name == "" {
-		name = body.Repo
-	}
 	created, err := s.store.UpsertCustomRepo(store.CreateRepoInput{
-		FullName:           name,
+		FullName:           body.Repo,
 		GroupID:            body.GroupID,
 		Priority:           body.Priority,
 		TrackMode:          body.TrackMode,

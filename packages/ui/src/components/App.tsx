@@ -12,22 +12,6 @@ import { Sidebar } from "./Sidebar";
 export interface AppProps {
   adapter: RuntimeAdapter;
   now?: Date;
-  onOpenRepoDetail?: (repo: TrackedRepo) => void;
-  onOpenAddRepo?: () => void;
-  onOpenManageGroups?: () => void;
-  onOpenSettings?: () => void;
-  renderOverlays?: (ctx: {
-    feed: FeedResponse | null;
-    reloadFeed: () => Promise<void>;
-    selectedRepo: TrackedRepo | null;
-    closeRepoDetail: () => void;
-    addRepoOpen: boolean;
-    closeAddRepo: () => void;
-    groupsOpen: boolean;
-    closeGroups: () => void;
-    settingsOpen: boolean;
-    closeSettings: () => void;
-  }) => React.ReactNode;
 }
 
 function resolveEffectiveTheme(mode: ThemeMode): "dark" | "light" {
@@ -38,7 +22,7 @@ function resolveEffectiveTheme(mode: ThemeMode): "dark" | "light" {
   return "dark";
 }
 
-export function App({ adapter, now, renderOverlays }: AppProps) {
+export function App({ adapter, now }: AppProps) {
   const [feed, setFeed] = useState<FeedResponse | null>(null);
   const [queuedFeed, setQueuedFeed] = useState<FeedResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -58,7 +42,11 @@ export function App({ adapter, now, renderOverlays }: AppProps) {
 
   const hoverListRef = useRef(false);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const lastFocusRef = useRef<HTMLElement | null>(null);
   const requestSeqRef = useRef(0);
+  const initialSearchSkippedRef = useRef(false);
+  const latestFilterRef = useRef(filter);
+  latestFilterRef.current = filter;
 
   // Apply theme attribute to document root
   useEffect(() => {
@@ -89,7 +77,7 @@ export function App({ adapter, now, renderOverlays }: AppProps) {
   }, []);
 
   const loadFeed = useCallback(
-    async (includeArchivedStars = filter.showArchivedStars) => {
+    async (includeArchivedStars = filter.showArchivedStars, searchQuery = filter.query) => {
       const seq = ++requestSeqRef.current;
       if (feed) {
         setStale(true);
@@ -107,7 +95,7 @@ export function App({ adapter, now, renderOverlays }: AppProps) {
           return;
         }
         setNeedsLogin(false);
-        const data = await adapter.fetchFeed(includeArchivedStars);
+        const data = await adapter.fetchFeed(includeArchivedStars, searchQuery);
         if (seq !== requestSeqRef.current) return;
         setErrorBanner(null);
         applyIncomingFeed(data);
@@ -126,8 +114,22 @@ export function App({ adapter, now, renderOverlays }: AppProps) {
         }
       }
     },
-    [adapter, applyIncomingFeed, feed, filter.showArchivedStars]
+    [adapter, applyIncomingFeed, feed, filter.query, filter.showArchivedStars]
   );
+
+  // Debounced backend FTS5 search for Web runtime when query changes
+  useEffect(() => {
+    if (adapter.kind !== "web") return;
+    if (!initialSearchSkippedRef.current) {
+      initialSearchSkippedRef.current = true;
+      return;
+    }
+    const t = setTimeout(() => {
+      void loadFeed(latestFilterRef.current.showArchivedStars, latestFilterRef.current.query);
+    }, 150);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [adapter.kind, filter.query]);
 
   // Initial load: read instant cache first (if Extension), then refresh from server
   useEffect(() => {
@@ -174,6 +176,11 @@ export function App({ adapter, now, renderOverlays }: AppProps) {
     setFilter((prev) => ({ ...DEFAULT_FILTER, sort: prev.sort }));
   }, []);
 
+  const closeDrawer = useCallback(() => {
+    setSelectedRepo(null);
+    requestAnimationFrame(() => lastFocusRef.current?.focus());
+  }, []);
+
   // Global keyboard shortcuts: / focus search, r sync, Esc reset/close
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -186,7 +193,7 @@ export function App({ adapter, now, renderOverlays }: AppProps) {
 
       if (e.key === "Escape") {
         if (selectedRepo) {
-          setSelectedRepo(null);
+          closeDrawer();
           return;
         }
         if (addRepoOpen) {
@@ -217,7 +224,7 @@ export function App({ adapter, now, renderOverlays }: AppProps) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [addRepoOpen, groupsOpen, handleResetFilters, handleSync, selectedRepo, settingsOpen]);
+  }, [addRepoOpen, closeDrawer, groupsOpen, handleResetFilters, handleSync, selectedRepo, settingsOpen]);
 
   const groupsById = useMemo(() => {
     const map: Record<string, NonNullable<FeedResponse["groups"]>[number]> = {};
@@ -297,25 +304,7 @@ export function App({ adapter, now, renderOverlays }: AppProps) {
   };
 
   if (needsLogin) {
-    if (renderOverlays) {
-      return (
-        <div className="min-h-screen bg-page text-ink">
-          {renderOverlays({
-            feed,
-            reloadFeed: () => loadFeed(filter.showArchivedStars),
-            selectedRepo,
-            closeRepoDetail: () => setSelectedRepo(null),
-            addRepoOpen,
-            closeAddRepo: () => setAddRepoOpen(false),
-            groupsOpen,
-            closeGroups: () => setGroupsOpen(false),
-            settingsOpen,
-            closeSettings: () => setSettingsOpen(false),
-          })}
-        </div>
-      );
-    }
-    return <LoginScreen adapter={adapter} onSuccess={() => loadFeed(filter.showArchivedStars)} />;
+    return <LoginScreen adapter={adapter} onSuccess={() => loadFeed(filter.showArchivedStars, filter.query)} />;
   }
 
   const defaultStats = feed?.stats ?? {
@@ -420,7 +409,10 @@ export function App({ adapter, now, renderOverlays }: AppProps) {
               stale={stale}
               hasAnyReposInFeed={(feed?.stats.total_repos ?? 0) > 0}
               now={now}
-              onSelectRepo={(repo) => setSelectedRepo(repo)}
+              onSelectRepo={(repo) => {
+                lastFocusRef.current = document.activeElement as HTMLElement | null;
+                setSelectedRepo(repo);
+              }}
               onMarkSeen={(id) => void handleMarkSeen(id)}
               onRefreshRepo={(id) => void handleRefreshRepo(id)}
               onOpenAddRepo={() => setAddRepoOpen(true)}
@@ -434,61 +426,48 @@ export function App({ adapter, now, renderOverlays }: AppProps) {
         </div>
       </div>
 
-      {renderOverlays?.({
-        feed,
-        reloadFeed: () => loadFeed(filter.showArchivedStars),
-        selectedRepo,
-        closeRepoDetail: () => setSelectedRepo(null),
-        addRepoOpen,
-        closeAddRepo: () => setAddRepoOpen(false),
-        groupsOpen,
-        closeGroups: () => setGroupsOpen(false),
-        settingsOpen,
-        closeSettings: () => setSettingsOpen(false),
-      })}
-
-      {!renderOverlays && selectedRepo && (
+      {selectedRepo && (
         <DetailDrawer
           repo={feed?.repos.find((r) => r.id === selectedRepo.id) ?? selectedRepo}
           groups={feed?.groups ?? []}
           adapter={adapter}
           now={now}
-          onClose={() => setSelectedRepo(null)}
+          onClose={closeDrawer}
           onUpdated={async () => {
-            await loadFeed(filter.showArchivedStars);
+            await loadFeed(filter.showArchivedStars, filter.query);
           }}
         />
       )}
 
-      {!renderOverlays && addRepoOpen && (
+      {addRepoOpen && (
         <AddRepoModal
           groups={feed?.groups ?? []}
           adapter={adapter}
           onClose={() => setAddRepoOpen(false)}
           onSaved={async () => {
-            await loadFeed(filter.showArchivedStars);
+            await loadFeed(filter.showArchivedStars, filter.query);
           }}
         />
       )}
 
-      {!renderOverlays && groupsOpen && (
+      {groupsOpen && (
         <GroupManagerModal
           groups={feed?.groups ?? []}
           adapter={adapter}
           onClose={() => setGroupsOpen(false)}
           onUpdated={async () => {
-            await loadFeed(filter.showArchivedStars);
+            await loadFeed(filter.showArchivedStars, filter.query);
           }}
         />
       )}
 
-      {!renderOverlays && settingsOpen && (
+      {settingsOpen && (
         <SettingsModal
           groups={feed?.groups ?? []}
           adapter={adapter}
           onClose={() => setSettingsOpen(false)}
           onUpdated={async () => {
-            await loadFeed(filter.showArchivedStars);
+            await loadFeed(filter.showArchivedStars, filter.query);
           }}
         />
       )}

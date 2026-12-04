@@ -49,9 +49,13 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
 export function createWebAdapter(): RuntimeAdapter {
   return {
     kind: "web",
-    fetchFeed(includeArchivedStars = false) {
-      const suffix = includeArchivedStars ? "?archived=all" : "";
-      return apiFetch<FeedResponse>(`/api/feed${suffix}`);
+    fetchFeed(includeArchivedStars = false, searchQuery = "") {
+      const params = new URLSearchParams();
+      if (includeArchivedStars) params.set("archived", "all");
+      const trimmed = searchQuery.trim();
+      if (trimmed) params.set("q", trimmed);
+      const qs = params.toString();
+      return apiFetch<FeedResponse>(`/api/feed${qs ? `?${qs}` : ""}`);
     },
     async fetchUpdates(repoId: number) {
       const res = await apiFetch<{ updates: Update[] }>(`/api/repos/${repoId}/updates`);

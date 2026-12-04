@@ -48,7 +48,7 @@ export interface TrackedRepo {
   is_private: boolean;
   group: string;
   priority: Priority;
-  source: RepoOrigin;
+  origin: RepoOrigin;
   track_mode: TrackMode;
   include_prereleases: boolean;
   branch_override?: string;
@@ -158,7 +158,7 @@ export interface RuntimeAdapter {
   kind: "web" | "extension";
   /** Optional instant cached snapshot (Extension reads chrome.storage.local in <50ms). */
   readCachedFeed?: () => Promise<InitialSnapshot>;
-  fetchFeed: (includeArchivedStars?: boolean) => Promise<FeedResponse>;
+  fetchFeed: (includeArchivedStars?: boolean, searchQuery?: string) => Promise<FeedResponse>;
   fetchUpdates: (repoId: number) => Promise<Update[]>;
   triggerSync: () => Promise<SyncRun>;
   refreshRepo: (repoId: number) => Promise<TrackedRepo>;

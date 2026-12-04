@@ -58,14 +58,6 @@ func (s *Store) CountTrackedRepos() (int, error) {
 
 // GetSettings returns the singleton Settings row.
 func (s *Store) GetSettings() (domain.Settings, error) {
-	var out domain.Settings
-	var starsEnabled, excludePrivate int
-	err := s.db.QueryRow(`
-		SELECT stars_enabled, stars_default_group, stars_default_priority, exclude_private, sync_interval_minutes
-		FROM settings WHERE id = 1
-	`).Scan(&starsEnabled, &out.StarsEnabled, &out.StarsDefaultPrio, &excludePrivate, &out.SyncIntervalMinutes)
-	// Wait: scan order must match columns! Let's scan into temporary vars cleanly.
-	_ = err
 	return s.getSettingsExact()
 }
 

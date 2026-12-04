@@ -94,6 +94,9 @@ export function KpiStrip({ stats, activeView, onSelect }: KpiStripProps) {
                 </span>
               </div>
               <div className="mt-1.5 flex items-baseline gap-2">
+                {t.key === "p1" && t.value > 0 && (
+                  <span aria-hidden="true" className="h-2 w-2 self-center rounded-full bg-warn" />
+                )}
                 <span className={`tnum text-[28px] font-semibold leading-none tracking-[-.03em] ${valueColor}`}>
                   {t.value}
                 </span>

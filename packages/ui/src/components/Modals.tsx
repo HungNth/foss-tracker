@@ -185,7 +185,14 @@ export function GroupManagerModal({
   const [newName, setNewName] = useState("");
   const [newOrder, setNewOrder] = useState(10);
   const [newColor, setNewColor] = useState("#3b82f6");
+  const [edits, setEdits] = useState<Record<string, { name: string; color: string }>>(() =>
+    Object.fromEntries(groups.map((g) => [g.id, { name: g.name, color: g.color || "#6b7280" }]))
+  );
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setEdits(Object.fromEntries(groups.map((g) => [g.id, { name: g.name, color: g.color || "#6b7280" }])));
+  }, [groups]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -207,7 +214,7 @@ export function GroupManagerModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div role="dialog" aria-label="Manage Groups" className="pop-surface flex max-h-[85vh] w-full max-w-lg flex-col rounded-2xl border border-line bg-card p-5">
+      <div role="dialog" aria-label="Manage Groups" className="pop-surface flex max-h-[85vh] w-full max-w-xl flex-col rounded-2xl border border-line bg-card p-5">
         <div className="flex items-center justify-between border-b border-line pb-3">
           <h2 className="text-[16px] font-semibold text-ink">Manage Groups</h2>
           <button type="button" aria-label="Close" onClick={onClose} className="rounded-lg p-1 text-muted hover:bg-soft">
@@ -221,46 +228,92 @@ export function GroupManagerModal({
           <div className="divide-y divide-line rounded-xl border border-line bg-page">
             {[...groups]
               .sort((a, b) => a.order - b.order)
-              .map((g) => (
-                <div key={g.id} className="flex items-center justify-between gap-2 px-3 py-2.5 text-[13px]">
-                  <div className="flex items-center gap-2">
-                    <span className="h-3 w-3 rounded-full" style={{ backgroundColor: g.color || "#6b7280" }} />
-                    <span className="font-medium text-ink">{g.name}</span>
-                    <span className="tnum text-[12px] text-muted">
-                      ({g.id} · order {g.order})
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await adapter.patchGroup(g.id, { order: Math.max(0, g.order - 1) });
-                        await onUpdated();
-                      }}
-                      className="rounded border border-line px-2 py-0.5 text-[11px] text-ink-2 hover:bg-soft"
-                    >
-                      Up
-                    </button>
-                    {groups.length > 1 && (
+              .map((g) => {
+                const draft = edits[g.id] ?? { name: g.name, color: g.color || "#6b7280" };
+                const dirty = draft.name.trim() !== g.name || draft.color !== (g.color || "#6b7280");
+                return (
+                  <div key={g.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-[13px]">
+                    <div className="flex min-w-0 flex-1 items-center gap-2">
+                      <input
+                        type="color"
+                        aria-label={`Color for ${g.name}`}
+                        value={draft.color}
+                        onChange={(e) =>
+                          setEdits((prev) => ({ ...prev, [g.id]: { ...draft, color: e.target.value } }))
+                        }
+                        className="h-7 w-8 shrink-0 rounded border border-line bg-card"
+                      />
+                      <input
+                        type="text"
+                        aria-label={`Name for ${g.id}`}
+                        value={draft.name}
+                        onChange={(e) =>
+                          setEdits((prev) => ({ ...prev, [g.id]: { ...draft, name: e.target.value } }))
+                        }
+                        className="h-7 min-w-0 flex-1 rounded border border-line bg-card px-2 text-[13px] text-ink"
+                      />
+                      <span className="tnum shrink-0 text-[11px] text-muted">
+                        {g.id} · #{g.order}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {dirty && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await adapter.patchGroup(g.id, { name: draft.name.trim(), color: draft.color });
+                              await onUpdated();
+                            } catch (err) {
+                              setError(err instanceof Error ? err.message : "Update failed");
+                            }
+                          }}
+                          className="rounded bg-accent px-2 py-0.5 text-[11px] font-medium text-on-accent"
+                        >
+                          Save
+                        </button>
+                      )}
                       <button
                         type="button"
-                        aria-label={`Delete group ${g.id}`}
                         onClick={async () => {
-                          try {
-                            await adapter.deleteGroup(g.id);
-                            await onUpdated();
-                          } catch (err) {
-                            setError(err instanceof Error ? err.message : "Delete failed");
-                          }
+                          await adapter.patchGroup(g.id, { order: Math.max(0, g.order - 1) });
+                          await onUpdated();
                         }}
-                        className="rounded p-1 text-down hover:bg-down/10"
+                        className="rounded border border-line px-2 py-0.5 text-[11px] text-ink-2 hover:bg-soft"
                       >
-                        <Trash2 size={14} />
+                        Up
                       </button>
-                    )}
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await adapter.patchGroup(g.id, { order: g.order + 1 });
+                          await onUpdated();
+                        }}
+                        className="rounded border border-line px-2 py-0.5 text-[11px] text-ink-2 hover:bg-soft"
+                      >
+                        Down
+                      </button>
+                      {groups.length > 1 && (
+                        <button
+                          type="button"
+                          aria-label={`Delete group ${g.id}`}
+                          onClick={async () => {
+                            try {
+                              await adapter.deleteGroup(g.id);
+                              await onUpdated();
+                            } catch (err) {
+                              setError(err instanceof Error ? err.message : "Delete failed");
+                            }
+                          }}
+                          className="rounded p-1 text-down hover:bg-down/10"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
           </div>
 
           <form onSubmit={handleCreate} className="grid grid-cols-2 gap-2.5 rounded-xl border border-line bg-page p-3">
@@ -321,16 +374,20 @@ export function SettingsModal({
 
   useEffect(() => {
     let active = true;
-    Promise.all([
-      adapter.fetchSettings(),
-      adapter.fetchExcluded(),
-      adapter.getExtensionSettings ? adapter.getExtensionSettings() : Promise.resolve(null),
-    ])
-      .then(([s, ex, ext]) => {
+    // Load Extension connection settings independently so offline/unconfigured servers never hide them.
+    if (adapter.getExtensionSettings) {
+      adapter
+        .getExtensionSettings()
+        .then((ext) => {
+          if (active) setExtCfg(ext);
+        })
+        .catch(() => undefined);
+    }
+    Promise.all([adapter.fetchSettings(), adapter.fetchExcluded()])
+      .then(([s, ex]) => {
         if (!active) return;
         setSettings(s);
         setExcluded(ex);
-        setExtCfg(ext);
       })
       .catch((err) => {
         if (active) setErrorMsg(err instanceof Error ? err.message : "Failed to load settings");
@@ -340,6 +397,20 @@ export function SettingsModal({
     };
   }, [adapter]);
 
+  const handleSaveExtension = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!extCfg || !adapter.saveExtensionSettings) return;
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      await adapter.saveExtensionSettings(extCfg);
+      setStatusMsg("Extension connection saved");
+      await onUpdated();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to save extension connection");
+    }
+  };
+
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!settings) return;
@@ -348,9 +419,6 @@ export function SettingsModal({
     try {
       const updated = await adapter.patchSettings(settings);
       setSettings(updated);
-      if (extCfg && adapter.saveExtensionSettings) {
-        await adapter.saveExtensionSettings(extCfg);
-      }
       setStatusMsg("Settings saved");
       await onUpdated();
     } catch (err) {
@@ -363,6 +431,17 @@ export function SettingsModal({
       const yaml = await adapter.exportConfigYAML();
       setYamlText(yaml);
       setStatusMsg("Exported config.yaml");
+      if (typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+        const blob = new Blob([yaml], { type: "application/yaml" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "config.yaml";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Export failed");
     }
@@ -394,8 +473,13 @@ export function SettingsModal({
           {statusMsg && <p className="rounded-lg bg-up/15 px-3 py-2 text-[12px] text-up">{statusMsg}</p>}
 
           {extCfg && (
-            <div className="space-y-2.5 rounded-xl border border-line bg-page p-3.5">
-              <h3 className="text-[13px] font-semibold text-ink">Extension Connection</h3>
+            <form onSubmit={handleSaveExtension} className="space-y-2.5 rounded-xl border border-line bg-page p-3.5">
+              <div className="flex items-center justify-between">
+                <h3 className="text-[13px] font-semibold text-ink">Extension Connection</h3>
+                <button type="submit" className="rounded-lg bg-accent px-2.5 py-1 text-[12px] font-medium text-on-accent">
+                  Save connection
+                </button>
+              </div>
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                 <label className="flex flex-col gap-1 text-[12px] text-ink-2 sm:col-span-2">
                   <span>Server URL</span>
@@ -428,7 +512,7 @@ export function SettingsModal({
                   className="h-8 rounded-lg border border-line bg-card px-2 text-[12px] text-ink"
                 />
               </label>
-            </div>
+            </form>
           )}
 
           {settings && (
@@ -532,6 +616,18 @@ export function SettingsModal({
             <div className="flex items-center justify-between">
               <h3 className="text-[13px] font-semibold text-ink">config.yaml Portability</h3>
               <div className="flex items-center gap-2">
+                <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-line bg-card px-2.5 py-1 text-[12px] text-ink hover:bg-soft">
+                  <span>Load file</span>
+                  <input
+                    type="file"
+                    accept=".yaml,.yml"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      if (f) setYamlText(await f.text());
+                    }}
+                  />
+                </label>
                 <button
                   type="button"
                   onClick={() => void handleExportYAML()}

@@ -159,7 +159,7 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onUpdated }:
               )}
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-muted">
-              <span className="rounded border border-line bg-soft px-1.5 py-0.5 text-[11px]">{repo.source}</span>
+              <span className="rounded border border-line bg-soft px-1.5 py-0.5 text-[11px]">{repo.origin}</span>
               {repo.language && <span>{repo.language}</span>}
               {repo.status === "error" && (
                 <span className="inline-flex items-center gap-1 text-down">

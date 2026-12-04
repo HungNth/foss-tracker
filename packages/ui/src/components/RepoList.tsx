@@ -240,6 +240,9 @@ export function RepoList({
                       <span>Error</span>
                     </span>
                   )}
+                  <span className="hidden max-w-[260px] truncate text-[12px] text-muted xl:inline">
+                    {repo.latest?.summary || repo.latest?.title || repo.description || ""}
+                  </span>
                 </div>
 
                 <div className="flex shrink-0 items-center gap-2">
@@ -398,14 +401,17 @@ export function RepoList({
                 </p>
               )}
 
-              {/* Subtle default branch activity when newer than release/tag */}
-              {repo.default_branch_commit && repo.latest && repo.latest.kind !== "commit" && (
-                <div className="flex items-center gap-1.5 truncate text-[12px] text-muted">
-                  <GitCommitHorizontal size={12} className="shrink-0" />
-                  <span className="tnum shrink-0">{repo.default_branch_commit.sha}</span>
-                  <span className="truncate">{repo.default_branch_commit.message}</span>
-                </div>
-              )}
+              {/* Subtle default branch activity when strictly newer than release/tag */}
+              {repo.default_branch_commit &&
+                repo.latest &&
+                repo.latest.kind !== "commit" &&
+                Date.parse(repo.default_branch_commit.committed_at) > Date.parse(repo.latest.published_at) && (
+                  <div className="flex items-center gap-1.5 truncate text-[12px] text-muted">
+                    <GitCommitHorizontal size={12} className="shrink-0" />
+                    <span className="tnum shrink-0">{repo.default_branch_commit.sha}</span>
+                    <span className="truncate">{repo.default_branch_commit.message}</span>
+                  </div>
+                )}
             </div>
 
             {/* Footer actions */}

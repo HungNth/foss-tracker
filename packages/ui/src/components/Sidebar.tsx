@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, Bell, Clock, Flame, FolderPlus, Layers, Menu, X } from "lucide-react";
+import { Bell, Flame, FolderPlus, Layers, Menu, X } from "lucide-react";
 import type { FeedStats, Group } from "../types";
 
 interface SidebarProps {
@@ -36,8 +36,6 @@ export function Sidebar({ groups, stats, activeView, onSelectView, onManageGroup
     { id: "all", label: "All", count: stats.unread_total, total: stats.visible_repos, icon: Layers },
     { id: "unread", label: "Unread", count: stats.unread_total, icon: Bell },
     { id: "p1", label: "Priority 1", count: stats.p1_unread, icon: Flame },
-    { id: "stale", label: "Stale ≥14d", count: stats.stale_releases, icon: Clock },
-    { id: "errors", label: "Errors", count: stats.errors, icon: AlertTriangle },
   ];
 
   const orderedGroups = [...groups].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));

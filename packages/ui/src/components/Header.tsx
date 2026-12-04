@@ -56,7 +56,7 @@ export function Header({
           <span
             aria-hidden="true"
             className={`h-2 w-2 rounded-full ${
-              isSyncing ? "animate-pulse bg-live" : syncStatus?.status === "error" ? "bg-down" : "bg-live"
+              isSyncing ? "animate-pulse bg-live" : syncStatus?.status === "error" ? "bg-down" : "bg-line-strong"
             }`}
           />
           <span>{isSyncing ? "Syncing…" : updatedLabel}</span>
