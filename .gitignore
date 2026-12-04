@@ -5,7 +5,8 @@ skills-lock.json
 node_modules/
 apps/*/dist/
 packages/*/dist/
-web/dist/assets/
+web/dist/*
+!web/dist/.gitkeep
 *.db
 *.db-wal
 *.db-shm

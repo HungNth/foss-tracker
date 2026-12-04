@@ -1,0 +1,373 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import { App } from "./components/App";
+import {
+  ARCHIVED_STAR_FIXTURE_REPO,
+  EXPECTED_KNOWN_TOTALS,
+  FIXTURE_NOW,
+  KNOWN_TOTALS_FEED,
+  KNOWN_TOTALS_UPDATES,
+} from "./fixture";
+import type {
+  AuthStatus,
+  BulkSeenInput,
+  CreateRepoInput,
+  ExcludedRepo,
+  FeedResponse,
+  Group,
+  PatchRepoInput,
+  RuntimeAdapter,
+  Settings,
+  SyncRun,
+  TrackedRepo,
+  Update,
+} from "./types";
+
+function cloneFeed(feed: FeedResponse): FeedResponse {
+  return JSON.parse(JSON.stringify(feed)) as FeedResponse;
+}
+
+function recomputeStats(feed: FeedResponse): FeedResponse {
+  const groups = feed.groups.map((g) => ({ ...g, unread_count: 0, total_count: 0 }));
+  const byId = Object.fromEntries(groups.map((g) => [g.id, g]));
+  let visible = 0;
+  let archivedHidden = 0;
+  let unread = 0;
+  let p1Total = 0;
+  let p1Unread = 0;
+  let stale = 0;
+  let errors = 0;
+  const byKind: Record<string, number> = { release: 0, tag: 0, commit: 0 };
+
+  for (const r of feed.repos) {
+    if (r.archived && r.source === "starred") {
+      archivedHidden++;
+    }
+    visible++;
+    if (r.unread) unread++;
+    if (r.priority === 1) {
+      p1Total++;
+      if (r.unread) p1Unread++;
+    }
+    if (r.stale_release) stale++;
+    if (r.status === "error") errors++;
+    if (r.latest) byKind[r.latest.kind] = (byKind[r.latest.kind] ?? 0) + 1;
+    if (byId[r.group]) {
+      byId[r.group].total_count++;
+      if (r.unread) byId[r.group].unread_count++;
+    }
+  }
+
+  return {
+    ...feed,
+    groups,
+    stats: {
+      total_repos: feed.repos.length,
+      visible_repos: visible,
+      archived_hidden: archivedHidden,
+      unread_total: unread,
+      p1_total: p1Total,
+      p1_unread: p1Unread,
+      stale_releases: stale,
+      by_kind: byKind,
+      errors,
+    },
+  };
+}
+
+export function createTestAdapter(initial: FeedResponse = KNOWN_TOTALS_FEED): {
+  adapter: RuntimeAdapter;
+  state: { feed: FeedResponse; syncCount: number };
+} {
+  const state = {
+    feed: cloneFeed(initial),
+    updates: JSON.parse(JSON.stringify(KNOWN_TOTALS_UPDATES)) as Record<number, Update[]>,
+    excluded: [] as ExcludedRepo[],
+    settings: {
+      stars_enabled: true,
+      stars_default_group: "stars",
+      stars_default_priority: 3 as const,
+      exclude_private: true,
+      sync_interval_minutes: 180,
+    } as Settings,
+    auth: { enabled: false, authenticated: true } as AuthStatus,
+    syncCount: 0,
+  };
+
+  const adapter: RuntimeAdapter = {
+    kind: "web",
+    async fetchFeed(includeArchivedStars = false) {
+      const f = cloneFeed(state.feed);
+      if (includeArchivedStars && !f.repos.some((r) => r.id === ARCHIVED_STAR_FIXTURE_REPO.id)) {
+        f.repos.push(JSON.parse(JSON.stringify(ARCHIVED_STAR_FIXTURE_REPO)) as TrackedRepo);
+      }
+      return recomputeStats(f);
+    },
+    async fetchUpdates(repoId) {
+      return state.updates[repoId] ?? [];
+    },
+    async triggerSync(): Promise<SyncRun> {
+      state.syncCount++;
+      return {
+        id: state.syncCount + 1,
+        status: "ok",
+        trigger: "manual",
+        started_at: FIXTURE_NOW.toISOString(),
+        finished_at: FIXTURE_NOW.toISOString(),
+        repos_checked: state.feed.repos.length,
+        errors_count: 0,
+      };
+    },
+    async refreshRepo(repoId) {
+      const repo = state.feed.repos.find((r) => r.id === repoId);
+      if (!repo) throw new Error("Not found");
+      repo.status = "ok";
+      repo.error = undefined;
+      return repo;
+    },
+    async markSeen(repoId) {
+      const repo = state.feed.repos.find((r) => r.id === repoId);
+      if (!repo) throw new Error("Not found");
+      repo.seen_label = repo.latest?.label ?? "";
+      repo.unread = false;
+      state.feed = recomputeStats(state.feed);
+      return repo;
+    },
+    async bulkMarkSeen(input: BulkSeenInput) {
+      let count = 0;
+      for (const r of state.feed.repos) {
+        const match =
+          input.all ||
+          (input.group && r.group === input.group) ||
+          (input.repo_ids && input.repo_ids.includes(r.id));
+        if (match && r.unread) {
+          r.seen_label = r.latest?.label ?? "";
+          r.unread = false;
+          count++;
+        }
+      }
+      state.feed = recomputeStats(state.feed);
+      return count;
+    },
+    async createRepo(input: CreateRepoInput) {
+      const nextId = Math.max(0, ...state.feed.repos.map((r) => r.id)) + 1;
+      const created: TrackedRepo = {
+        id: nextId,
+        full_name: input.repo,
+        html_url: `https://github.com/${input.repo}`,
+        stars: 0,
+        archived: false,
+        is_private: false,
+        group: input.group,
+        priority: input.priority,
+        source: "custom",
+        track_mode: input.track_mode,
+        include_prereleases: input.include_prereleases,
+        branch_override: input.branch_override,
+        update_cmd: input.update_cmd,
+        note: input.note,
+        stale_release: false,
+        unread: false,
+        status: "pending",
+      };
+      state.feed.repos.push(created);
+      return created;
+    },
+    async patchRepo(repoId, patch: PatchRepoInput) {
+      const repo = state.feed.repos.find((r) => r.id === repoId);
+      if (!repo) throw new Error("Not found");
+      Object.assign(repo, patch);
+      if (repo.source === "starred") repo.source = "custom+starred";
+      return repo;
+    },
+    async deleteRepo(repoId) {
+      state.feed.repos = state.feed.repos.filter((r) => r.id !== repoId);
+    },
+    async excludeRepo(repoId, reason) {
+      const repo = state.feed.repos.find((r) => r.id === repoId);
+      if (!repo) return;
+      state.excluded.push({ full_name: repo.full_name, reason, excluded_at: FIXTURE_NOW.toISOString() });
+      state.feed.repos = state.feed.repos.filter((r) => r.id !== repoId);
+    },
+    async fetchExcluded() {
+      return state.excluded;
+    },
+    async removeExcluded(fullName) {
+      state.excluded = state.excluded.filter((e) => e.full_name !== fullName);
+    },
+    async createGroup(g) {
+      const created: Group = { ...g, unread_count: 0, total_count: 0 };
+      state.feed.groups.push(created);
+      return created;
+    },
+    async patchGroup(id, patch) {
+      const g = state.feed.groups.find((x) => x.id === id);
+      if (!g) throw new Error("Not found");
+      Object.assign(g, patch);
+      return g;
+    },
+    async deleteGroup(id) {
+      state.feed.groups = state.feed.groups.filter((g) => g.id !== id);
+    },
+    async fetchSettings() {
+      return state.settings;
+    },
+    async patchSettings(patch) {
+      state.settings = { ...state.settings, ...patch };
+      return state.settings;
+    },
+    async importConfigYAML() {},
+    async exportConfigYAML() {
+      return "schedule_hours: 3\n";
+    },
+    async getAuthStatus() {
+      return state.auth;
+    },
+    async login(token) {
+      state.auth = { enabled: true, authenticated: token === "valid-token" };
+      if (!state.auth.authenticated) throw new Error("Unauthorized");
+      return state.auth;
+    },
+    async logout() {
+      state.auth = { ...state.auth, authenticated: false };
+    },
+  };
+
+  return { adapter, state };
+}
+
+describe("Ticket 07: Shared UI Monitoring Feed, KPIs, Navigation & Seen Actions", () => {
+  it("matches every KPI tile, sidebar group count, and visible total in KNOWN_TOTALS_FIXTURE", async () => {
+    const { adapter } = createTestAdapter();
+    render(<App adapter={adapter} now={FIXTURE_NOW} />);
+
+    const kpiSection = await screen.findByRole("region", { name: "Key metrics" });
+    expect(within(kpiSection).getByRole("button", { name: /P1 Unread/i })).toHaveTextContent(
+      String(EXPECTED_KNOWN_TOTALS.p1Unread)
+    );
+    expect(within(kpiSection).getByRole("button", { name: /Total Unread/i })).toHaveTextContent(
+      String(EXPECTED_KNOWN_TOTALS.unreadTotal)
+    );
+    expect(within(kpiSection).getByRole("button", { name: /Stale Releases/i })).toHaveTextContent(
+      String(EXPECTED_KNOWN_TOTALS.staleReleases)
+    );
+    expect(within(kpiSection).getByRole("button", { name: /Sync Errors/i })).toHaveTextContent(
+      String(EXPECTED_KNOWN_TOTALS.errors)
+    );
+
+    const sidebar = screen.getByRole("complementary", { name: "Feed navigation" });
+    expect(within(sidebar).getByRole("button", { name: /Core Apps/i })).toHaveTextContent(
+      String(EXPECTED_KNOWN_TOTALS.groupUnread.core)
+    );
+    expect(within(sidebar).getByRole("button", { name: /Dev & CLI/i })).toHaveTextContent(
+      String(EXPECTED_KNOWN_TOTALS.groupUnread.dev)
+    );
+    expect(within(sidebar).getByRole("button", { name: /AI & Agents/i })).toHaveTextContent(
+      String(EXPECTED_KNOWN_TOTALS.groupUnread.ai)
+    );
+    expect(within(sidebar).getByRole("button", { name: /GitHub Stars/i })).toHaveTextContent(
+      String(EXPECTED_KNOWN_TOTALS.groupUnread.stars)
+    );
+
+    expect(screen.getByTestId("filtered-count")).toHaveTextContent(`${EXPECTED_KNOWN_TOTALS.visibleRepos} shown`);
+  });
+
+  it("supports Card/Compact toggle, Priority vs Recent sort, search (/), filters, Esc reset, and theme toggle", async () => {
+    const user = userEvent.setup();
+    const { adapter, state } = createTestAdapter();
+    render(<App adapter={adapter} now={FIXTURE_NOW} />);
+
+    await screen.findByTestId("repo-card-1");
+
+    // Priority sort places P1 (UniGetUI) before P3 (fresh-star)
+    const cards = screen.getAllByRole("article");
+    expect(cards[0]).toHaveTextContent("Devolutions/UniGetUI");
+
+    // Switch to Recent sort -> fresh-star (10:00Z) comes first
+    await user.click(screen.getByRole("button", { name: "Recent" }));
+    expect(screen.getAllByRole("article")[0]).toHaveTextContent("owner/fresh-star");
+
+    // Toggle Compact mode
+    await user.click(screen.getByRole("button", { name: /Compact/i }));
+    expect(screen.queryByRole("article")).not.toBeInTheDocument();
+    expect(screen.getByText("Devolutions/UniGetUI")).toBeInTheDocument();
+
+    // Switch back to Cards and test keyboard / search & Esc reset
+    await user.click(screen.getByRole("button", { name: /Cards/i }));
+    await user.keyboard("/");
+    const searchInput = screen.getByPlaceholderText(/Search repos/i);
+    expect(searchInput).toHaveFocus();
+    await user.type(searchInput, "streaming");
+    expect(screen.getByTestId("filtered-count")).toHaveTextContent("1 shown");
+    expect(screen.getByText("owner/commit-agent")).toBeInTheDocument();
+
+    // Esc resets filters
+    await user.keyboard("{Escape}");
+    expect(screen.getByTestId("filtered-count")).toHaveTextContent("9 shown");
+
+    // r triggers sync
+    searchInput.blur();
+    await user.keyboard("r");
+    await waitFor(() => expect(state.syncCount).toBe(1));
+
+    // Toggle Archived stars shows owner/archived-star (10 shown)
+    await user.click(screen.getByRole("button", { name: "Archived stars" }));
+    await waitFor(() => expect(screen.getByTestId("filtered-count")).toHaveTextContent("10 shown"));
+
+    // Theme switching updates data-theme
+    await user.click(screen.getByRole("button", { name: "Light theme" }));
+    expect(document.documentElement.getAttribute("data-theme")).toBe("light");
+    await user.click(screen.getByRole("button", { name: "Dark theme" }));
+    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+  });
+
+  it("copies update_cmd and marks individual and bulk repos Seen", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    const { adapter } = createTestAdapter();
+    render(<App adapter={adapter} now={FIXTURE_NOW} />);
+
+    const card1 = await screen.findByTestId("repo-card-1");
+    await user.click(within(card1).getByRole("button", { name: /Copy cmd/i }));
+    expect(writeText).toHaveBeenCalledWith("winget upgrade MartiCliment.UniGetUI");
+    expect(within(card1).getByText("Copied")).toBeInTheDocument();
+
+    // Mark card 1 seen -> Total Unread drops from 5 to 4, P1 Unread drops from 2 to 1
+    await user.click(within(card1).getByRole("button", { name: "Seen" }));
+    const kpiSection = screen.getByRole("region", { name: "Key metrics" });
+    await waitFor(() => {
+      expect(within(kpiSection).getByRole("button", { name: /Total Unread/i })).toHaveTextContent("4");
+      expect(within(kpiSection).getByRole("button", { name: /P1 Unread/i })).toHaveTextContent("1");
+    });
+
+    // Bulk mark remaining filtered repos seen -> Total Unread drops to 0
+    await user.click(screen.getByRole("button", { name: /Mark seen \(4\)/i }));
+    await waitFor(() => {
+      expect(within(kpiSection).getByRole("button", { name: /Total Unread/i })).toHaveTextContent("0");
+    });
+  });
+
+  it("renders Loading, Error banner, and honest Empty setup states cleanly", async () => {
+    const { adapter } = createTestAdapter({
+      ...KNOWN_TOTALS_FEED,
+      repos: [],
+      stats: { ...KNOWN_TOTALS_FEED.stats, total_repos: 0, visible_repos: 0, unread_total: 0, p1_unread: 0, stale_releases: 0, errors: 0 },
+    });
+
+    render(<App adapter={adapter} now={FIXTURE_NOW} />);
+    expect(screen.getByLabelText("Loading repositories")).toBeInTheDocument();
+    expect(await screen.findByText("No repositories tracked yet")).toBeInTheDocument();
+
+    // Error state shows one page-level alert banner
+    const { adapter: failingAdapter } = createTestAdapter();
+    failingAdapter.fetchFeed = vi.fn().mockRejectedValue(new Error("Server unreachable"));
+    render(<App adapter={failingAdapter} now={FIXTURE_NOW} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Server unreachable");
+  });
+});

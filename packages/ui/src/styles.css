@@ -1,0 +1,102 @@
+@import "tailwindcss";
+
+@theme {
+  --color-page: var(--token-page);
+  --color-card: var(--token-card);
+  --color-soft: var(--token-soft);
+  --color-side: var(--token-side);
+  --color-ink: var(--token-ink);
+  --color-ink-2: var(--token-ink-2);
+  --color-muted: var(--token-muted);
+  --color-line: var(--token-line);
+  --color-line-strong: var(--token-line-strong);
+  --color-accent: var(--token-accent);
+  --color-on-accent: var(--token-on-accent);
+  --color-up: var(--token-up);
+  --color-tag: var(--token-tag);
+  --color-commit: var(--token-commit);
+  --color-warn: var(--token-warn);
+  --color-down: var(--token-down);
+  --color-tip: var(--token-tip);
+  --color-live: var(--token-live);
+}
+
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+  --token-page: #f8f8f6;
+  --token-card: #ffffff;
+  --token-soft: #f1f1ef;
+  --token-side: #f3f3f1;
+  --token-ink: #17171a;
+  --token-ink-2: #48484d;
+  --token-muted: #5e5e66;
+  --token-line: rgb(0 0 0 / 0.08);
+  --token-line-strong: rgb(0 0 0 / 0.16);
+  --token-accent: #3e63dd;
+  --token-on-accent: #ffffff;
+  --token-up: #0f7f57;
+  --token-tag: #2563eb;
+  --token-commit: #6b7280;
+  --token-warn: #b45309;
+  --token-down: #c93238;
+  --token-tip: #1f2530;
+  --token-live: #12a150;
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.04), 0 1px 1px rgb(0 0 0 / 0.02);
+  --shadow-pop: 0 12px 32px -8px rgb(0 0 0 / 0.18), 0 0 0 1px rgb(0 0 0 / 0.06);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --token-page: #0b0b0d;
+  --token-card: #141417;
+  --token-soft: #1c1c20;
+  --token-side: #101013;
+  --token-ink: #f3f3f5;
+  --token-ink-2: #c4c4ca;
+  --token-muted: #94949e;
+  --token-line: rgb(255 255 255 / 0.08);
+  --token-line-strong: rgb(255 255 255 / 0.16);
+  --token-accent: #7b96ff;
+  --token-on-accent: #0b0b0d;
+  --token-up: #34c48b;
+  --token-tag: #60a5fa;
+  --token-commit: #9ca3af;
+  --token-warn: #f6b100;
+  --token-down: #ff6b70;
+  --token-tip: #222836;
+  --token-live: #22c55e;
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.35);
+  --shadow-pop: 0 16px 40px -8px rgb(0 0 0 / 0.55), 0 0 0 1px rgb(255 255 255 / 0.08);
+}
+
+html,
+body {
+  background-color: var(--token-page);
+  color: var(--token-ink);
+  font-size: 14px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+.card-surface {
+  box-shadow: var(--shadow-card);
+}
+
+.pop-surface {
+  box-shadow: var(--shadow-pop);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 1ms !important;
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

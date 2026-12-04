@@ -1,0 +1,15 @@
+{
+  "name": "github-foss-tracker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:web": "pnpm --filter @foss-tracker/web build",
+    "build:extension": "pnpm --filter @foss-tracker/extension build",
+    "test": "pnpm -r --if-present test",
+    "typecheck": "pnpm -r --if-present typecheck"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "typescript": "^5.7.2"
+  }
+}
