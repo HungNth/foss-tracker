@@ -1,0 +1,16 @@
+.git
+.scratch
+.agents
+.claude
+skills-lock.json
+node_modules
+*.db
+*.db-wal
+*.db-shm
+apps/*/dist
+packages/*/dist
+web/dist/*
+!web/dist/.gitkeep
+playwright-report
+test-results
+.DS_Store

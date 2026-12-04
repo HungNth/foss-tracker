@@ -384,7 +384,7 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onUpdated }:
                       {u.title && <p className="mt-1 text-[13px] font-medium text-ink">{u.title}</p>}
                       {safeHtml ? (
                         <div
-                          className="prose-notes mt-2 space-y-1.5 text-[13px] text-ink-2 [&_a]:text-accent [&_a]:underline [&_code]:rounded [&_code]:bg-soft [&_code]:px-1 [&_ul]:list-disc [&_ul]:pl-5"
+                          className="prose-notes mt-2 space-y-1.5 text-[13px] text-ink-2 [&_a[href]]:text-accent [&_a[href]]:underline [&_code]:rounded [&_code]:bg-soft [&_code]:px-1 [&_ul]:list-disc [&_ul]:pl-5"
                           dangerouslySetInnerHTML={{ __html: safeHtml }}
                         />
                       ) : (

@@ -1,0 +1,30 @@
+services:
+  foss-tracker:
+    build: .
+    image: github-foss-tracker:latest
+    container_name: github-foss-tracker
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      # Required for GitHub GraphQL API & Stars sync (read-only public/stars PAT; never stored in SQLite)
+      GITHUB_TOKEN: "${GITHUB_TOKEN:?GITHUB_TOKEN is required}"
+      # Optional: set to protect API & Web UI behind cookie / Bearer auth; leave empty for trusted LAN/Tailscale
+      AUTH_TOKEN: "${AUTH_TOKEN:-}"
+      # Optional: comma-separated origins (supports scheme wildcards like chrome-extension://*)
+      CORS_ORIGINS: "${CORS_ORIGINS:-chrome-extension://*,moz-extension://*}"
+      # Sync interval (default 3h, minimum 30m)
+      SYNC_INTERVAL: "${SYNC_INTERVAL:-3h}"
+      # Optional: seed initial config.yaml when database is empty
+      # CONFIG_SEED_PATH: "/config/config.yaml"
+    volumes:
+      - foss_tracker_data:/data
+      # - ./config.yaml:/config/config.yaml:ro
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  foss_tracker_data:

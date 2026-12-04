@@ -1,0 +1,549 @@
+import { expect, test } from "@playwright/test";
+import { execSync, spawn, type ChildProcess } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const QA_DIR = "/home/nth/.gemini/antigravity-cli/brain/56dc7463-a84c-436d-95bc-b0d1ddb2c333/scratch/qa";
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const BIN_PATH = "/tmp/foss-tracker-e2e";
+
+function hoursAgo(h: number): string {
+  return new Date(Date.now() - h * 3600 * 1000).toISOString();
+}
+function daysAgo(d: number): string {
+  return new Date(Date.now() - d * 24 * 3600 * 1000).toISOString();
+}
+
+let fakeGhServer: http.Server;
+let apiProc: ChildProcess;
+let tempDir: string;
+let baseUrl: string;
+let breakBrokenRepo = false;
+
+test.describe("Real-Binary E2E & dashboard-design Visual QA", () => {
+  test.beforeAll(async () => {
+    fs.mkdirSync(QA_DIR, { recursive: true });
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "foss-tracker-e2e-"));
+
+    // 1. Build Web UI and real static Go binary
+    execSync("pnpm build:web", { cwd: REPO_ROOT, stdio: "inherit" });
+    execSync(`go build -o ${BIN_PATH} ./cmd/server`, {
+      cwd: REPO_ROOT,
+      env: { ...process.env, CGO_ENABLED: "0" },
+      stdio: "inherit",
+    });
+
+    // 2. Start fake GitHub GraphQL server serving the DESIGN.md 10-repo fixture
+    const repoNodes: Record<string, unknown> = {
+      "Devolutions/UniGetUI": {
+        nameWithOwner: "Devolutions/UniGetUI",
+        description: "Graphical interface for Windows package managers",
+        url: "https://github.com/Devolutions/UniGetUI",
+        stargazerCount: 27500,
+        isArchived: false,
+        isPrivate: false,
+        primaryLanguage: { name: "C#" },
+        releases: {
+          nodes: [
+            {
+              tagName: "v2026.3.6",
+              name: "UniGetUI 2026.3.6",
+              description:
+                "## Highlights\n\n- Faster winget caching and updated WinUI tray controls.\n- [Release docs](https://github.com/Devolutions/UniGetUI/releases/tag/v2026.3.6)\n- [Unsafe http](http://insecure.example.com) and [Bad script](javascript:alert(1))\n<script>alert('xss')</script><img src=x onerror=\"alert(1)\">",
+              url: "https://github.com/Devolutions/UniGetUI/releases/tag/v2026.3.6",
+              isDraft: false,
+              isPrerelease: false,
+              publishedAt: hoursAgo(4),
+              createdAt: hoursAgo(4),
+            },
+            {
+              tagName: "v2026.3.5",
+              name: "UniGetUI 2026.3.5",
+              description: "Bug fixes for scoop source refresh.",
+              url: "https://github.com/Devolutions/UniGetUI/releases/tag/v2026.3.5",
+              isDraft: false,
+              isPrerelease: false,
+              publishedAt: daysAgo(10),
+              createdAt: daysAgo(10),
+            },
+            {
+              tagName: "v2026.3.4",
+              name: "UniGetUI 2026.3.4",
+              description: "Windows 11 compatibility pass.",
+              url: "https://github.com/Devolutions/UniGetUI/releases/tag/v2026.3.4",
+              isDraft: false,
+              isPrerelease: false,
+              publishedAt: daysAgo(20),
+              createdAt: daysAgo(20),
+            },
+          ],
+        },
+        defaultBranchRef: {
+          name: "main",
+          target: {
+            abbreviatedOid: "a1b2c3d",
+            messageHeadline: "chore: bump dependencies",
+            committedDate: hoursAgo(3),
+            commitUrl: "https://github.com/Devolutions/UniGetUI/commit/a1b2c3d",
+          },
+        },
+      },
+      "jdx/mise": {
+        nameWithOwner: "jdx/mise",
+        description: "Polyglot runtime and task manager",
+        url: "https://github.com/jdx/mise",
+        stargazerCount: 14200,
+        isArchived: false,
+        isPrivate: false,
+        primaryLanguage: { name: "Rust" },
+        releases: {
+          nodes: [
+            {
+              tagName: "v2026.12.0",
+              name: "mise 2026.12.0",
+              description: "Faster tool shim resolution and parallel backend installs.",
+              url: "https://github.com/jdx/mise/releases/tag/v2026.12.0",
+              isDraft: false,
+              isPrerelease: false,
+              publishedAt: hoursAgo(6),
+              createdAt: hoursAgo(6),
+            },
+          ],
+        },
+      },
+      "astral-sh/uv": {
+        nameWithOwner: "astral-sh/uv",
+        description: "Extremely fast Python package and project manager",
+        url: "https://github.com/astral-sh/uv",
+        stargazerCount: 41000,
+        isArchived: false,
+        isPrivate: false,
+        primaryLanguage: { name: "Rust" },
+        releases: {
+          nodes: [
+            {
+              tagName: "0.5.8",
+              name: "uv 0.5.8",
+              description: "Improved workspace lockfile diagnostics.",
+              url: "https://github.com/astral-sh/uv/releases/tag/0.5.8",
+              isDraft: false,
+              isPrerelease: false,
+              publishedAt: daysAgo(10),
+              createdAt: daysAgo(10),
+            },
+          ],
+        },
+      },
+      "owner/stale-cli": {
+        nameWithOwner: "owner/stale-cli",
+        description: "CLI with active commits but old tag",
+        url: "https://github.com/owner/stale-cli",
+        stargazerCount: 820,
+        isArchived: false,
+        isPrivate: false,
+        primaryLanguage: { name: "Go" },
+        refs: {
+          nodes: [
+            {
+              name: "v1.2.0",
+              target: {
+                abbreviatedOid: "4455667",
+                messageHeadline: "Tag v1.2.0",
+                committedDate: daysAgo(64),
+                commitUrl: "https://github.com/owner/stale-cli/commit/4455667",
+              },
+            },
+          ],
+        },
+        defaultBranchRef: {
+          name: "main",
+          target: {
+            abbreviatedOid: "7c8d9e0",
+            messageHeadline: "feat: support streaming output",
+            committedDate: daysAgo(14),
+            commitUrl: "https://github.com/owner/stale-cli/commit/7c8d9e0",
+          },
+        },
+      },
+      "owner/commit-agent": {
+        nameWithOwner: "owner/commit-agent",
+        description: "Commit-only AI agent workflow",
+        url: "https://github.com/owner/commit-agent",
+        stargazerCount: 420,
+        isArchived: false,
+        isPrivate: false,
+        primaryLanguage: { name: "TypeScript" },
+        defaultBranchRef: {
+          name: "main",
+          target: {
+            abbreviatedOid: "9f8e7d6",
+            messageHeadline: "feat: add streaming parser",
+            committedDate: hoursAgo(2),
+            commitUrl: "https://github.com/owner/commit-agent/commit/9f8e7d6",
+          },
+        },
+      },
+      "owner/beta-tool": {
+        nameWithOwner: "owner/beta-tool",
+        description: "Pre-release opt-in agent runner",
+        url: "https://github.com/owner/beta-tool",
+        stargazerCount: 310,
+        isArchived: false,
+        isPrivate: false,
+        primaryLanguage: { name: "Python" },
+        releases: {
+          nodes: [
+            {
+              tagName: "v0.9.0-beta.2",
+              name: "Beta 2",
+              description: "Experimental MCP bridge.",
+              url: "https://github.com/owner/beta-tool/releases/tag/v0.9.0-beta.2",
+              isDraft: false,
+              isPrerelease: true,
+              publishedAt: hoursAgo(16),
+              createdAt: hoursAgo(16),
+            },
+          ],
+        },
+      },
+      "owner/broken-repo": {
+        nameWithOwner: "owner/broken-repo",
+        description: "Repo returning 404 while preserving snapshot",
+        url: "https://github.com/owner/broken-repo",
+        stargazerCount: 190,
+        isArchived: false,
+        isPrivate: false,
+        primaryLanguage: { name: "Go" },
+        releases: {
+          nodes: [
+            {
+              tagName: "v1.4.0",
+              name: "v1.4.0",
+              description: "Last stable release before 404.",
+              url: "https://github.com/owner/broken-repo/releases/tag/v1.4.0",
+              isDraft: false,
+              isPrerelease: false,
+              publishedAt: daysAgo(19),
+              createdAt: daysAgo(19),
+            },
+          ],
+        },
+      },
+      "owner/archived-custom": {
+        nameWithOwner: "owner/archived-custom",
+        description: "Archived custom tool kept visible",
+        url: "https://github.com/owner/archived-custom",
+        stargazerCount: 950,
+        isArchived: true,
+        isPrivate: false,
+        primaryLanguage: { name: "Rust" },
+        releases: {
+          nodes: [
+            {
+              tagName: "v2.0.1",
+              name: "Final 2.0.1",
+              description: "Final maintenance release.",
+              url: "https://github.com/owner/archived-custom/releases/tag/v2.0.1",
+              isDraft: false,
+              isPrerelease: false,
+              publishedAt: daysAgo(180),
+              createdAt: daysAgo(180),
+            },
+          ],
+        },
+      },
+      "owner/fresh-star": {
+        nameWithOwner: "owner/fresh-star",
+        description: "Recently starred FOSS library",
+        url: "https://github.com/owner/fresh-star",
+        stargazerCount: 5400,
+        isArchived: false,
+        isPrivate: false,
+        primaryLanguage: { name: "TypeScript" },
+        releases: {
+          nodes: [
+            {
+              tagName: "v1.0.2",
+              name: "v1.0.2",
+              description: "Minor type refinements.",
+              url: "https://github.com/owner/fresh-star/releases/tag/v1.0.2",
+              isDraft: false,
+              isPrerelease: false,
+              publishedAt: hoursAgo(2),
+              createdAt: hoursAgo(2),
+            },
+          ],
+        },
+      },
+      "owner/archived-star": {
+        nameWithOwner: "owner/archived-star",
+        description: "Old archived starred repository",
+        url: "https://github.com/owner/archived-star",
+        stargazerCount: 120,
+        isArchived: true,
+        isPrivate: false,
+        primaryLanguage: { name: "JavaScript" },
+        releases: {
+          nodes: [
+            {
+              tagName: "v0.4.0",
+              name: "v0.4.0",
+              url: "https://github.com/owner/archived-star/releases/tag/v0.4.0",
+              isDraft: false,
+              isPrerelease: false,
+              publishedAt: daysAgo(300),
+              createdAt: daysAgo(300),
+            },
+          ],
+        },
+      },
+    };
+
+    fakeGhServer = http.createServer((req, res) => {
+      let raw = "";
+      req.on("data", (c) => (raw += c));
+      req.on("end", () => {
+        const parsed = JSON.parse(raw || "{}") as { query?: string };
+        const q = parsed.query ?? "";
+        const data: Record<string, unknown> = {};
+        const errors: Array<{ message: string; path: string[] }> = [];
+
+        if (q.includes("StarredRepos")) {
+          data.viewer = {
+            starredRepositories: {
+              pageInfo: { hasNextPage: false, endCursor: "" },
+              nodes: [
+                { nameWithOwner: "Devolutions/UniGetUI", isPrivate: false },
+                { nameWithOwner: "astral-sh/uv", isPrivate: false },
+                { nameWithOwner: "owner/fresh-star", isPrivate: false },
+                { nameWithOwner: "owner/archived-star", isPrivate: false },
+              ],
+            },
+          };
+        } else if (q.includes("BatchRepos")) {
+          const re = /(r\d+):\s*repository\(owner:\s*"([^"]+)",\s*name:\s*"([^"]+)"\)/g;
+          let m: RegExpExecArray | null;
+          while ((m = re.exec(q)) !== null) {
+            const [, alias, owner, name] = m;
+            const full = `${owner}/${name}`;
+            if (breakBrokenRepo && full === "owner/broken-repo") {
+              data[alias] = null;
+              errors.push({ message: "404 Not Found", path: [alias] });
+            } else {
+              data[alias] = repoNodes[full] ?? null;
+            }
+          }
+        }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ data, errors }));
+      });
+    });
+
+    await new Promise<void>((resolve) => fakeGhServer.listen(0, "127.0.0.1", resolve));
+    const ghPort = (fakeGhServer.address() as { port: number }).port;
+
+    // 3. Write seed config.yaml
+    const seedPath = path.join(tempDir, "seed.yaml");
+    fs.writeFileSync(
+      seedPath,
+      `schedule_hours: 3
+stars:
+  enabled: true
+  default_group: stars
+  default_priority: 3
+  exclude_private: true
+groups:
+  - id: core
+    name: Core Apps
+    order: 1
+    color: "#ef4444"
+  - id: dev
+    name: Dev & CLI
+    order: 2
+    color: "#3b82f6"
+  - id: ai
+    name: AI & Agents
+    order: 3
+    color: "#8b5cf6"
+  - id: stars
+    name: GitHub Stars
+    order: 99
+    color: "#6b7280"
+repos:
+  - repo: Devolutions/UniGetUI
+    group: core
+    priority: 1
+    update_cmd: "winget upgrade MartiCliment.UniGetUI"
+  - repo: jdx/mise
+    group: dev
+    priority: 1
+    update_cmd: "mise self-update"
+  - repo: astral-sh/uv
+    group: dev
+    priority: 1
+    update_cmd: "uv self update"
+  - repo: owner/stale-cli
+    group: dev
+    priority: 2
+  - repo: owner/commit-agent
+    group: ai
+    priority: 2
+    note: "No releases, follows main"
+  - repo: owner/beta-tool
+    group: ai
+    priority: 2
+    include_prereleases: true
+  - repo: owner/broken-repo
+    group: core
+    priority: 2
+  - repo: owner/archived-custom
+    group: dev
+    priority: 3
+`
+    );
+
+    // 4. Pick free port and launch real Go binary
+    const apiPort = await new Promise<number>((resolve) => {
+      const s = http.createServer();
+      s.listen(0, "127.0.0.1", () => {
+        const p = (s.address() as { port: number }).port;
+        s.close(() => resolve(p));
+      });
+    });
+    baseUrl = `http://127.0.0.1:${apiPort}`;
+
+    apiProc = spawn(BIN_PATH, [], {
+      env: {
+        ...process.env,
+        DB_PATH: path.join(tempDir, "e2e.db"),
+        LISTEN_ADDR: `127.0.0.1:${apiPort}`,
+        AUTH_TOKEN: "e2e-secret",
+        GITHUB_TOKEN: "e2e-gh-token",
+        GITHUB_GRAPHQL_URL: `http://127.0.0.1:${ghPort}`,
+        CONFIG_SEED_PATH: seedPath,
+      },
+      stdio: "inherit",
+    });
+
+    // Wait for health endpoint
+    for (let i = 0; i < 40; i++) {
+      try {
+        const r = await fetch(`${baseUrl}/api/health`);
+        if (r.ok) break;
+      } catch {
+        // retry
+      }
+      await new Promise((r) => setTimeout(r, 150));
+    }
+
+    // Sync 1 (healthy) + Sync 2 (owner/broken-repo returns 404 while preserving v1.4.0)
+    await fetch(`${baseUrl}/api/sync`, {
+      method: "POST",
+      headers: { Authorization: "Bearer e2e-secret" },
+    });
+    breakBrokenRepo = true;
+    await fetch(`${baseUrl}/api/sync`, {
+      method: "POST",
+      headers: { Authorization: "Bearer e2e-secret" },
+    });
+  });
+
+  test.afterAll(async () => {
+    apiProc?.kill("SIGTERM");
+    await new Promise<void>((resolve) => fakeGhServer?.close(() => resolve()));
+    if (fs.existsSync(BIN_PATH)) fs.unlinkSync(BIN_PATH);
+    if (tempDir && fs.existsSync(tempDir)) fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  test("verifies auth, known totals, words audit, XSS-safe drawer, reload persistence, and captures QA screenshots", async ({
+    browser,
+  }) => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+    const page = await context.newPage();
+
+    // 1. Login gate
+    await page.goto(baseUrl);
+    await expect(page.getByText("FOSS Tracker Sign In")).toBeVisible();
+    await page.getByLabel(/Access token/i).fill("e2e-secret");
+    await page.getByRole("button", { name: "Sign in" }).click();
+
+    // 2. Known totals & zero-sentence check on KPI strip
+    const kpiSection = page.getByRole("region", { name: "Key metrics" });
+    await expect(kpiSection.getByRole("button", { name: /P1 Unread/i })).toContainText("2");
+    await expect(kpiSection.getByRole("button", { name: /Total Unread/i })).toContainText("5");
+    await expect(kpiSection.getByRole("button", { name: /Stale Releases/i })).toContainText("1");
+    await expect(kpiSection.getByRole("button", { name: /Sync Errors/i })).toContainText("1");
+
+    const kpiText = (await kpiSection.innerText()).trim();
+    expect(kpiText).not.toMatch(/[.!?]\s/);
+
+    const sidebar = page.getByRole("complementary", { name: "Feed navigation" });
+    await expect(sidebar.getByRole("button", { name: /Core Apps/i })).toContainText("1");
+    await expect(sidebar.getByRole("button", { name: /Dev & CLI/i })).toContainText("1");
+    await expect(sidebar.getByRole("button", { name: /AI & Agents/i })).toContainText("2");
+    await expect(sidebar.getByRole("button", { name: /GitHub Stars/i })).toContainText("1");
+    await expect(page.getByTestId("filtered-count")).toContainText("9 shown");
+
+    // Screenshot: Desktop 1440 Dark
+    await page.screenshot({ path: path.join(QA_DIR, "desktop-1440-dark.png") });
+
+    // Screenshot: Desktop 1440 Light
+    await page.getByRole("button", { name: "Light theme" }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+    await page.screenshot({ path: path.join(QA_DIR, "desktop-1440-light.png") });
+    await page.getByRole("button", { name: "Dark theme" }).click();
+
+    // 3. Detail Drawer & XSS check + Screenshot
+    await page.getByTestId("repo-card-1").getByRole("button", { name: "Details" }).click();
+    const drawer = page.getByRole("dialog", { name: "Devolutions/UniGetUI details" });
+    await expect(drawer.getByText("UniGetUI 2026.3.6")).toBeVisible();
+    await expect(drawer.getByText("UniGetUI 2026.3.4")).toBeVisible();
+    const drawerHtml = await drawer.innerHTML();
+    expect(drawerHtml).not.toContain("<script");
+    expect(drawerHtml).not.toContain("onerror");
+    expect(drawerHtml).not.toContain("javascript:");
+    await expect(drawer.getByRole("link", { name: "Release docs" })).toHaveAttribute(
+      "href",
+      "https://github.com/Devolutions/UniGetUI/releases/tag/v2026.3.6"
+    );
+    await page.screenshot({ path: path.join(QA_DIR, "desktop-1440-drawer.png") });
+    await page.getByRole("button", { name: "Close drawer" }).click();
+
+    // 4. Ultrawide 1920 check: verify 4-column grid via getComputedStyle
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    const gridCols = await page.locator("main > div").nth(1).evaluate((el) => getComputedStyle(el).gridTemplateColumns);
+    expect(gridCols.split(" ").length).toBe(4);
+    await page.screenshot({ path: path.join(QA_DIR, "ultrawide-1920-dark.png") });
+
+    // 5. Phone 375px check: no horizontal overflow + Menu grid popover
+    await page.setViewportSize({ width: 375, height: 812 });
+    const overflow = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+    }));
+    expect(overflow.scrollWidth).toBe(overflow.innerWidth);
+    await page.screenshot({ path: path.join(QA_DIR, "phone-375-dark.png"), fullPage: true });
+
+    await page.getByRole("button", { name: "Menu" }).click();
+    await expect(page.getByRole("dialog", { name: "Navigation menu" })).toBeVisible();
+    await page.screenshot({ path: path.join(QA_DIR, "phone-375-menu.png") });
+    await page.keyboard.press("Escape");
+
+    // 6. Reduced motion screenshot
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.screenshot({ path: path.join(QA_DIR, "reduced-motion-dark.png") });
+
+    // 7. Mark Devolutions/UniGetUI seen & verify persistence across full reload
+    await page.getByTestId("repo-card-1").getByRole("button", { name: "Seen" }).click();
+    await expect(kpiSection.getByRole("button", { name: /Total Unread/i })).toContainText("4");
+    await page.reload();
+    await expect(kpiSection.getByRole("button", { name: /Total Unread/i })).toContainText("4");
+    await expect(kpiSection.getByRole("button", { name: /P1 Unread/i })).toContainText("1");
+
+    await context.close();
+  });
+});
