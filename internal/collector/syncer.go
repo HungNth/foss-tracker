@@ -1,0 +1,260 @@
+package collector
+
+import (
+	"context"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/nth/github-foss-tracker/internal/domain"
+	"github.com/nth/github-foss-tracker/internal/store"
+)
+
+type inflightSync struct {
+	done chan struct{}
+	run  *domain.SyncRun
+	err  error
+}
+
+// Syncer orchestrates single-flight scheduled and manual Sync Runs.
+type Syncer struct {
+	store  *store.Store
+	client *Client
+	now    func() time.Time
+
+	mu       sync.Mutex
+	inflight *inflightSync
+
+	resetCh chan struct{}
+}
+
+// NewSyncer constructs a Syncer backed by store and GraphQL client.
+func NewSyncer(st *store.Store, client *Client) *Syncer {
+	return &Syncer{
+		store:   st,
+		client:  client,
+		now:     func() time.Time { return time.Now().UTC() },
+		resetCh: make(chan struct{}, 1),
+	}
+}
+
+// NotifyScheduleChanged wakes the periodic scheduler so updated intervals take effect immediately.
+func (s *Syncer) NotifyScheduleChanged() {
+	select {
+	case s.resetCh <- struct{}{}:
+	default:
+	}
+}
+
+// StartScheduler runs periodic Sync Runs in the background until ctx is cancelled.
+func (s *Syncer) StartScheduler(ctx context.Context) {
+	go func() {
+		for {
+			interval := 3 * time.Hour
+			if settings, err := s.store.GetSettings(); err == nil && settings.SyncIntervalMinutes >= domain.MinSyncIntervalMinutes {
+				interval = time.Duration(settings.SyncIntervalMinutes) * time.Minute
+			}
+			timer := time.NewTimer(interval)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-s.resetCh:
+				timer.Stop()
+				continue
+			case <-timer.C:
+				_, _ = s.TriggerSync(ctx, "scheduled")
+			}
+		}
+	}()
+}
+
+// MaybeStartInitialSync triggers a non-blocking initial Sync Run on first boot before any Sync Run exists.
+func (s *Syncer) MaybeStartInitialSync(ctx context.Context) {
+	lastRun, err := s.store.LatestSyncRun()
+	if err != nil || lastRun != nil {
+		return
+	}
+	if s.client.token == "" && s.client.endpoint == DefaultGitHubGraphQLURL {
+		return
+	}
+	go func() {
+		_, _ = s.TriggerSync(ctx, "startup")
+	}()
+}
+
+// TriggerSync executes a Sync Run with single-flight coalescing across concurrent callers.
+func (s *Syncer) TriggerSync(ctx context.Context, trigger string) (*domain.SyncRun, error) {
+	s.mu.Lock()
+	if s.inflight != nil {
+		flight := s.inflight
+		s.mu.Unlock()
+		select {
+		case <-flight.done:
+			return flight.run, flight.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	flight := &inflightSync{done: make(chan struct{})}
+	s.inflight = flight
+	s.mu.Unlock()
+
+	run, err := s.executeFullSync(ctx, trigger)
+
+	s.mu.Lock()
+	flight.run = run
+	flight.err = err
+	close(flight.done)
+	s.inflight = nil
+	s.mu.Unlock()
+
+	return run, err
+}
+
+func (s *Syncer) executeFullSync(ctx context.Context, trigger string) (*domain.SyncRun, error) {
+	started := s.now()
+	runID, err := s.store.StartSyncRun(trigger, started)
+	if err != nil {
+		return nil, err
+	}
+
+	settings, err := s.store.GetSettings()
+	if err != nil {
+		_ = s.store.FinishSyncRun(runID, "error", 0, 1, err.Error(), s.now())
+		return nil, err
+	}
+
+	var starsErr string
+	if settings.StarsEnabled && (s.client.token != "" || s.client.endpoint != DefaultGitHubGraphQLURL) {
+		starred, err := s.client.FetchStarredRepos(ctx)
+		if err != nil {
+			starsErr = fmt.Sprintf("stars sync failed: %v", err)
+		} else if err := s.store.ReconcileStarredRepos(starred, settings); err != nil {
+			starsErr = fmt.Sprintf("stars reconcile failed: %v", err)
+		}
+	}
+
+	repos, err := s.store.ListAllTrackedRepos()
+	if err != nil {
+		_ = s.store.FinishSyncRun(runID, "error", 0, 1, err.Error(), s.now())
+		return nil, err
+	}
+
+	targets := make([]RepoTarget, len(repos))
+	repoByID := make(map[int64]domain.TrackedRepo, len(repos))
+	for i, r := range repos {
+		targets[i] = RepoTarget{
+			RepoID:         r.ID,
+			FullName:       r.FullName,
+			BranchOverride: r.BranchOverride,
+		}
+		repoByID[r.ID] = r
+	}
+
+	results := s.client.FetchRepos(ctx, targets)
+	checked := len(results)
+	errCount := 0
+	for _, res := range results {
+		repo := repoByID[res.Target.RepoID]
+		if res.Err != nil {
+			errCount++
+			_ = s.store.MarkRepoError(repo.ID, res.Err.Error(), s.now())
+			continue
+		}
+		if err := s.persistFetchedRepo(repo, res.Repo, s.now()); err != nil {
+			errCount++
+			_ = s.store.MarkRepoError(repo.ID, fmt.Sprintf("save snapshot: %v", err), s.now())
+		}
+	}
+
+	status := "ok"
+	errMsg := starsErr
+	if errCount > 0 {
+		if errCount == checked && checked > 0 {
+			status = "error"
+		} else {
+			status = "partial_error"
+		}
+		if errMsg != "" {
+			errMsg = fmt.Sprintf("%s; %d repository error(s)", errMsg, errCount)
+		} else {
+			errMsg = fmt.Sprintf("%d repository error(s)", errCount)
+		}
+	} else if starsErr != "" {
+		status = "partial_error"
+	}
+
+	finished := s.now()
+	if err := s.store.FinishSyncRun(runID, status, checked, errCount, errMsg, finished); err != nil {
+		return nil, err
+	}
+	return s.store.LatestSyncRun()
+}
+
+// RefreshRepo fetches and persists fresh metadata for a single Tracked Repo immediately.
+func (s *Syncer) RefreshRepo(ctx context.Context, repoID int64) (domain.TrackedRepo, error) {
+	repo, err := s.store.GetTrackedRepo(repoID)
+	if err != nil {
+		return domain.TrackedRepo{}, err
+	}
+	results := s.client.FetchRepos(ctx, []RepoTarget{{
+		RepoID:         repo.ID,
+		FullName:       repo.FullName,
+		BranchOverride: repo.BranchOverride,
+	}})
+	if len(results) == 0 {
+		return domain.TrackedRepo{}, fmt.Errorf("empty fetch result")
+	}
+	res := results[0]
+	if res.Err != nil {
+		_ = s.store.MarkRepoError(repo.ID, res.Err.Error(), s.now())
+		return s.store.GetTrackedRepo(repo.ID)
+	}
+	if err := s.persistFetchedRepo(repo, res.Repo, s.now()); err != nil {
+		_ = s.store.MarkRepoError(repo.ID, err.Error(), s.now())
+		return s.store.GetTrackedRepo(repo.ID)
+	}
+	return s.store.GetTrackedRepo(repo.ID)
+}
+
+func (s *Syncer) persistFetchedRepo(repo domain.TrackedRepo, fetched *domain.FetchedRepo, fetchedAt time.Time) error {
+	commit := fetched.DefaultCommit
+	if repo.BranchOverride != "" && fetched.BranchCommit != nil {
+		commit = fetched.BranchCommit
+	}
+
+	latest := domain.ResolveTrackMode(repo.TrackMode, repo.IncludePrereleases, fetched.Releases, fetched.Tags, commit)
+	var branchActivity *domain.DefaultBranchActivity
+	if commit != nil && commit.ShortSHA != "" {
+		branchActivity = &domain.DefaultBranchActivity{
+			SHA:         commit.ShortSHA,
+			Message:     domain.FirstLine(commit.Message),
+			CommittedAt: commit.CommittedAt.UTC(),
+			URL:         commit.URL,
+		}
+	}
+
+	stale := domain.IsStaleRelease(latest, branchActivity)
+	historyLimit := 10
+	if repo.Bootstrapped {
+		historyLimit = 5
+	}
+	history := domain.CollectHistoryUpdates(repo.TrackMode, repo.IncludePrereleases, fetched.Releases, fetched.Tags, latest, historyLimit)
+
+	return s.store.ApplyRepoSnapshot(store.RepoSnapshotUpdate{
+		RepoID:        repo.ID,
+		CanonicalName: fetched.FullName,
+		Description:   fetched.Description,
+		HTMLURL:       fetched.HTMLURL,
+		Stars:         fetched.Stars,
+		Language:      fetched.Language,
+		Archived:      fetched.Archived,
+		IsPrivate:     fetched.IsPrivate,
+		Latest:        latest,
+		BranchCommit:  branchActivity,
+		StaleRelease:  stale,
+		History:       history,
+		FetchedAt:     fetchedAt,
+	})
+}

@@ -1,0 +1,403 @@
+import { useEffect, useState } from "react";
+import { AlertTriangle, Ban, Check, Clock, ExternalLink, RefreshCw, Trash2, X } from "lucide-react";
+import { renderSafeMarkdown } from "../markdown";
+import type { Group, Priority, RuntimeAdapter, TrackMode, TrackedRepo, Update } from "../types";
+import { formatLocalDateTime, formatRelativeTime, safeHttpsUrl } from "../utils";
+
+interface DetailDrawerProps {
+  repo: TrackedRepo;
+  groups: Group[];
+  adapter: RuntimeAdapter;
+  now?: Date;
+  onClose: () => void;
+  onUpdated: () => Promise<void>;
+}
+
+export function DetailDrawer({ repo, groups, adapter, now, onClose, onUpdated }: DetailDrawerProps) {
+  const [updates, setUpdates] = useState<Update[]>([]);
+  const [loadingUpdates, setLoadingUpdates] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const [groupId, setGroupId] = useState(repo.group);
+  const [priority, setPriority] = useState<Priority>(repo.priority);
+  const [trackMode, setTrackMode] = useState<TrackMode>(repo.track_mode);
+  const [includePre, setIncludePre] = useState(repo.include_prereleases);
+  const [branchOverride, setBranchOverride] = useState(repo.branch_override ?? "");
+  const [updateCmd, setUpdateCmd] = useState(repo.update_cmd ?? "");
+  const [note, setNote] = useState(repo.note ?? "");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setGroupId(repo.group);
+    setPriority(repo.priority);
+    setTrackMode(repo.track_mode);
+    setIncludePre(repo.include_prereleases);
+    setBranchOverride(repo.branch_override ?? "");
+    setUpdateCmd(repo.update_cmd ?? "");
+    setNote(repo.note ?? "");
+  }, [repo]);
+
+  useEffect(() => {
+    let active = true;
+    setLoadingUpdates(true);
+    adapter
+      .fetchUpdates(repo.id)
+      .then((list) => {
+        if (active) {
+          setUpdates(list);
+          setErrorMsg(null);
+        }
+      })
+      .catch((err) => {
+        if (active) setErrorMsg(err instanceof Error ? err.message : "Failed to load updates");
+      })
+      .finally(() => {
+        if (active) setLoadingUpdates(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [adapter, repo.id]);
+
+  const safeRepoUrl = safeHttpsUrl(repo.html_url);
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await adapter.patchRepo(repo.id, {
+        group: groupId,
+        priority,
+        track_mode: trackMode,
+        include_prereleases: includePre,
+        branch_override: branchOverride,
+        update_cmd: updateCmd,
+        note,
+      });
+      await onUpdated();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Save failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSwitchToCommit = async () => {
+    setBusy(true);
+    try {
+      await adapter.patchRepo(repo.id, { track_mode: "commit" });
+      await adapter.refreshRepo(repo.id);
+      await onUpdated();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to switch mode");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRefresh = async () => {
+    setBusy(true);
+    try {
+      await adapter.refreshRepo(repo.id);
+      const nextUpdates = await adapter.fetchUpdates(repo.id);
+      setUpdates(nextUpdates);
+      await onUpdated();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Refresh failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleExclude = async () => {
+    setBusy(true);
+    try {
+      await adapter.excludeRepo(repo.id, "Muted from detail drawer");
+      await onUpdated();
+      onClose();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Exclude failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    setBusy(true);
+    try {
+      await adapter.deleteRepo(repo.id);
+      await onUpdated();
+      onClose();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Delete failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end bg-black/45">
+      <div
+        role="dialog"
+        aria-label={`${repo.full_name} details`}
+        className="pop-surface flex h-full w-full flex-col overflow-hidden border-l border-line bg-card sm:w-[460px]"
+      >
+        <div className="flex items-start justify-between gap-3 border-b border-line px-5 py-4">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h2 className="truncate text-[16px] font-semibold text-ink">{repo.full_name}</h2>
+              {safeRepoUrl && (
+                <a
+                  href={safeRepoUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Open on GitHub"
+                  className="text-muted hover:text-accent"
+                >
+                  <ExternalLink size={15} />
+                </a>
+              )}
+            </div>
+            <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-muted">
+              <span className="rounded border border-line bg-soft px-1.5 py-0.5 text-[11px]">{repo.origin}</span>
+              {repo.language && <span>{repo.language}</span>}
+              {repo.status === "error" && (
+                <span className="inline-flex items-center gap-1 text-down">
+                  <AlertTriangle size={12} />
+                  <span>{repo.error || "Fetch error"}</span>
+                </span>
+              )}
+            </div>
+          </div>
+          <button
+            type="button"
+            aria-label="Close drawer"
+            onClick={onClose}
+            className="rounded-lg p-1.5 text-muted hover:bg-soft hover:text-ink"
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
+          {errorMsg && (
+            <div role="alert" className="rounded-lg border border-down/30 bg-down/10 px-3 py-2 text-[12px] text-down">
+              {errorMsg}
+            </div>
+          )}
+
+          {/* Quick action bar */}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleRefresh()}
+              className="inline-flex items-center gap-1 rounded-lg border border-line bg-page px-2.5 py-1.5 text-[12px] font-medium text-ink hover:bg-soft"
+            >
+              <RefreshCw size={13} />
+              <span>Refresh</span>
+            </button>
+            {repo.unread && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  await adapter.markSeen(repo.id);
+                  await onUpdated();
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-line bg-page px-2.5 py-1.5 text-[12px] font-medium text-ink hover:bg-soft"
+              >
+                <Check size={13} />
+                <span>Mark seen</span>
+              </button>
+            )}
+            {repo.stale_release && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleSwitchToCommit()}
+                className="inline-flex items-center gap-1 rounded-lg border border-warn/40 bg-warn/10 px-2.5 py-1.5 text-[12px] font-medium text-warn hover:bg-warn/20"
+              >
+                <Clock size={13} />
+                <span>Switch to commit</span>
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleExclude()}
+              className="inline-flex items-center gap-1 rounded-lg border border-line bg-page px-2.5 py-1.5 text-[12px] text-ink-2 hover:bg-soft hover:text-ink"
+            >
+              <Ban size={13} />
+              <span>Exclude</span>
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleDelete()}
+              className="ml-auto inline-flex items-center gap-1 rounded-lg border border-down/30 px-2.5 py-1.5 text-[12px] text-down hover:bg-down/10"
+            >
+              <Trash2 size={13} />
+              <span>Delete</span>
+            </button>
+          </div>
+
+          {/* Inline configuration form */}
+          <form onSubmit={handleSave} className="space-y-3 rounded-xl border border-line bg-page p-3.5">
+            <div className="grid grid-cols-2 gap-3">
+              <label className="flex flex-col gap-1 text-[12px] text-ink-2">
+                <span>Group</span>
+                <select
+                  value={groupId}
+                  onChange={(e) => setGroupId(e.target.value)}
+                  className="h-8 rounded-lg border border-line bg-card px-2 text-[13px] text-ink"
+                >
+                  {groups.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="flex flex-col gap-1 text-[12px] text-ink-2">
+                <span>Priority</span>
+                <select
+                  value={priority}
+                  onChange={(e) => setPriority(Number(e.target.value) as Priority)}
+                  className="h-8 rounded-lg border border-line bg-card px-2 text-[13px] text-ink"
+                >
+                  <option value={1}>P1 — High</option>
+                  <option value={2}>P2 — Medium</option>
+                  <option value={3}>P3 — Low</option>
+                </select>
+              </label>
+
+              <label className="flex flex-col gap-1 text-[12px] text-ink-2">
+                <span>Track Mode</span>
+                <select
+                  value={trackMode}
+                  onChange={(e) => setTrackMode(e.target.value as TrackMode)}
+                  className="h-8 rounded-lg border border-line bg-card px-2 text-[13px] text-ink"
+                >
+                  <option value="auto">auto (Release → Tag → Commit)</option>
+                  <option value="release">release</option>
+                  <option value="tag">tag</option>
+                  <option value="commit">commit</option>
+                </select>
+              </label>
+
+              <label className="flex flex-col gap-1 text-[12px] text-ink-2">
+                <span>Branch override</span>
+                <input
+                  type="text"
+                  value={branchOverride}
+                  onChange={(e) => setBranchOverride(e.target.value)}
+                  placeholder="default"
+                  className="h-8 rounded-lg border border-line bg-card px-2 text-[13px] text-ink"
+                />
+              </label>
+            </div>
+
+            <label className="flex items-center gap-2 text-[12px] text-ink-2">
+              <input
+                type="checkbox"
+                checked={includePre}
+                onChange={(e) => setIncludePre(e.target.checked)}
+              />
+              <span>Include pre-releases</span>
+            </label>
+
+            <label className="flex flex-col gap-1 text-[12px] text-ink-2">
+              <span>Update command</span>
+              <input
+                type="text"
+                value={updateCmd}
+                onChange={(e) => setUpdateCmd(e.target.value)}
+                placeholder="winget upgrade ... / mise up ..."
+                className="h-8 rounded-lg border border-line bg-card px-2 font-mono text-[12px] text-ink"
+              />
+            </label>
+
+            <label className="flex flex-col gap-1 text-[12px] text-ink-2">
+              <span>Note</span>
+              <textarea
+                rows={2}
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="Personal notes..."
+                className="rounded-lg border border-line bg-card px-2 py-1.5 text-[13px] text-ink"
+              />
+            </label>
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={busy}
+                className="rounded-lg bg-accent px-3 py-1.5 text-[12px] font-medium text-on-accent hover:opacity-90 disabled:opacity-50"
+              >
+                Save changes
+              </button>
+            </div>
+          </form>
+
+          {/* Chronological Update History */}
+          <section aria-label="Update history" className="space-y-3">
+            <h3 className="text-[13px] font-semibold text-ink">Update History</h3>
+            {loadingUpdates ? (
+              <p className="text-[13px] text-muted">Loading history…</p>
+            ) : updates.length === 0 ? (
+              <p className="text-[13px] text-muted">No recorded update history yet.</p>
+            ) : (
+              <div className="space-y-3">
+                {updates.map((u, i) => {
+                  const link = safeHttpsUrl(u.url);
+                  const safeHtml = u.body ? renderSafeMarkdown(u.body) : "";
+                  return (
+                    <div key={`${u.kind}-${u.label}-${i}`} className="rounded-xl border border-line bg-page p-3.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="rounded bg-soft px-1.5 py-0.5 text-[11px] font-medium uppercase text-ink-2">
+                            {u.kind}
+                          </span>
+                          {link ? (
+                            <a
+                              href={link}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="tnum text-[13px] font-semibold text-accent hover:underline"
+                            >
+                              {u.label}
+                            </a>
+                          ) : (
+                            <span className="tnum text-[13px] font-semibold text-ink">{u.label}</span>
+                          )}
+                          {u.is_prerelease && (
+                            <span className="rounded bg-warn/15 px-1.5 py-0.5 text-[11px] text-warn">Pre-release</span>
+                          )}
+                        </div>
+                        <span title={formatLocalDateTime(u.published_at)} className="tnum text-[12px] text-muted">
+                          {formatRelativeTime(u.published_at, now)}
+                        </span>
+                      </div>
+
+                      {u.title && <p className="mt-1 text-[13px] font-medium text-ink">{u.title}</p>}
+                      {safeHtml ? (
+                        <div
+                          className="prose-notes mt-2 space-y-1.5 text-[13px] text-ink-2 [&_a[href]]:text-accent [&_a[href]]:underline [&_code]:rounded [&_code]:bg-soft [&_code]:px-1 [&_ul]:list-disc [&_ul]:pl-5"
+                          dangerouslySetInnerHTML={{ __html: safeHtml }}
+                        />
+                      ) : (
+                        u.summary && <p className="mt-1 text-[13px] text-ink-2">{u.summary}</p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,458 @@
+import { useState } from "react";
+import {
+  AlertTriangle,
+  Archive,
+  Check,
+  Clock,
+  Copy,
+  FlaskConical,
+  GitCommitHorizontal,
+  RefreshCw,
+  Tag,
+  TagIcon,
+} from "lucide-react";
+import type { Group, TrackedRepo, ViewMode } from "../types";
+import { formatCompactStars, formatLocalDateTime, formatRelativeTime, safeHttpsUrl } from "../utils";
+
+interface RepoListProps {
+  repos: TrackedRepo[];
+  groupsById: Record<string, Group>;
+  viewMode: ViewMode;
+  loading: boolean;
+  stale: boolean;
+  hasAnyReposInFeed: boolean;
+  now?: Date;
+  onSelectRepo: (repo: TrackedRepo) => void;
+  onMarkSeen: (repoId: number) => void;
+  onRefreshRepo: (repoId: number) => void;
+  onOpenAddRepo: () => void;
+  onOpenSettings: () => void;
+  onResetFilters: () => void;
+  onHoverListChange?: (hovering: boolean) => void;
+}
+
+function KindBadge({ repo }: { repo: TrackedRepo }) {
+  const kind = repo.latest?.kind;
+  if (!kind) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-md bg-soft px-2 py-0.5 text-[12px] text-muted">
+        <span>Pending</span>
+      </span>
+    );
+  }
+  if (kind === "release") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-md bg-up/15 px-2 py-0.5 text-[12px] font-medium text-up">
+        <TagIcon size={12} strokeWidth={1.5} />
+        <span>Release</span>
+      </span>
+    );
+  }
+  if (kind === "tag") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-md bg-tag/15 px-2 py-0.5 text-[12px] font-medium text-tag">
+        <Tag size={12} strokeWidth={1.5} />
+        <span>Tag</span>
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 rounded-md bg-commit/15 px-2 py-0.5 text-[12px] font-medium text-commit">
+      <GitCommitHorizontal size={12} strokeWidth={1.5} />
+      <span>Commit</span>
+    </span>
+  );
+}
+
+function CopyCmdButton({ cmd }: { cmd: string }) {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    try {
+      await navigator.clipboard?.writeText(cmd);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    } catch {
+      // Fallback ignored in environments without clipboard permissions
+    }
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={handleCopy}
+      title={`Copy command: ${cmd}`}
+      className="inline-flex items-center gap-1 rounded-md border border-line bg-page px-2 py-1 text-[12px] text-ink-2 hover:bg-soft hover:text-ink"
+    >
+      {copied ? <Check size={13} className="text-up" /> : <Copy size={13} strokeWidth={1.3} />}
+      <span>{copied ? "Copied" : "Copy cmd"}</span>
+    </button>
+  );
+}
+
+export function RepoList({
+  repos,
+  groupsById,
+  viewMode,
+  loading,
+  stale,
+  hasAnyReposInFeed,
+  now,
+  onSelectRepo,
+  onMarkSeen,
+  onRefreshRepo,
+  onOpenAddRepo,
+  onOpenSettings,
+  onResetFilters,
+  onHoverListChange,
+}: RepoListProps) {
+  if (loading) {
+    return (
+      <div aria-busy="true" aria-label="Loading repositories" className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+        {Array.from({ length: 6 }).map((_, idx) => (
+          <div key={idx} className="h-44 rounded-2xl border border-line bg-card p-5 card-surface">
+            <div className="h-4 w-1/2 rounded bg-soft" />
+            <div className="mt-3 h-3 w-3/4 rounded bg-soft" />
+            <div className="mt-6 h-3 w-full rounded bg-soft" />
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  if (!hasAnyReposInFeed) {
+    return (
+      <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-line-strong bg-card px-6 py-12 text-center card-surface">
+        <p className="text-[15px] font-medium text-ink">No repositories tracked yet</p>
+        <p className="max-w-md text-[13px] text-muted">
+          Add a repository manually, import a config.yaml file, or enable GitHub Stars synchronization.
+        </p>
+        <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
+          <button
+            type="button"
+            onClick={onOpenAddRepo}
+            className="rounded-lg bg-accent px-3 py-1.5 text-[13px] font-medium text-on-accent hover:opacity-90"
+          >
+            Add repo
+          </button>
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="rounded-lg border border-line bg-page px-3 py-1.5 text-[13px] font-medium text-ink-2 hover:bg-soft hover:text-ink"
+          >
+            Open Settings
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (repos.length === 0) {
+    return (
+      <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-line-strong bg-card px-6 py-10 text-center card-surface">
+        <p className="text-[14px] font-medium text-ink">No repositories match active filters</p>
+        <button
+          type="button"
+          onClick={onResetFilters}
+          className="rounded-lg border border-line bg-page px-3 py-1.5 text-[12px] font-medium text-ink-2 hover:bg-soft hover:text-ink"
+        >
+          Reset filters (Esc)
+        </button>
+      </div>
+    );
+  }
+
+  const containerStateClass = stale ? "opacity-40 pointer-events-none" : "";
+
+  if (viewMode === "compact") {
+    return (
+      <div
+        onMouseEnter={() => onHoverListChange?.(true)}
+        onMouseLeave={() => onHoverListChange?.(false)}
+        className={`overflow-hidden rounded-2xl border border-line bg-card card-surface ${containerStateClass}`}
+      >
+        <div className="divide-y divide-line">
+          {repos.map((repo) => {
+            const grp = groupsById[repo.group];
+            const updateUrl = safeHttpsUrl(repo.latest?.url) ?? safeHttpsUrl(repo.html_url);
+            const relTime = formatRelativeTime(repo.latest?.published_at, now);
+            const exactTime = formatLocalDateTime(repo.latest?.published_at);
+
+            return (
+              <div
+                key={repo.id}
+                className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 hover:bg-soft/60"
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <span
+                    aria-label={repo.unread ? "Unread" : "Seen"}
+                    className={`h-2 w-2 shrink-0 rounded-full ${repo.unread ? "bg-accent" : "bg-line-strong"}`}
+                  />
+                  <span className="tnum shrink-0 rounded border border-line px-1.5 py-0.5 text-[11px] font-medium text-ink-2">
+                    P{repo.priority}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onSelectRepo(repo)}
+                    className="truncate text-left text-[13px] font-medium text-ink hover:text-accent"
+                  >
+                    {repo.full_name}
+                  </button>
+                  {grp && (
+                    <span className="hidden items-center gap-1 text-[12px] text-muted sm:inline-flex">
+                      <span className="h-2 w-2 rounded-full" style={{ backgroundColor: grp.color || "var(--token-muted)" }} />
+                      <span>{grp.name}</span>
+                    </span>
+                  )}
+                  <KindBadge repo={repo} />
+                  {repo.latest && updateUrl && (
+                    <a
+                      href={updateUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="tnum truncate text-[12px] font-medium text-ink-2 hover:text-accent hover:underline"
+                    >
+                      {repo.latest.label}
+                    </a>
+                  )}
+                  {repo.latest?.is_prerelease && (
+                    <span className="inline-flex items-center gap-0.5 rounded bg-warn/15 px-1.5 py-0.5 text-[11px] text-warn">
+                      <FlaskConical size={11} />
+                      <span>Pre</span>
+                    </span>
+                  )}
+                  {repo.stale_release && (
+                    <span className="inline-flex items-center gap-0.5 rounded bg-warn/15 px-1.5 py-0.5 text-[11px] text-warn">
+                      <Clock size={11} />
+                      <span>Stale ≥14d</span>
+                    </span>
+                  )}
+                  {repo.archived && (
+                    <span className="inline-flex items-center gap-0.5 rounded bg-soft px-1.5 py-0.5 text-[11px] text-muted">
+                      <Archive size={11} />
+                      <span>Archived</span>
+                    </span>
+                  )}
+                  {repo.status === "error" && (
+                    <span title={repo.error} className="inline-flex items-center gap-0.5 rounded bg-down/15 px-1.5 py-0.5 text-[11px] font-medium text-down">
+                      <AlertTriangle size={11} />
+                      <span>Error</span>
+                    </span>
+                  )}
+                  <span className="hidden max-w-[260px] truncate text-[12px] text-muted xl:inline">
+                    {repo.latest?.summary || repo.latest?.title || repo.description || ""}
+                  </span>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-2">
+                  <span title={exactTime} className="tnum text-[12px] text-muted">
+                    {relTime}
+                  </span>
+                  {repo.status === "error" && (
+                    <button
+                      type="button"
+                      onClick={() => onRefreshRepo(repo.id)}
+                      title="Retry fetch"
+                      className="inline-flex items-center gap-1 rounded-md border border-down/30 px-2 py-1 text-[12px] text-down hover:bg-down/10"
+                    >
+                      <RefreshCw size={12} />
+                      <span>Retry</span>
+                    </button>
+                  )}
+                  {repo.update_cmd && <CopyCmdButton cmd={repo.update_cmd} />}
+                  {repo.unread && (
+                    <button
+                      type="button"
+                      onClick={() => onMarkSeen(repo.id)}
+                      title="Mark as seen"
+                      className="inline-flex items-center gap-1 rounded-md border border-line bg-page px-2 py-1 text-[12px] font-medium text-ink hover:bg-soft"
+                    >
+                      <Check size={13} />
+                      <span>Seen</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      onMouseEnter={() => onHoverListChange?.(true)}
+      onMouseLeave={() => onHoverListChange?.(false)}
+      className={`grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3 min-[112.5rem]:grid-cols-4 ${containerStateClass}`}
+    >
+      {repos.map((repo) => {
+        const grp = groupsById[repo.group];
+        const updateUrl = safeHttpsUrl(repo.latest?.url) ?? safeHttpsUrl(repo.html_url);
+        const relTime = formatRelativeTime(repo.latest?.published_at, now);
+        const exactTime = formatLocalDateTime(repo.latest?.published_at);
+        const isHighAttention = repo.priority === 1 && repo.unread;
+
+        return (
+          <article
+            key={repo.id}
+            data-testid={`repo-card-${repo.id}`}
+            className={`flex flex-col justify-between gap-3 rounded-2xl border p-4 card-surface transition-colors ${
+              isHighAttention
+                ? "border-accent/35 bg-card ring-1 ring-inset ring-accent/20"
+                : "border-line bg-card hover:border-line-strong"
+            }`}
+          >
+            <div className="flex flex-col gap-2.5">
+              {/* Top row: repo name + priority + unread dot */}
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <span
+                      aria-label={repo.unread ? "Unread" : "Seen"}
+                      className={`h-2 w-2 shrink-0 rounded-full ${repo.unread ? "bg-accent" : "bg-line-strong"}`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => onSelectRepo(repo)}
+                      className="truncate text-left text-[15px] font-semibold text-ink hover:text-accent"
+                    >
+                      {repo.full_name}
+                    </button>
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-muted">
+                    {grp && (
+                      <span className="inline-flex items-center gap-1">
+                        <span className="h-2 w-2 rounded-full" style={{ backgroundColor: grp.color || "var(--token-muted)" }} />
+                        <span>{grp.name}</span>
+                      </span>
+                    )}
+                    {repo.stars > 0 && <span className="tnum">★ {formatCompactStars(repo.stars)}</span>}
+                    {repo.language && <span>{repo.language}</span>}
+                  </div>
+                </div>
+
+                <span
+                  className={`tnum shrink-0 rounded-md px-2 py-0.5 text-[11px] font-medium ${
+                    repo.priority === 1
+                      ? "bg-accent/15 text-accent"
+                      : "border border-line bg-soft text-ink-2"
+                  }`}
+                >
+                  P{repo.priority}
+                </span>
+              </div>
+
+              {/* Latest Update row */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <KindBadge repo={repo} />
+                {repo.latest && updateUrl && (
+                  <a
+                    href={updateUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="tnum truncate text-[13px] font-medium text-ink hover:text-accent hover:underline"
+                  >
+                    {repo.latest.label}
+                  </a>
+                )}
+                {repo.latest?.is_prerelease && (
+                  <span className="inline-flex items-center gap-1 rounded bg-warn/15 px-1.5 py-0.5 text-[11px] font-medium text-warn">
+                    <FlaskConical size={11} />
+                    <span>Pre-release</span>
+                  </span>
+                )}
+                {repo.stale_release && (
+                  <span
+                    title="Default branch has commits ≥14 days newer than this release/tag"
+                    className="inline-flex items-center gap-1 rounded bg-warn/15 px-1.5 py-0.5 text-[11px] font-medium text-warn"
+                  >
+                    <Clock size={11} />
+                    <span>Stale ≥14d</span>
+                  </span>
+                )}
+                {repo.archived && (
+                  <span className="inline-flex items-center gap-1 rounded bg-soft px-1.5 py-0.5 text-[11px] text-muted">
+                    <Archive size={11} />
+                    <span>Archived</span>
+                  </span>
+                )}
+                {repo.status === "error" && (
+                  <span
+                    title={repo.error}
+                    className="inline-flex items-center gap-1 rounded bg-down/15 px-1.5 py-0.5 text-[11px] font-medium text-down"
+                  >
+                    <AlertTriangle size={11} />
+                    <span>Error</span>
+                  </span>
+                )}
+                <span title={exactTime} className="tnum ml-auto text-[12px] text-muted">
+                  {relTime}
+                </span>
+              </div>
+
+              {/* Summary / Title / Error line */}
+              {repo.status === "error" && repo.error ? (
+                <p className="line-clamp-2 text-[13px] text-down">{repo.error}</p>
+              ) : (
+                <p className="line-clamp-2 text-[13px] text-ink-2">
+                  {repo.latest?.summary || repo.latest?.title || repo.description || "—"}
+                </p>
+              )}
+
+              {/* Subtle default branch activity when strictly newer than release/tag */}
+              {repo.default_branch_commit &&
+                repo.latest &&
+                repo.latest.kind !== "commit" &&
+                Date.parse(repo.default_branch_commit.committed_at) > Date.parse(repo.latest.published_at) && (
+                  <div className="flex items-center gap-1.5 truncate text-[12px] text-muted">
+                    <GitCommitHorizontal size={12} className="shrink-0" />
+                    <span className="tnum shrink-0">{repo.default_branch_commit.sha}</span>
+                    <span className="truncate">{repo.default_branch_commit.message}</span>
+                  </div>
+                )}
+            </div>
+
+            {/* Footer actions */}
+            <div className="flex items-center justify-between gap-2 border-t border-line pt-2.5">
+              <div className="flex items-center gap-1.5">
+                {repo.update_cmd && <CopyCmdButton cmd={repo.update_cmd} />}
+                {repo.status === "error" && (
+                  <button
+                    type="button"
+                    onClick={() => onRefreshRepo(repo.id)}
+                    className="inline-flex items-center gap-1 rounded-md border border-down/30 px-2 py-1 text-[12px] text-down hover:bg-down/10"
+                  >
+                    <RefreshCw size={12} />
+                    <span>Refresh</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                {repo.unread && (
+                  <button
+                    type="button"
+                    onClick={() => onMarkSeen(repo.id)}
+                    className="inline-flex items-center gap-1 rounded-md border border-line bg-page px-2.5 py-1 text-[12px] font-medium text-ink hover:bg-soft"
+                  >
+                    <Check size={13} />
+                    <span>Seen</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onSelectRepo(repo)}
+                  className="rounded-md px-2 py-1 text-[12px] text-muted hover:bg-soft hover:text-ink"
+                >
+                  Details
+                </button>
+              </div>
+            </div>
+          </article>
+        );
+      })}
+    </div>
+  );
+}

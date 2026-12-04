@@ -1,0 +1,239 @@
+import type {
+  AuthStatus,
+  BulkSeenInput,
+  CreateRepoInput,
+  ExcludedRepo,
+  ExtensionConnectionSettings,
+  FeedResponse,
+  Group,
+  PatchRepoInput,
+  RuntimeAdapter,
+  Settings,
+  SyncRun,
+  TrackedRepo,
+  Update,
+} from "@foss-tracker/ui";
+import { ensureRefreshAlarm, refreshCachedFeed } from "./background";
+import {
+  defaultChromeStorage,
+  readLocalSnapshot,
+  readSyncSettings,
+  writeLocalSnapshot,
+  writeSyncSettings,
+  type ChromeStorageLike,
+} from "./storage";
+
+export interface ExtensionAdapterDeps {
+  storage?: ChromeStorageLike;
+  fetchFn?: typeof fetch;
+  openTab?: (url: string) => void;
+}
+
+export function createExtensionAdapter(deps: ExtensionAdapterDeps = {}): RuntimeAdapter {
+  const storage = deps.storage ?? defaultChromeStorage();
+  const fetchFn = deps.fetchFn ?? fetch;
+
+  async function request<T>(path: string, init?: RequestInit): Promise<T> {
+    const cfg = await readSyncSettings(storage);
+    const headers: Record<string, string> = {};
+    if (cfg.apiToken) {
+      headers.Authorization = `Bearer ${cfg.apiToken}`;
+    }
+    if (init?.body && typeof init.body === "string") {
+      headers["Content-Type"] = "application/json";
+    }
+    const mergedHeaders = { ...headers, ...(init?.headers as Record<string, string> | undefined) };
+    const resp = await fetchFn(`${cfg.serverUrl}${path}`, {
+      ...init,
+      headers: mergedHeaders,
+    });
+    if (resp.status === 401) {
+      throw new Error("Unauthorized: verify API token in Settings");
+    }
+    if (!resp.ok) {
+      let msg = `HTTP ${resp.status}`;
+      try {
+        const body = (await resp.json()) as { error?: string };
+        if (body.error) msg = body.error;
+      } catch {
+        // ignore
+      }
+      throw new Error(msg);
+    }
+    const ct = resp.headers.get("content-type") ?? "";
+    if (ct.includes("application/json")) {
+      return (await resp.json()) as T;
+    }
+    return (await resp.text()) as unknown as T;
+  }
+
+  async function withOptimisticFeedUpdate<T>(
+    mutator: (feed: FeedResponse) => FeedResponse,
+    action: () => Promise<T>
+  ): Promise<T> {
+    const snap = await readLocalSnapshot(storage);
+    const prevFeed = snap.cached_feed;
+    if (prevFeed) {
+      await writeLocalSnapshot(storage, { cached_feed: mutator(prevFeed) });
+    }
+    try {
+      return await action();
+    } catch (err) {
+      if (prevFeed) {
+        await writeLocalSnapshot(storage, { cached_feed: prevFeed });
+      }
+      throw new Error(`Offline or sync failed: ${err instanceof Error ? err.message : "unknown error"}`);
+    }
+  }
+
+  return {
+    kind: "extension",
+    async readCachedFeed() {
+      const snap = await readLocalSnapshot(storage);
+      return {
+        feed: snap.cached_feed ?? null,
+        lastError: snap.last_fetch_error || null,
+      };
+    },
+    async fetchFeed(includeArchivedStars = false) {
+      if (includeArchivedStars) {
+        return request<FeedResponse>("/api/feed?archived=all");
+      }
+      const outcome = await refreshCachedFeed(storage, fetchFn);
+      if (outcome.status === "error") {
+        throw new Error(outcome.error ?? "Failed to fetch feed");
+      }
+      if (outcome.feed) {
+        return outcome.feed;
+      }
+      const local = await readLocalSnapshot(storage);
+      if (local.cached_feed) return local.cached_feed;
+      return request<FeedResponse>("/api/feed");
+    },
+    async fetchUpdates(repoId) {
+      const res = await request<{ updates: Update[] }>(`/api/repos/${repoId}/updates`);
+      return res.updates;
+    },
+    triggerSync() {
+      return request<SyncRun>("/api/sync", { method: "POST" });
+    },
+    refreshRepo(repoId) {
+      return request<TrackedRepo>(`/api/repos/${repoId}/refresh`, { method: "POST" });
+    },
+    markSeen(repoId) {
+      return withOptimisticFeedUpdate(
+        (feed) => ({
+          ...feed,
+          repos: feed.repos.map((r) =>
+            r.id === repoId ? { ...r, unread: false, seen_label: r.latest?.label ?? r.seen_label } : r
+          ),
+        }),
+        () => request<TrackedRepo>(`/api/repos/${repoId}/seen`, { method: "POST" })
+      );
+    },
+    async bulkMarkSeen(input: BulkSeenInput) {
+      return withOptimisticFeedUpdate(
+        (feed) => ({
+          ...feed,
+          repos: feed.repos.map((r) => {
+            const match =
+              input.all ||
+              (input.group && r.group === input.group) ||
+              (input.repo_ids && input.repo_ids.includes(r.id));
+            return match ? { ...r, unread: false, seen_label: r.latest?.label ?? r.seen_label } : r;
+          }),
+        }),
+        async () => {
+          const res = await request<{ marked_count: number }>("/api/seen/bulk", {
+            method: "POST",
+            body: JSON.stringify(input),
+          });
+          return res.marked_count;
+        }
+      );
+    },
+    createRepo(input: CreateRepoInput) {
+      return request<TrackedRepo>("/api/repos", { method: "POST", body: JSON.stringify(input) });
+    },
+    patchRepo(repoId: number, patch: PatchRepoInput) {
+      return request<TrackedRepo>(`/api/repos/${repoId}`, { method: "PATCH", body: JSON.stringify(patch) });
+    },
+    async deleteRepo(repoId: number) {
+      await request(`/api/repos/${repoId}`, { method: "DELETE" });
+    },
+    async excludeRepo(repoId: number, reason?: string) {
+      await request(`/api/repos/${repoId}/exclude`, {
+        method: "POST",
+        body: JSON.stringify({ reason: reason ?? "" }),
+      });
+    },
+    async fetchExcluded() {
+      const res = await request<{ excluded: ExcludedRepo[] }>("/api/excluded");
+      return res.excluded;
+    },
+    async removeExcluded(fullName: string) {
+      await request(`/api/excluded?full_name=${encodeURIComponent(fullName)}`, { method: "DELETE" });
+    },
+    createGroup(group) {
+      return request<Group>("/api/groups", { method: "POST", body: JSON.stringify(group) });
+    },
+    patchGroup(id, patch) {
+      return request<Group>(`/api/groups/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) });
+    },
+    async deleteGroup(id, reassignTo) {
+      const q = reassignTo ? `?reassign_to=${encodeURIComponent(reassignTo)}` : "";
+      await request(`/api/groups/${encodeURIComponent(id)}${q}`, { method: "DELETE" });
+    },
+    fetchSettings() {
+      return request<Settings>("/api/settings");
+    },
+    patchSettings(patch) {
+      return request<Settings>("/api/settings", { method: "PATCH", body: JSON.stringify(patch) });
+    },
+    async importConfigYAML(yamlText: string) {
+      await request("/api/config/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/yaml" },
+        body: yamlText,
+      });
+    },
+    exportConfigYAML() {
+      return request<string>("/api/config/export");
+    },
+    async getAuthStatus(): Promise<AuthStatus> {
+      // Extension authenticates via Bearer api_token configured in Extension Settings rather than login screen.
+      return { enabled: false, authenticated: true };
+    },
+    async login() {
+      return { enabled: false, authenticated: true };
+    },
+    async logout() {},
+    async getExtensionSettings(): Promise<ExtensionConnectionSettings> {
+      const s = await readSyncSettings(storage);
+      return {
+        serverUrl: s.serverUrl,
+        apiToken: s.apiToken,
+        refreshMinutes: s.refreshMinutes,
+      };
+    },
+    async saveExtensionSettings(next: ExtensionConnectionSettings) {
+      await writeSyncSettings(storage, next);
+      await ensureRefreshAlarm(next.refreshMinutes);
+    },
+    openBrowserNewTab() {
+      const open = deps.openTab ?? ((url: string) => chrome.tabs?.update?.({ url }));
+      open("chrome-search://local-ntp/local-ntp.html");
+    },
+    openBrowserBookmarks() {
+      const open = deps.openTab ?? ((url: string) => chrome.tabs?.update?.({ url }));
+      open("chrome://bookmarks");
+    },
+    async loadPreferences() {
+      const s = await readSyncSettings(storage);
+      return { theme: s.theme, viewMode: s.viewMode };
+    },
+    async savePreferences(prefs) {
+      await writeSyncSettings(storage, prefs);
+    },
+  };
+}
