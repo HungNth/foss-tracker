@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -853,5 +854,158 @@ func TestTicket04_UpdateHistoryAndCentralizedSeenMarkers(t *testing.T) {
 	feed4Resp.Body.Close()
 	if feed4.Stats.UnreadTotal != 1 || feed4.Stats.P1Unread != 1 {
 		t.Fatalf("expected UnreadTotal=1 P1Unread=1 after dev bulk seen, got %+v", feed4.Stats)
+	}
+}
+
+func TestTicket05_CRUDRefreshFTS5AndConfigYAML(t *testing.T) {
+	gh := newFakeGitHub()
+	now := time.Now().UTC()
+
+	gh.stars = []fakeStar{{FullName: "starred/tool", IsPrivate: false}}
+	gh.repos["starred/tool"] = map[string]any{
+		"nameWithOwner":   "starred/tool",
+		"description":     "Awesome C# desktop utility",
+		"url":             "https://github.com/starred/tool",
+		"primaryLanguage": map[string]any{"name": "C#"},
+		"releases": map[string]any{
+			"nodes": []map[string]any{
+				{"tagName": "v1.0.0", "name": "1.0.0", "publishedAt": now.Add(-2 * time.Hour).Format(time.RFC3339)},
+			},
+		},
+	}
+	gh.repos["manual/cli"] = map[string]any{
+		"nameWithOwner": "manual/cli",
+		"description":   "Fast streaming parser in Rust",
+		"url":           "https://github.com/manual/cli",
+		"releases": map[string]any{
+			"nodes": []map[string]any{
+				{"tagName": "v2.0.0", "name": "2.0.0", "publishedAt": now.Add(-10 * 24 * time.Hour).Format(time.RFC3339)},
+			},
+		},
+	}
+
+	_, _, apiSrv, _ := setupTestEnv(t, gh)
+
+	// 1. Group CRUD.
+	gRes, _ := http.Post(apiSrv.URL+"/api/groups", "application/json", bytes.NewBufferString(`{"id":"core","name":"Core Tools","order":1,"color":"#ef4444"}`))
+	gRes.Body.Close()
+	if gRes.StatusCode != http.StatusCreated {
+		t.Fatalf("create group status = %d", gRes.StatusCode)
+	}
+	gPatchReq, _ := http.NewRequest(http.MethodPatch, apiSrv.URL+"/api/groups/core", bytes.NewBufferString(`{"name":"Core Apps","order":0}`))
+	gPatchResp, _ := http.DefaultClient.Do(gPatchReq)
+	gPatchResp.Body.Close()
+	if gPatchResp.StatusCode != http.StatusOK {
+		t.Fatalf("patch group status = %d", gPatchResp.StatusCode)
+	}
+
+	// 2. Add custom repo via API & sync.
+	cRes, _ := http.Post(apiSrv.URL+"/api/repos", "application/json", bytes.NewBufferString(`{"repo":"manual/cli","group":"core","priority":2,"update_cmd":"cargo install cli","note":"daily parser"}`))
+	var createdRepo domain.TrackedRepo
+	_ = json.NewDecoder(cRes.Body).Decode(&createdRepo)
+	cRes.Body.Close()
+	if cRes.StatusCode != http.StatusCreated || createdRepo.ID == 0 {
+		t.Fatalf("create repo failed: status=%d %+v", cRes.StatusCode, createdRepo)
+	}
+
+	syncRes, _ := http.Post(apiSrv.URL+"/api/sync", "application/json", nil)
+	syncRes.Body.Close()
+
+	// 3. Inline PATCH on starred/tool upgrades starred -> custom+starred.
+	fResp, _ := http.Get(apiSrv.URL + "/api/feed")
+	var feed domain.FeedResponse
+	_ = json.NewDecoder(fResp.Body).Decode(&feed)
+	fResp.Body.Close()
+	var starredID int64
+	for _, r := range feed.Repos {
+		if r.FullName == "starred/tool" {
+			starredID = r.ID
+		}
+	}
+	if starredID == 0 {
+		t.Fatal("starred/tool not found after sync")
+	}
+	pReq, _ := http.NewRequest(http.MethodPatch, fmt.Sprintf("%s/api/repos/%d", apiSrv.URL, starredID), bytes.NewBufferString(`{"group":"core","priority":1,"note":"promoted star"}`))
+	pResp, _ := http.DefaultClient.Do(pReq)
+	var patched domain.TrackedRepo
+	_ = json.NewDecoder(pResp.Body).Decode(&patched)
+	pResp.Body.Close()
+	if patched.Origin != domain.OriginCustomStarred || patched.Priority != 1 || patched.GroupID != "core" {
+		t.Fatalf("expected starred->custom+starred upgrade, got %+v", patched)
+	}
+
+	// 4. Single-repo refresh updates only manual/cli without full sync.
+	gh.mu.Lock()
+	gh.repos["manual/cli"]["releases"] = map[string]any{
+		"nodes": []map[string]any{
+			{"tagName": "v2.1.0", "name": "2.1.0", "publishedAt": now.Add(-10 * time.Minute).Format(time.RFC3339)},
+		},
+	}
+	reqBefore := gh.requestCount.Load()
+	gh.mu.Unlock()
+
+	refResp, _ := http.Post(fmt.Sprintf("%s/api/repos/%d/refresh", apiSrv.URL, createdRepo.ID), "application/json", nil)
+	var refreshed domain.TrackedRepo
+	_ = json.NewDecoder(refResp.Body).Decode(&refreshed)
+	refResp.Body.Close()
+	if refreshed.Latest == nil || refreshed.Latest.Label != "v2.1.0" {
+		t.Fatalf("single-repo refresh did not update to v2.1.0: %+v", refreshed.Latest)
+	}
+	if gh.requestCount.Load()-reqBefore != 1 {
+		t.Fatalf("expected exactly 1 GraphQL request for single-repo refresh")
+	}
+
+	// 5. FTS5 search (including punctuation like slash and C#) + query filters.
+	for _, q := range []string{"streaming", "promoted", "manual/cli", "C#"} {
+		sResp, _ := http.Get(apiSrv.URL + "/api/feed?q=" + strings.ReplaceAll(q, "#", "%23"))
+		var sFeed domain.FeedResponse
+		_ = json.NewDecoder(sResp.Body).Decode(&sFeed)
+		sResp.Body.Close()
+		if len(sFeed.Repos) != 1 {
+			t.Fatalf("search %q expected 1 match, got %d", q, len(sFeed.Repos))
+		}
+	}
+
+	// Filter by sort=recent & since=24h -> both manual/cli (10m ago) and starred/tool (2h ago) match, manual/cli first.
+	recResp, _ := http.Get(apiSrv.URL + "/api/feed?since=24h&sort=recent")
+	var recFeed domain.FeedResponse
+	_ = json.NewDecoder(recResp.Body).Decode(&recFeed)
+	recResp.Body.Close()
+	if len(recFeed.Repos) != 2 || recFeed.Repos[0].FullName != "manual/cli" {
+		t.Fatalf("expected recent sort with manual/cli first, got %+v", recFeed.Repos)
+	}
+
+	// 6. Export config.yaml and verify zero secrets.
+	expResp, _ := http.Get(apiSrv.URL + "/api/config/export")
+	yamlBytes, _ := io.ReadAll(expResp.Body)
+	expResp.Body.Close()
+	yamlStr := string(yamlBytes)
+	if !strings.Contains(yamlStr, "manual/cli") || !strings.Contains(yamlStr, "starred/tool") {
+		t.Fatalf("exported YAML missing custom repos:\n%s", yamlStr)
+	}
+	if strings.Contains(yamlStr, "ghp_secret_test_token") {
+		t.Fatal("exported YAML leaked GITHUB_TOKEN")
+	}
+
+	// 7. Delete group "core" reassigning repos back to "stars", then re-import exported YAML into a fresh server.
+	delGReq, _ := http.NewRequest(http.MethodDelete, apiSrv.URL+"/api/groups/core?reassign_to=stars", nil)
+	delGResp, _ := http.DefaultClient.Do(delGReq)
+	delGResp.Body.Close()
+	if delGResp.StatusCode != http.StatusOK {
+		t.Fatalf("delete group status = %d", delGResp.StatusCode)
+	}
+
+	_, _, apiSrv2, _ := setupTestEnv(t, gh)
+	impResp, _ := http.Post(apiSrv2.URL+"/api/config/import", "application/yaml", bytes.NewReader(yamlBytes))
+	impResp.Body.Close()
+	if impResp.StatusCode != http.StatusOK {
+		t.Fatalf("import config.yaml status = %d", impResp.StatusCode)
+	}
+	f2Resp, _ := http.Get(apiSrv2.URL + "/api/feed")
+	var f2 domain.FeedResponse
+	_ = json.NewDecoder(f2Resp.Body).Decode(&f2)
+	f2Resp.Body.Close()
+	if len(f2.Repos) != 2 || len(f2.Groups) != 2 {
+		t.Fatalf("expected 2 repos and 2 groups after config.yaml import, got repos=%d groups=%d", len(f2.Repos), len(f2.Groups))
 	}
 }

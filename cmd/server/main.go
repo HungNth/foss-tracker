@@ -38,6 +38,16 @@ func main() {
 		}
 	}
 
+	if seedPath := strings.TrimSpace(os.Getenv("CONFIG_SEED_PATH")); seedPath != "" {
+		if count, err := st.CountTrackedRepos(); err == nil && count == 0 {
+			if raw, err := os.ReadFile(seedPath); err == nil {
+				if err := st.ImportConfigYAML(raw, time.Now().UTC()); err != nil {
+					log.Printf("warning: import seed config %q: %v", seedPath, err)
+				}
+			}
+		}
+	}
+
 	ghToken := strings.TrimSpace(os.Getenv("GITHUB_TOKEN"))
 	ghEndpoint := strings.TrimSpace(os.Getenv("GITHUB_GRAPHQL_URL"))
 	client := collector.NewClient(ghEndpoint, ghToken, nil)

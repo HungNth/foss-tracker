@@ -193,6 +193,32 @@ func (s *Syncer) executeFullSync(ctx context.Context, trigger string) (*domain.S
 	return s.store.LatestSyncRun()
 }
 
+// RefreshRepo fetches and persists fresh metadata for a single Tracked Repo immediately.
+func (s *Syncer) RefreshRepo(ctx context.Context, repoID int64) (domain.TrackedRepo, error) {
+	repo, err := s.store.GetTrackedRepo(repoID)
+	if err != nil {
+		return domain.TrackedRepo{}, err
+	}
+	results := s.client.FetchRepos(ctx, []RepoTarget{{
+		RepoID:         repo.ID,
+		FullName:       repo.FullName,
+		BranchOverride: repo.BranchOverride,
+	}})
+	if len(results) == 0 {
+		return domain.TrackedRepo{}, fmt.Errorf("empty fetch result")
+	}
+	res := results[0]
+	if res.Err != nil {
+		_ = s.store.MarkRepoError(repo.ID, res.Err.Error(), s.now())
+		return s.store.GetTrackedRepo(repo.ID)
+	}
+	if err := s.persistFetchedRepo(repo, res.Repo, s.now()); err != nil {
+		_ = s.store.MarkRepoError(repo.ID, err.Error(), s.now())
+		return s.store.GetTrackedRepo(repo.ID)
+	}
+	return s.store.GetTrackedRepo(repo.ID)
+}
+
 func (s *Syncer) persistFetchedRepo(repo domain.TrackedRepo, fetched *domain.FetchedRepo, fetchedAt time.Time) error {
 	commit := fetched.DefaultCommit
 	if repo.BranchOverride != "" && fetched.BranchCommit != nil {

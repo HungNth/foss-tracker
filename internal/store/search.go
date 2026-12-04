@@ -6,11 +6,13 @@ import (
 )
 
 func (s *Store) searchRepoIDs(raw string) (map[int64]struct{}, error) {
-	tokens := tokenizeSearchQuery(raw)
+	trimmed := strings.TrimSpace(raw)
+	tokens := tokenizeSearchQuery(trimmed)
 	matched := make(map[int64]struct{})
-	if len(tokens) == 0 {
-		// Fall back to simple LIKE on raw substring if query has only punctuation.
-		like := "%" + strings.TrimSpace(raw) + "%"
+
+	// Fall back to exact substring LIKE when FTS5 punctuation stripping would lose meaning (e.g., "C#", "c++").
+	if len(tokens) == 0 || strings.ContainsAny(trimmed, "#+@$%^&*()") {
+		like := "%" + trimmed + "%"
 		rows, err := s.db.Query(`
 			SELECT id FROM tracked_repos
 			WHERE full_name LIKE ? COLLATE NOCASE
