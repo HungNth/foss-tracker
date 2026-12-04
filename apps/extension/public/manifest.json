@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "GitHub FOSS Tracker New Tab",
+  "version": "0.1.0",
+  "description": "Instant FOSS release, tag, and commit updates on every new tab.",
+  "chrome_url_overrides": {
+    "newtab": "newtab.html"
+  },
+  "permissions": ["storage", "alarms"],
+  "optional_host_permissions": ["https://*/*", "http://*/*"],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  }
+}
