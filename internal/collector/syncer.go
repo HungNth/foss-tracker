@@ -120,6 +120,22 @@ func (s *Syncer) executeFullSync(ctx context.Context, trigger string) (*domain.S
 		return nil, err
 	}
 
+	settings, err := s.store.GetSettings()
+	if err != nil {
+		_ = s.store.FinishSyncRun(runID, "error", 0, 1, err.Error(), s.now())
+		return nil, err
+	}
+
+	var starsErr string
+	if settings.StarsEnabled && (s.client.token != "" || s.client.endpoint != DefaultGitHubGraphQLURL) {
+		starred, err := s.client.FetchStarredRepos(ctx)
+		if err != nil {
+			starsErr = fmt.Sprintf("stars sync failed: %v", err)
+		} else if err := s.store.ReconcileStarredRepos(starred, settings); err != nil {
+			starsErr = fmt.Sprintf("stars reconcile failed: %v", err)
+		}
+	}
+
 	repos, err := s.store.ListAllTrackedRepos()
 	if err != nil {
 		_ = s.store.FinishSyncRun(runID, "error", 0, 1, err.Error(), s.now())
@@ -154,14 +170,20 @@ func (s *Syncer) executeFullSync(ctx context.Context, trigger string) (*domain.S
 	}
 
 	status := "ok"
-	errMsg := ""
+	errMsg := starsErr
 	if errCount > 0 {
 		if errCount == checked && checked > 0 {
 			status = "error"
 		} else {
 			status = "partial_error"
 		}
-		errMsg = fmt.Sprintf("%d repository error(s)", errCount)
+		if errMsg != "" {
+			errMsg = fmt.Sprintf("%s; %d repository error(s)", errMsg, errCount)
+		} else {
+			errMsg = fmt.Sprintf("%d repository error(s)", errCount)
+		}
+	} else if starsErr != "" {
+		status = "partial_error"
 	}
 
 	finished := s.now()

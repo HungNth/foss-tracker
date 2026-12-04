@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nth/github-foss-tracker/internal/domain"
+	"github.com/nth/github-foss-tracker/internal/store"
 )
 
 const (
@@ -380,4 +381,71 @@ func (c *Client) doGraphQL(ctx context.Context, query string, vars map[string]an
 		return nil, fmt.Errorf("github graphql error: %s", parsed.Errors[0].Message)
 	}
 	return &parsed, nil
+}
+
+// FetchStarredRepos paginates viewer.starredRepositories from GitHub GraphQL API.
+func (c *Client) FetchStarredRepos(ctx context.Context) ([]store.StarredRepoInput, error) {
+	const query = `query StarredRepos($cursor: String) {
+		viewer {
+			starredRepositories(first: 100, after: $cursor) {
+				pageInfo {
+					hasNextPage
+					endCursor
+				}
+				nodes {
+					nameWithOwner
+					isPrivate
+				}
+			}
+		}
+	}`
+
+	var out []store.StarredRepoInput
+	var cursor *string
+
+	for {
+		vars := map[string]any{}
+		if cursor != nil {
+			vars["cursor"] = *cursor
+		}
+		resp, err := c.doGraphQL(ctx, query, vars)
+		if err != nil {
+			return nil, err
+		}
+		rawViewer, ok := resp.Data["viewer"]
+		if !ok || len(bytes.TrimSpace(rawViewer)) == 0 {
+			return nil, fmt.Errorf("missing viewer in starredRepositories response")
+		}
+		var viewer struct {
+			StarredRepositories struct {
+				PageInfo struct {
+					HasNextPage bool   `json:"hasNextPage"`
+					EndCursor   string `json:"endCursor"`
+				} `json:"pageInfo"`
+				Nodes []struct {
+					NameWithOwner string `json:"nameWithOwner"`
+					IsPrivate     bool   `json:"isPrivate"`
+				} `json:"nodes"`
+			} `json:"starredRepositories"`
+		}
+		if err := json.Unmarshal(rawViewer, &viewer); err != nil {
+			return nil, fmt.Errorf("decode starredRepositories: %w", err)
+		}
+		for _, n := range viewer.StarredRepositories.Nodes {
+			if strings.TrimSpace(n.NameWithOwner) == "" {
+				continue
+			}
+			out = append(out, store.StarredRepoInput{
+				FullName:  n.NameWithOwner,
+				IsPrivate: n.IsPrivate,
+			})
+		}
+		if !viewer.StarredRepositories.PageInfo.HasNextPage || viewer.StarredRepositories.PageInfo.EndCursor == "" {
+			break
+		}
+		next := viewer.StarredRepositories.PageInfo.EndCursor
+		cursor = &next
+	}
+
+	return out, nil
 }

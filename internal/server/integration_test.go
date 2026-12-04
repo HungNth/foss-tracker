@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -20,11 +21,18 @@ import (
 	"github.com/nth/github-foss-tracker/internal/store"
 )
 
+type fakeStar struct {
+	FullName  string
+	IsPrivate bool
+}
+
 type fakeGitHubHandler struct {
 	mu           sync.Mutex
 	requests     []string
 	authHeaders  []string
 	repos        map[string]map[string]any
+	stars        []fakeStar
+	starsPerPage int
 	aliasErrors  map[string]string // fullName -> error message
 	batchDelay   time.Duration
 	requestCount atomic.Int32
@@ -44,7 +52,8 @@ func (f *fakeGitHubHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(f.batchDelay)
 	}
 	var body struct {
-		Query string `json:"query"`
+		Query     string         `json:"query"`
+		Variables map[string]any `json:"variables"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -60,7 +69,44 @@ func (f *fakeGitHubHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	data := make(map[string]any)
 	var gqlErrors []map[string]any
 
-	if strings.Contains(body.Query, "BatchRepos") {
+	if strings.Contains(body.Query, "StarredRepos") {
+		f.mu.Lock()
+		allStars := append([]fakeStar(nil), f.stars...)
+		perPage := f.starsPerPage
+		f.mu.Unlock()
+		if perPage <= 0 {
+			perPage = 100
+		}
+		start := 0
+		if cur, ok := body.Variables["cursor"].(string); ok && cur != "" {
+			_, _ = fmt.Sscanf(cur, "cursor-%d", &start)
+		}
+		end := start + perPage
+		if end > len(allStars) {
+			end = len(allStars)
+		}
+		hasNext := end < len(allStars)
+		endCursor := ""
+		if hasNext {
+			endCursor = fmt.Sprintf("cursor-%d", end)
+		}
+		nodes := make([]map[string]any, 0, end-start)
+		for _, s := range allStars[start:end] {
+			nodes = append(nodes, map[string]any{
+				"nameWithOwner": s.FullName,
+				"isPrivate":     s.IsPrivate,
+			})
+		}
+		data["viewer"] = map[string]any{
+			"starredRepositories": map[string]any{
+				"pageInfo": map[string]any{
+					"hasNextPage": hasNext,
+					"endCursor":   endCursor,
+				},
+				"nodes": nodes,
+			},
+		}
+	} else if strings.Contains(body.Query, "BatchRepos") {
 		matches := aliasRe.FindAllStringSubmatch(body.Query, -1)
 		for _, m := range matches {
 			alias, owner, name := m[1], m[2], m[3]
@@ -427,14 +473,223 @@ func TestTicket01_BatchingAndSingleFlight(t *testing.T) {
 	}
 	wg.Wait()
 
-	// Single-flight coalescing: only 2 batch GraphQL calls total (60 repos / 50 per batch), not 8.
-	if got := gh.requestCount.Load(); got != 2 {
-		t.Fatalf("expected 2 batched GraphQL requests from single-flight run, got %d", got)
+	// Single-flight coalescing: only 2 batch GraphQL calls total (60 repos / 50 per batch) + 1 stars call = 3.
+	if got := gh.requestCount.Load(); got != 3 {
+		t.Fatalf("expected 3 GraphQL requests from single-flight run (1 stars + 2 repo batches), got %d", got)
 	}
 	firstID := runs[0].ID
 	for i, r := range runs {
 		if r == nil || r.ID != firstID || r.ReposChecked != 60 {
 			t.Fatalf("caller %d did not coalesce onto run %d: %+v", i, firstID, r)
 		}
+	}
+}
+
+func TestTicket03_StarsLifecycleExclusionsRedirectsAndFaultIsolation(t *testing.T) {
+	gh := newFakeGitHub()
+	gh.starsPerPage = 2
+	now := time.Now().UTC()
+
+	makeNode := func(name string, label string, archived bool) map[string]any {
+		return map[string]any{
+			"nameWithOwner": name,
+			"description":   "Repo " + name,
+			"url":           "https://github.com/" + name,
+			"isArchived":    archived,
+			"releases": map[string]any{
+				"nodes": []map[string]any{
+					{"tagName": label, "name": label, "publishedAt": now.Add(-2 * time.Hour).Format(time.RFC3339)},
+				},
+			},
+		}
+	}
+
+	gh.stars = []fakeStar{
+		{FullName: "org/star-public", IsPrivate: false},
+		{FullName: "org/star-private", IsPrivate: true},
+		{FullName: "org/star-archived", IsPrivate: false},
+		{FullName: "org/both-custom-star", IsPrivate: false},
+		{FullName: "org/to-exclude", IsPrivate: false},
+	}
+	gh.repos["org/star-public"] = makeNode("org/star-public", "v1.0.0", false)
+	gh.repos["org/star-archived"] = makeNode("org/star-archived", "v0.4.0", true)
+	gh.repos["org/both-custom-star"] = makeNode("org/both-custom-star", "v2.0.0", false)
+	gh.repos["org/to-exclude"] = makeNode("org/to-exclude", "v1.1.0", false)
+	gh.repos["org/custom-archived"] = makeNode("org/custom-archived", "v3.0.0", true)
+	gh.repos["oldowner/renamed-tool"] = makeNode("newowner/renamed-tool", "v5.0.0", false)
+	gh.repos["newowner/renamed-tool"] = makeNode("newowner/renamed-tool", "v5.0.0", false)
+	gh.repos["org/will-404"] = makeNode("org/will-404", "v1.4.0", false)
+
+	st, _, apiSrv, _ := setupTestEnv(t, gh)
+	if err := st.UpsertGroup(domain.Group{ID: "core", Name: "Core", Order: 1}); err != nil {
+		t.Fatal(err)
+	}
+	for _, in := range []store.CreateRepoInput{
+		{FullName: "org/both-custom-star", GroupID: "core", Priority: 1, Note: "pinned"},
+		{FullName: "org/custom-archived", GroupID: "core", Priority: 2},
+		{FullName: "oldowner/renamed-tool", GroupID: "core", Priority: 1},
+		{FullName: "org/will-404", GroupID: "core", Priority: 2},
+	} {
+		if _, err := st.UpsertCustomRepo(in); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Sync 1: imports stars (paginated 2/page), skips private, deduplicates custom+starred, follows redirect.
+	res1, err := http.Post(apiSrv.URL+"/api/sync", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res1.Body.Close()
+
+	feed1Resp, err := http.Get(apiSrv.URL + "/api/feed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var feed1 domain.FeedResponse
+	_ = json.NewDecoder(feed1Resp.Body).Decode(&feed1)
+	feed1Resp.Body.Close()
+
+	if feed1.Stats.ArchivedHidden != 1 {
+		t.Fatalf("expected 1 hidden archived starred repo, got %d", feed1.Stats.ArchivedHidden)
+	}
+
+	byName := map[string]domain.TrackedRepo{}
+	for _, r := range feed1.Repos {
+		byName[r.FullName] = r
+	}
+	if _, ok := byName["org/star-private"]; ok {
+		t.Fatal("private starred repo must be excluded when exclude_private=true")
+	}
+	if _, ok := byName["org/star-archived"]; ok {
+		t.Fatal("archived starred repo must be hidden from default feed")
+	}
+	if r, ok := byName["org/custom-archived"]; !ok || !r.Archived {
+		t.Fatalf("archived custom repo must stay visible with archived=true, got %+v", byName["org/custom-archived"])
+	}
+	if r, ok := byName["org/both-custom-star"]; !ok || r.Origin != domain.OriginCustomStarred || r.GroupID != "core" || r.Priority != 1 || r.Note != "pinned" {
+		t.Fatalf("expected deduplicated custom+starred keeping manual fields, got %+v", r)
+	}
+	if _, ok := byName["newowner/renamed-tool"]; !ok {
+		t.Fatalf("expected redirect canonical name newowner/renamed-tool, got keys %v", byName)
+	}
+	if _, ok := byName["oldowner/renamed-tool"]; ok {
+		t.Fatal("old name should not remain duplicated after redirect")
+	}
+
+	// Check archived=all shows the archived starred repo too.
+	allArchResp, _ := http.Get(apiSrv.URL + "/api/feed?archived=all")
+	var allArchFeed domain.FeedResponse
+	_ = json.NewDecoder(allArchResp.Body).Decode(&allArchFeed)
+	allArchResp.Body.Close()
+	if allArchFeed.Stats.VisibleRepos != feed1.Stats.VisibleRepos+1 {
+		t.Fatalf("expected archived=all to include hidden archived star")
+	}
+
+	// Exclude org/to-exclude via API.
+	toExclude := byName["org/to-exclude"]
+	exReq, _ := http.NewRequest(http.MethodPost, fmt.Sprintf("%s/api/repos/%d/exclude", apiSrv.URL, toExclude.ID), bytes.NewBufferString(`{"reason":"noisy"}`))
+	exResp, err := http.DefaultClient.Do(exReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exResp.Body.Close()
+	if exResp.StatusCode != http.StatusOK {
+		t.Fatalf("exclude status = %d", exResp.StatusCode)
+	}
+
+	// Simulate unstar (remove org/star-public and org/both-custom-star from stars) + 404 error on org/will-404.
+	gh.mu.Lock()
+	gh.stars = []fakeStar{
+		{FullName: "org/star-archived", IsPrivate: false},
+		{FullName: "org/to-exclude", IsPrivate: false}, // still starred on GitHub, must stay skipped!
+	}
+	gh.aliasErrors["org/will-404"] = "Could not resolve to a Repository (404)"
+	gh.mu.Unlock()
+
+	res2, err := http.Post(apiSrv.URL+"/api/sync", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var run2 domain.SyncRun
+	_ = json.NewDecoder(res2.Body).Decode(&run2)
+	res2.Body.Close()
+	if run2.Status != "partial_error" || run2.ErrorsCount != 1 {
+		t.Fatalf("expected partial_error with 1 error, got %+v", run2)
+	}
+
+	feed2Resp, _ := http.Get(apiSrv.URL + "/api/feed")
+	var feed2 domain.FeedResponse
+	_ = json.NewDecoder(feed2Resp.Body).Decode(&feed2)
+	feed2Resp.Body.Close()
+
+	byName2 := map[string]domain.TrackedRepo{}
+	for _, r := range feed2.Repos {
+		byName2[r.FullName] = r
+	}
+	if _, ok := byName2["org/star-public"]; ok {
+		t.Fatal("unstarred pure starred repo should be removed")
+	}
+	if _, ok := byName2["org/to-exclude"]; ok {
+		t.Fatal("excluded repo must not be re-imported while excluded")
+	}
+	if r, ok := byName2["org/both-custom-star"]; !ok || r.Origin != domain.OriginCustom {
+		t.Fatalf("unstarred custom+starred must downgrade to custom and remain, got %+v", r)
+	}
+	if r, ok := byName2["org/will-404"]; !ok || r.Status != "error" || r.Latest == nil || r.Latest.Label != "v1.4.0" {
+		t.Fatalf("404 repo must isolate error and preserve previous snapshot v1.4.0, got %+v", r)
+	}
+
+	// Un-exclude org/to-exclude and sync again -> returns!
+	delExReq, _ := http.NewRequest(http.MethodDelete, apiSrv.URL+"/api/excluded?full_name=org/to-exclude", nil)
+	delExResp, _ := http.DefaultClient.Do(delExReq)
+	delExResp.Body.Close()
+	if delExResp.StatusCode != http.StatusOK {
+		t.Fatalf("un-exclude status = %d", delExResp.StatusCode)
+	}
+	res3, _ := http.Post(apiSrv.URL+"/api/sync", "application/json", nil)
+	res3.Body.Close()
+
+	feed3Resp, _ := http.Get(apiSrv.URL + "/api/feed")
+	var feed3 domain.FeedResponse
+	_ = json.NewDecoder(feed3Resp.Body).Decode(&feed3)
+	feed3Resp.Body.Close()
+	foundRestored := false
+	for _, r := range feed3.Repos {
+		if r.FullName == "org/to-exclude" {
+			foundRestored = true
+		}
+	}
+	if !foundRestored {
+		t.Fatal("un-excluded starred repo should be tracked again after sync")
+	}
+}
+
+func TestTicket03_SettingsValidation(t *testing.T) {
+	gh := newFakeGitHub()
+	_, _, apiSrv, _ := setupTestEnv(t, gh)
+
+	// Reject < 30 minutes interval.
+	badReq, _ := http.NewRequest(http.MethodPatch, apiSrv.URL+"/api/settings", bytes.NewBufferString(`{"sync_interval_minutes":15}`))
+	badResp, err := http.DefaultClient.Do(badReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	badResp.Body.Close()
+	if badResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for interval < 30m, got %d", badResp.StatusCode)
+	}
+
+	// Accept valid update.
+	okReq, _ := http.NewRequest(http.MethodPatch, apiSrv.URL+"/api/settings", bytes.NewBufferString(`{"sync_interval_minutes":45,"exclude_private":false}`))
+	okResp, err := http.DefaultClient.Do(okReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var updated domain.Settings
+	_ = json.NewDecoder(okResp.Body).Decode(&updated)
+	okResp.Body.Close()
+	if okResp.StatusCode != http.StatusOK || updated.SyncIntervalMinutes != 45 || updated.ExcludePrivate {
+		t.Fatalf("unexpected updated settings: status=%d %+v", okResp.StatusCode, updated)
 	}
 }
