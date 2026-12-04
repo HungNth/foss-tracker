@@ -55,6 +55,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/feed", s.handleGetFeed)
 	s.mux.HandleFunc("POST /api/sync", s.handlePostSync)
 	s.mux.HandleFunc("GET /api/sync/status", s.handleGetSyncStatus)
+	s.mux.HandleFunc("GET /api/repos/{id}/updates", s.handleGetRepoUpdates)
+	s.mux.HandleFunc("POST /api/repos/{id}/seen", s.handleMarkRepoSeen)
+	s.mux.HandleFunc("POST /api/seen/bulk", s.handleBulkMarkSeen)
 	s.mux.HandleFunc("POST /api/repos/{id}/exclude", s.handleExcludeRepo)
 	s.mux.HandleFunc("GET /api/excluded", s.handleListExcluded)
 	s.mux.HandleFunc("POST /api/excluded", s.handleAddExcluded)
@@ -308,4 +311,46 @@ func (s *Server) handlePatchSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	s.syncer.NotifyScheduleChanged()
 	writeJSON(w, http.StatusOK, updated)
+}
+
+func (s *Server) handleGetRepoUpdates(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "invalid repo id")
+		return
+	}
+	updates, err := s.store.GetRepoUpdates(id)
+	if err != nil {
+		mapStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"updates": updates})
+}
+
+func (s *Server) handleMarkRepoSeen(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "invalid repo id")
+		return
+	}
+	repo, err := s.store.MarkRepoSeen(id)
+	if err != nil {
+		mapStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, repo)
+}
+
+func (s *Server) handleBulkMarkSeen(w http.ResponseWriter, r *http.Request) {
+	var in store.BulkSeenInput
+	if err := json.NewDecoder(io.LimitReader(r.Body, 256*1024)).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	count, err := s.store.BulkMarkSeen(in)
+	if err != nil {
+		mapStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"marked_count": count})
 }

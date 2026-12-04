@@ -693,3 +693,165 @@ func TestTicket03_SettingsValidation(t *testing.T) {
 		t.Fatalf("unexpected updated settings: status=%d %+v", okResp.StatusCode, updated)
 	}
 }
+
+func TestTicket04_UpdateHistoryAndCentralizedSeenMarkers(t *testing.T) {
+	gh := newFakeGitHub()
+	now := time.Now().UTC()
+
+	// Repo 1: P1 with 6 historical releases (newest 2 days ago -> Unread on bootstrap) + full release notes.
+	var releases []map[string]any
+	for i := 6; i >= 1; i-- {
+		releases = append(releases, map[string]any{
+			"tagName":     fmt.Sprintf("v1.%d.0", i),
+			"name":        fmt.Sprintf("Release 1.%d.0", i),
+			"description": fmt.Sprintf("## Full Notes for 1.%d.0\n\nDetailed changelog body #%d", i, i),
+			"url":         fmt.Sprintf("https://github.com/org/fresh-history/releases/tag/v1.%d.0", i),
+			"publishedAt": now.Add(-time.Duration(7-i+1) * 24 * time.Hour).Format(time.RFC3339),
+		})
+	}
+	gh.repos["org/fresh-history"] = map[string]any{
+		"nameWithOwner": "org/fresh-history",
+		"url":           "https://github.com/org/fresh-history",
+		"releases":      map[string]any{"nodes": releases},
+		"defaultBranchRef": map[string]any{
+			"name": "main",
+			"target": map[string]any{
+				"abbreviatedOid": "111aaaa", "messageHeadline": "initial commit",
+				"committedDate": now.Add(-12 * time.Hour).Format(time.RFC3339),
+			},
+		},
+	}
+
+	// Repo 2: Old release (20 days ago -> Seen on bootstrap).
+	gh.repos["org/old-release"] = map[string]any{
+		"nameWithOwner": "org/old-release",
+		"url":           "https://github.com/org/old-release",
+		"releases": map[string]any{
+			"nodes": []map[string]any{
+				{"tagName": "v0.5.0", "name": "Old 0.5.0", "publishedAt": now.Add(-20 * 24 * time.Hour).Format(time.RFC3339)},
+			},
+		},
+	}
+
+	// Repo 3: Recent release in another group for bulk seen testing.
+	gh.repos["org/other-group-fresh"] = map[string]any{
+		"nameWithOwner": "org/other-group-fresh",
+		"url":           "https://github.com/org/other-group-fresh",
+		"releases": map[string]any{
+			"nodes": []map[string]any{
+				{"tagName": "v3.0.0", "name": "3.0.0", "publishedAt": now.Add(-6 * time.Hour).Format(time.RFC3339)},
+			},
+		},
+	}
+
+	st, _, apiSrv, _ := setupTestEnv(t, gh)
+	if err := st.UpsertGroup(domain.Group{ID: "core", Name: "Core", Order: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertGroup(domain.Group{ID: "dev", Name: "Dev", Order: 2}); err != nil {
+		t.Fatal(err)
+	}
+	rFresh, _ := st.UpsertCustomRepo(store.CreateRepoInput{FullName: "org/fresh-history", GroupID: "core", Priority: 1})
+	_, _ = st.UpsertCustomRepo(store.CreateRepoInput{FullName: "org/old-release", GroupID: "core", Priority: 2})
+	_, _ = st.UpsertCustomRepo(store.CreateRepoInput{FullName: "org/other-group-fresh", GroupID: "dev", Priority: 2})
+
+	res1, _ := http.Post(apiSrv.URL+"/api/sync", "application/json", nil)
+	res1.Body.Close()
+
+	// Check bootstrap Unread counts: fresh-history (2d old -> Unread), old-release (20d old -> Seen), other-group-fresh (6h -> Unread).
+	feed1Resp, _ := http.Get(apiSrv.URL + "/api/feed")
+	var feed1 domain.FeedResponse
+	_ = json.NewDecoder(feed1Resp.Body).Decode(&feed1)
+	feed1Resp.Body.Close()
+
+	if feed1.Stats.UnreadTotal != 2 || feed1.Stats.P1Unread != 1 {
+		t.Fatalf("expected UnreadTotal=2 P1Unread=1 on bootstrap, got %+v", feed1.Stats)
+	}
+
+	// Verify Update history endpoint returns all 6 releases with full Markdown body.
+	upResp, err := http.Get(fmt.Sprintf("%s/api/repos/%d/updates", apiSrv.URL, rFresh.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var upPayload struct {
+		Updates []domain.Update `json:"updates"`
+	}
+	_ = json.NewDecoder(upResp.Body).Decode(&upPayload)
+	upResp.Body.Close()
+	if len(upPayload.Updates) != 6 || !strings.Contains(upPayload.Updates[0].Body, "## Full Notes for 1.6.0") {
+		t.Fatalf("expected 6 updates with full body, got len=%d first=%+v", len(upPayload.Updates), upPayload.Updates)
+	}
+
+	// Mark fresh-history as seen via POST /api/repos/:id/seen.
+	seenResp, _ := http.Post(fmt.Sprintf("%s/api/repos/%d/seen", apiSrv.URL, rFresh.ID), "application/json", nil)
+	var seenRepo domain.TrackedRepo
+	_ = json.NewDecoder(seenResp.Body).Decode(&seenRepo)
+	seenResp.Body.Close()
+	if seenRepo.Unread || seenRepo.SeenLabel != "v1.6.0" {
+		t.Fatalf("expected fresh-history seen at v1.6.0, got %+v", seenRepo)
+	}
+
+	// Sync again with ONLY a new Default Branch Activity commit (no new release) -> must STAY seen!
+	gh.mu.Lock()
+	gh.repos["org/fresh-history"]["defaultBranchRef"] = map[string]any{
+		"name": "main",
+		"target": map[string]any{
+			"abbreviatedOid": "222bbbb", "messageHeadline": "chore: update readme",
+			"committedDate": now.Format(time.RFC3339),
+		},
+	}
+	gh.mu.Unlock()
+	res2, _ := http.Post(apiSrv.URL+"/api/sync", "application/json", nil)
+	res2.Body.Close()
+
+	feed2Resp, _ := http.Get(apiSrv.URL + "/api/feed")
+	var feed2 domain.FeedResponse
+	_ = json.NewDecoder(feed2Resp.Body).Decode(&feed2)
+	feed2Resp.Body.Close()
+	for _, r := range feed2.Repos {
+		if r.ID == rFresh.ID && r.Unread {
+			t.Fatal("default branch commit alone must NOT mark a release-tracked repo as Unread")
+		}
+	}
+
+	// Now publish a new release v1.7.0 -> must flip back to Unread and accumulate to 7 history entries.
+	gh.mu.Lock()
+	newReleases := append([]map[string]any{{
+		"tagName": "v1.7.0", "name": "Release 1.7.0", "description": "Brand new release",
+		"url": "https://github.com/org/fresh-history/releases/tag/v1.7.0", "publishedAt": now.Format(time.RFC3339),
+	}}, releases...)
+	gh.repos["org/fresh-history"]["releases"] = map[string]any{"nodes": newReleases}
+	gh.mu.Unlock()
+
+	res3, _ := http.Post(apiSrv.URL+"/api/sync", "application/json", nil)
+	res3.Body.Close()
+
+	upResp3, _ := http.Get(fmt.Sprintf("%s/api/repos/%d/updates", apiSrv.URL, rFresh.ID))
+	var upPayload3 struct {
+		Updates []domain.Update `json:"updates"`
+	}
+	_ = json.NewDecoder(upResp3.Body).Decode(&upPayload3)
+	upResp3.Body.Close()
+	if len(upPayload3.Updates) != 7 || upPayload3.Updates[0].Label != "v1.7.0" {
+		t.Fatalf("expected 7 accumulated updates starting at v1.7.0, got len=%d", len(upPayload3.Updates))
+	}
+
+	// Bulk mark seen by group "dev" -> clears other-group-fresh while keeping core's v1.7.0 unread.
+	bulkResp, _ := http.Post(apiSrv.URL+"/api/seen/bulk", "application/json", bytes.NewBufferString(`{"group":"dev"}`))
+	var bulkRes struct {
+		MarkedCount int `json:"marked_count"`
+	}
+	_ = json.NewDecoder(bulkResp.Body).Decode(&bulkRes)
+	bulkResp.Body.Close()
+	if bulkRes.MarkedCount != 1 {
+		t.Fatalf("expected 1 repo marked in dev group, got %d", bulkRes.MarkedCount)
+	}
+
+	feed4Resp, _ := http.Get(apiSrv.URL + "/api/feed")
+	var feed4 domain.FeedResponse
+	_ = json.NewDecoder(feed4Resp.Body).Decode(&feed4)
+	feed4Resp.Body.Close()
+	if feed4.Stats.UnreadTotal != 1 || feed4.Stats.P1Unread != 1 {
+		t.Fatalf("expected UnreadTotal=1 P1Unread=1 after dev bulk seen, got %+v", feed4.Stats)
+	}
+}
