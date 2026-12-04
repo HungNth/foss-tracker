@@ -1,0 +1,177 @@
+package server
+
+import (
+	"encoding/json"
+	"io/fs"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/nth/github-foss-tracker/internal/collector"
+	"github.com/nth/github-foss-tracker/internal/domain"
+	"github.com/nth/github-foss-tracker/internal/store"
+	"github.com/nth/github-foss-tracker/web"
+)
+
+// Config configures HTTP server behavior from environment variables.
+type Config struct {
+	Addr        string
+	AuthToken   string
+	CORSOrigins []string
+}
+
+// Server serves the JSON API and embedded Web Dashboard.
+type Server struct {
+	store  *store.Store
+	syncer *collector.Syncer
+	cfg    Config
+	mux    *http.ServeMux
+	now    func() time.Time
+}
+
+// New constructs a configured HTTP Server.
+func New(st *store.Store, syncer *collector.Syncer, cfg Config) *Server {
+	s := &Server{
+		store:  st,
+		syncer: syncer,
+		cfg:    cfg,
+		mux:    http.NewServeMux(),
+		now:    func() time.Time { return time.Now().UTC() },
+	}
+	s.registerRoutes()
+	return s
+}
+
+// Handler returns the root HTTP handler with middleware applied.
+func (s *Server) Handler() http.Handler {
+	return s.mux
+}
+
+func (s *Server) registerRoutes() {
+	s.mux.HandleFunc("GET /api/health", s.handleHealth)
+	s.mux.HandleFunc("GET /api/feed", s.handleGetFeed)
+	s.mux.HandleFunc("POST /api/sync", s.handlePostSync)
+	s.mux.HandleFunc("GET /api/sync/status", s.handleGetSyncStatus)
+	s.mux.Handle("/", s.spaHandler())
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) handleGetFeed(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	filter := domain.FeedFilter{
+		Group:    strings.TrimSpace(q.Get("group")),
+		Kind:     strings.TrimSpace(q.Get("kind")),
+		Archived: strings.TrimSpace(q.Get("archived")),
+		Since:    strings.TrimSpace(q.Get("since")),
+		Query:    strings.TrimSpace(q.Get("q")),
+		Sort:     strings.TrimSpace(q.Get("sort")),
+	}
+	if p := strings.TrimSpace(q.Get("priority")); p != "" {
+		if v, err := strconv.Atoi(p); err == nil && v >= 1 && v <= 3 {
+			filter.Priority = v
+		}
+	}
+	if u := strings.TrimSpace(q.Get("unread")); u != "" {
+		b := u == "true" || u == "1"
+		filter.Unread = &b
+	}
+
+	feed, etag, err := s.store.GetFeed(filter, s.now())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	w.Header().Set("ETag", etag)
+	w.Header().Set("Cache-Control", "no-cache")
+	if match := r.Header.Get("If-None-Match"); match != "" && etagMatches(match, etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	writeJSON(w, http.StatusOK, feed)
+}
+
+func (s *Server) handlePostSync(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("async") == "true" {
+		go func() {
+			_, _ = s.syncer.TriggerSync(r.Context(), "manual")
+		}()
+		writeJSON(w, http.StatusAccepted, map[string]string{"status": "started"})
+		return
+	}
+	run, err := s.syncer.TriggerSync(r.Context(), "manual")
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, run)
+}
+
+func (s *Server) handleGetSyncStatus(w http.ResponseWriter, r *http.Request) {
+	run, err := s.store.LatestSyncRun()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if run == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"status": "idle"})
+		return
+	}
+	writeJSON(w, http.StatusOK, run)
+}
+
+func (s *Server) spaHandler() http.Handler {
+	sub, err := fs.Sub(web.Dist, "dist")
+	if err != nil {
+		return http.NotFoundHandler()
+	}
+	fileServer := http.FileServer(http.FS(sub))
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			writeError(w, http.StatusNotFound, "endpoint not found")
+			return
+		}
+		path := strings.TrimPrefix(r.URL.Path, "/")
+		if path != "" {
+			if f, err := sub.Open(path); err == nil {
+				_ = f.Close()
+				fileServer.ServeHTTP(w, r)
+				return
+			}
+		}
+		data, err := fs.ReadFile(sub, "index.html")
+		if err != nil {
+			http.Error(w, "ui not built", http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(data)
+	})
+}
+
+func etagMatches(header, target string) bool {
+	for _, part := range strings.Split(header, ",") {
+		tag := strings.TrimSpace(part)
+		tag = strings.TrimPrefix(tag, "W/")
+		if tag == target || tag == "*" {
+			return true
+		}
+	}
+	return false
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}

@@ -1,0 +1,167 @@
+package store
+
+import (
+	"database/sql"
+	"fmt"
+
+	_ "modernc.org/sqlite"
+)
+
+// Store wraps SQLite persistence for all domain entities.
+type Store struct {
+	db *sql.DB
+}
+
+// Open initializes a pure-Go SQLite database at dsn (e.g., file path or ":memory:") and runs migrations.
+func Open(dsn string) (*Store, error) {
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open sqlite: %w", err)
+	}
+	// Single open connection serializes writes cleanly in pure-Go SQLite under WAL.
+	db.SetMaxOpenConns(1)
+
+	pragmas := []string{
+		"PRAGMA journal_mode = WAL;",
+		"PRAGMA foreign_keys = ON;",
+		"PRAGMA busy_timeout = 5000;",
+		"PRAGMA synchronous = NORMAL;",
+	}
+	for _, p := range pragmas {
+		if _, err := db.Exec(p); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("exec %q: %w", p, err)
+		}
+	}
+
+	s := &Store{db: db}
+	if err := s.migrate(); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("migrate sqlite: %w", err)
+	}
+	return s, nil
+}
+
+// Close closes the underlying SQLite connection.
+func (s *Store) Close() error {
+	return s.db.Close()
+}
+
+func (s *Store) migrate() error {
+	ddl := []string{
+		`CREATE TABLE IF NOT EXISTS groups (
+			id TEXT PRIMARY KEY,
+			name TEXT NOT NULL,
+			sort_order INTEGER NOT NULL,
+			color TEXT NOT NULL DEFAULT '',
+			description TEXT NOT NULL DEFAULT ''
+		);`,
+		`CREATE TABLE IF NOT EXISTS tracked_repos (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			full_name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+			description TEXT NOT NULL DEFAULT '',
+			html_url TEXT NOT NULL DEFAULT '',
+			stars INTEGER NOT NULL DEFAULT 0,
+			language TEXT NOT NULL DEFAULT '',
+			archived INTEGER NOT NULL DEFAULT 0,
+			is_private INTEGER NOT NULL DEFAULT 0,
+			group_id TEXT NOT NULL REFERENCES groups(id) ON UPDATE CASCADE,
+			priority INTEGER NOT NULL DEFAULT 3,
+			origin TEXT NOT NULL DEFAULT 'custom',
+			track_mode TEXT NOT NULL DEFAULT 'auto',
+			include_prereleases INTEGER NOT NULL DEFAULT 0,
+			branch_override TEXT NOT NULL DEFAULT '',
+			update_cmd TEXT NOT NULL DEFAULT '',
+			note TEXT NOT NULL DEFAULT '',
+			latest_kind TEXT NOT NULL DEFAULT '',
+			latest_label TEXT NOT NULL DEFAULT '',
+			latest_title TEXT NOT NULL DEFAULT '',
+			latest_summary TEXT NOT NULL DEFAULT '',
+			latest_body TEXT NOT NULL DEFAULT '',
+			latest_published_at TEXT NOT NULL DEFAULT '',
+			latest_url TEXT NOT NULL DEFAULT '',
+			latest_is_prerelease INTEGER NOT NULL DEFAULT 0,
+			branch_sha TEXT NOT NULL DEFAULT '',
+			branch_message TEXT NOT NULL DEFAULT '',
+			branch_committed_at TEXT NOT NULL DEFAULT '',
+			branch_url TEXT NOT NULL DEFAULT '',
+			stale_release INTEGER NOT NULL DEFAULT 0,
+			seen_label TEXT NOT NULL DEFAULT '',
+			bootstrapped INTEGER NOT NULL DEFAULT 0,
+			status TEXT NOT NULL DEFAULT 'pending',
+			error_message TEXT NOT NULL DEFAULT '',
+			last_fetched_at TEXT NOT NULL DEFAULT ''
+		);`,
+		`CREATE INDEX IF NOT EXISTS idx_tracked_repos_group_prio ON tracked_repos(group_id, priority, latest_published_at DESC);`,
+		`CREATE INDEX IF NOT EXISTS idx_tracked_repos_origin ON tracked_repos(origin);`,
+		`CREATE TABLE IF NOT EXISTS repo_updates (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			repo_id INTEGER NOT NULL REFERENCES tracked_repos(id) ON DELETE CASCADE,
+			kind TEXT NOT NULL,
+			label TEXT NOT NULL,
+			title TEXT NOT NULL DEFAULT '',
+			summary TEXT NOT NULL DEFAULT '',
+			body TEXT NOT NULL DEFAULT '',
+			published_at TEXT NOT NULL,
+			url TEXT NOT NULL DEFAULT '',
+			is_prerelease INTEGER NOT NULL DEFAULT 0,
+			UNIQUE(repo_id, kind, label)
+		);`,
+		`CREATE INDEX IF NOT EXISTS idx_repo_updates_repo_pub ON repo_updates(repo_id, published_at DESC);`,
+		`CREATE TABLE IF NOT EXISTS excluded_repos (
+			full_name TEXT PRIMARY KEY COLLATE NOCASE,
+			reason TEXT NOT NULL DEFAULT '',
+			excluded_at TEXT NOT NULL
+		);`,
+		`CREATE TABLE IF NOT EXISTS settings (
+			id INTEGER PRIMARY KEY CHECK (id = 1),
+			stars_enabled INTEGER NOT NULL DEFAULT 1,
+			stars_default_group TEXT NOT NULL DEFAULT 'stars',
+			stars_default_priority INTEGER NOT NULL DEFAULT 3,
+			exclude_private INTEGER NOT NULL DEFAULT 1,
+			sync_interval_minutes INTEGER NOT NULL DEFAULT 180
+		);`,
+		`CREATE TABLE IF NOT EXISTS sync_runs (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			status TEXT NOT NULL,
+			trigger TEXT NOT NULL,
+			started_at TEXT NOT NULL,
+			finished_at TEXT NOT NULL DEFAULT '',
+			repos_checked INTEGER NOT NULL DEFAULT 0,
+			errors_count INTEGER NOT NULL DEFAULT 0,
+			error_message TEXT NOT NULL DEFAULT ''
+		);`,
+		`CREATE VIRTUAL TABLE IF NOT EXISTS tracked_repos_fts USING fts5(
+			full_name,
+			description,
+			note,
+			content='tracked_repos',
+			content_rowid='id'
+		);`,
+		`CREATE TRIGGER IF NOT EXISTS tracked_repos_ai AFTER INSERT ON tracked_repos BEGIN
+			INSERT INTO tracked_repos_fts(rowid, full_name, description, note)
+			VALUES (new.id, new.full_name, new.description, new.note);
+		END;`,
+		`CREATE TRIGGER IF NOT EXISTS tracked_repos_ad AFTER DELETE ON tracked_repos BEGIN
+			INSERT INTO tracked_repos_fts(tracked_repos_fts, rowid, full_name, description, note)
+			VALUES ('delete', old.id, old.full_name, old.description, old.note);
+		END;`,
+		`CREATE TRIGGER IF NOT EXISTS tracked_repos_au AFTER UPDATE OF full_name, description, note ON tracked_repos BEGIN
+			INSERT INTO tracked_repos_fts(tracked_repos_fts, rowid, full_name, description, note)
+			VALUES ('delete', old.id, old.full_name, old.description, old.note);
+			INSERT INTO tracked_repos_fts(rowid, full_name, description, note)
+			VALUES (new.id, new.full_name, new.description, new.note);
+		END;`,
+		`INSERT OR IGNORE INTO groups (id, name, sort_order, color, description)
+			VALUES ('stars', 'GitHub Stars', 99, '#6b7280', 'Synced from GitHub Stars');`,
+		`INSERT OR IGNORE INTO settings (id, stars_enabled, stars_default_group, stars_default_priority, exclude_private, sync_interval_minutes)
+			VALUES (1, 1, 'stars', 3, 1, 180);`,
+	}
+
+	for _, stmt := range ddl {
+		if _, err := s.db.Exec(stmt); err != nil {
+			return fmt.Errorf("ddl failed: %w\nsql: %s", err, stmt)
+		}
+	}
+	return nil
+}
