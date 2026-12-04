@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"path/filepath"
 	"regexp"
@@ -1007,5 +1008,112 @@ func TestTicket05_CRUDRefreshFTS5AndConfigYAML(t *testing.T) {
 	f2Resp.Body.Close()
 	if len(f2.Repos) != 2 || len(f2.Groups) != 2 {
 		t.Fatalf("expected 2 repos and 2 groups after config.yaml import, got repos=%d groups=%d", len(f2.Repos), len(f2.Groups))
+	}
+}
+
+func TestTicket06_OptionalAuthTokenAndCORS(t *testing.T) {
+	gh := newFakeGitHub()
+
+	// 1. Auth disabled when AUTH_TOKEN is unset.
+	_, _, openSrv, _ := setupTestEnv(t, gh)
+	stResp, _ := http.Get(openSrv.URL + "/api/auth/status")
+	var openStatus struct {
+		Enabled       bool `json:"enabled"`
+		Authenticated bool `json:"authenticated"`
+	}
+	_ = json.NewDecoder(stResp.Body).Decode(&openStatus)
+	stResp.Body.Close()
+	if openStatus.Enabled || !openStatus.Authenticated {
+		t.Fatalf("expected auth disabled & authenticated when AUTH_TOKEN unset: %+v", openStatus)
+	}
+	openFeed, _ := http.Get(openSrv.URL + "/api/feed")
+	openFeed.Body.Close()
+	if openFeed.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 without auth token, got %d", openFeed.StatusCode)
+	}
+
+	// 2. Auth enabled when AUTH_TOKEN is set.
+	ghSrv := httptest.NewServer(gh)
+	t.Cleanup(ghSrv.Close)
+	st, err := store.Open(filepath.Join(t.TempDir(), "auth.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	client := collector.NewClient(ghSrv.URL, "ghp_tok", ghSrv.Client())
+	syncer := collector.NewSyncer(st, client)
+	srv := server.New(st, syncer, server.Config{
+		AuthToken:   "super-secret-auth-token",
+		CORSOrigins: []string{"chrome-extension://*", "https://dash.example.com"},
+	})
+	authSrv := httptest.NewServer(srv.Handler())
+	t.Cleanup(authSrv.Close)
+
+	// Unauthenticated /api/feed -> 401.
+	unauthResp, _ := http.Get(authSrv.URL + "/api/feed")
+	unauthResp.Body.Close()
+	if unauthResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 unauthenticated, got %d", unauthResp.StatusCode)
+	}
+
+	// Wrong token login -> 401.
+	badLogin, _ := http.Post(authSrv.URL+"/api/auth/login", "application/json", bytes.NewBufferString(`{"token":"wrong"}`))
+	badLogin.Body.Close()
+	if badLogin.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on wrong token, got %d", badLogin.StatusCode)
+	}
+
+	// Valid login -> HttpOnly cookie authenticates /api/feed; logout clears access.
+	jar, _ := cookiejar.New(nil)
+	cookieClient := &http.Client{Jar: jar}
+	goodLogin, err := cookieClient.Post(authSrv.URL+"/api/auth/login", "application/json", bytes.NewBufferString(`{"token":"super-secret-auth-token"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var foundHttpOnly bool
+	for _, c := range goodLogin.Cookies() {
+		if c.Name == "foss_tracker_session" && c.HttpOnly && c.Value != "super-secret-auth-token" {
+			foundHttpOnly = true
+		}
+	}
+	goodLogin.Body.Close()
+	if goodLogin.StatusCode != http.StatusOK || !foundHttpOnly {
+		t.Fatalf("expected 200 with HttpOnly signed session cookie")
+	}
+
+	cookieFeed, _ := cookieClient.Get(authSrv.URL + "/api/feed")
+	cookieFeed.Body.Close()
+	if cookieFeed.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 with session cookie, got %d", cookieFeed.StatusCode)
+	}
+
+	logoutResp, _ := cookieClient.Post(authSrv.URL+"/api/auth/logout", "application/json", nil)
+	logoutResp.Body.Close()
+	afterLogout, _ := cookieClient.Get(authSrv.URL + "/api/feed")
+	afterLogout.Body.Close()
+	if afterLogout.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 after logout, got %d", afterLogout.StatusCode)
+	}
+
+	// Bearer token authenticates without cookies.
+	bearerReq, _ := http.NewRequest(http.MethodGet, authSrv.URL+"/api/feed", nil)
+	bearerReq.Header.Set("Authorization", "Bearer super-secret-auth-token")
+	bearerResp, _ := http.DefaultClient.Do(bearerReq)
+	bearerResp.Body.Close()
+	if bearerResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 with Bearer token, got %d", bearerResp.StatusCode)
+	}
+
+	// CORS preflight for chrome-extension origin.
+	preReq, _ := http.NewRequest(http.MethodOptions, authSrv.URL+"/api/feed", nil)
+	preReq.Header.Set("Origin", "chrome-extension://abcdef123456")
+	preReq.Header.Set("Access-Control-Request-Method", "GET")
+	preResp, _ := http.DefaultClient.Do(preReq)
+	preResp.Body.Close()
+	if preResp.StatusCode != http.StatusNoContent {
+		t.Fatalf("expected 204 preflight, got %d", preResp.StatusCode)
+	}
+	if got := preResp.Header.Get("Access-Control-Allow-Origin"); got != "chrome-extension://abcdef123456" {
+		t.Fatalf("unexpected Access-Control-Allow-Origin: %q", got)
 	}
 }

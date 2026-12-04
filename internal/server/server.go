@@ -47,11 +47,14 @@ func New(st *store.Store, syncer *collector.Syncer, cfg Config) *Server {
 
 // Handler returns the root HTTP handler with middleware applied.
 func (s *Server) Handler() http.Handler {
-	return s.mux
+	return s.corsMiddleware(s.authMiddleware(s.mux))
 }
 
 func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/health", s.handleHealth)
+	s.mux.HandleFunc("GET /api/auth/status", s.handleAuthStatus)
+	s.mux.HandleFunc("POST /api/auth/login", s.handleAuthLogin)
+	s.mux.HandleFunc("POST /api/auth/logout", s.handleAuthLogout)
 	s.mux.HandleFunc("GET /api/feed", s.handleGetFeed)
 	s.mux.HandleFunc("POST /api/sync", s.handlePostSync)
 	s.mux.HandleFunc("GET /api/sync/status", s.handleGetSyncStatus)
