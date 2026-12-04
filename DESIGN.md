@@ -1,0 +1,180 @@
+# DESIGN.md — GitHub FOSS Release & Update Tracker
+
+Design specification for the shared TypeScript UI used by both the embedded Web Dashboard and the Manifest V3 New Tab Browser Extension, built with the `dashboard-design` methodology.
+
+---
+
+## 1. Screen Question, Numbers, Problem Rules & Actions
+
+### Screen's One Question
+> **"Which Tracked Repos have updates or issues that need my attention right now?"**
+
+### Headline Numbers (4 KPI Tiles)
+Displayed in a single hairline-divided strip (`grid-cols-2 md:grid-cols-4`), clickable to filter the main list. Tabular numerals (`font-variant-numeric: tabular-nums`), final values on load (no count-up), zero sub-line sentences (explanations live in tooltips only).
+
+| # | Label | Form | Baseline (1–2 words) | Attention / Hue Rule |
+|---|-------|------|----------------------|----------------------|
+| 1 | **P1 Unread** | Big tabular count + status dot | `of {N} P1` | `warn`/`down` attention when `> 0`; calm muted grey when `0` |
+| 2 | **Total Unread** | Big tabular count | `of {N} visible` | `accent` when `> 0`; calm muted grey when `0` |
+| 3 | **Stale Releases** | Big tabular count + clock/branch icon | `≥14d behind` | `warn` amber when `> 0`; calm muted grey when `0` |
+| 4 | **Sync Errors** | Big tabular count + alert icon | `last run` | `down` red when `> 0`; calm muted grey when `0` |
+
+### Numeric Problem Rules & One-Click Actions
+
+| Problem Rule | Visual Salience on Data | One-Click Action Beside Problem |
+|---|---|---|
+| `P1` && `Unread` | Pinned at top of Priority sort; high-contrast `Unread` dot + soft ring tint (`bg-accent/[.06] ring-accent/20`); `P1` badge | `Mark seen` button (`✓`) + `Copy cmd` button (`update_cmd`) |
+| `status == "error"` | Red `Error` chip with triangle/alert shape icon (never colour alone); short error message in muted meta | `Refresh` icon button (`POST /api/repos/:id/refresh`) |
+| `stale_release == true` (`Default Branch Activity` ≥ 14d newer than Release/Tag `Latest Update`) | Amber `Stale ≥14d` chip with branch icon | Open Detail Drawer → 1-click `Switch to commit` (`PATCH /api/repos/:id`) |
+| `archived == true` on `custom` / `custom+starred` | Muted `Archived` chip with archive icon; always kept visible in default feed | Open Detail Drawer → `Edit / Remove` |
+
+---
+
+## 2. Named Layout & Visual Hierarchy
+
+### Considered Layout Options (`dashboard-design`)
+1. **List and detail (Selected):** KPI strip above a left Group navigation sidebar, a filterable/sortable Tracked Repo list (`Cards` or `Compact` mode), and a slide-over / side Detail Drawer showing Update history, sanitized Markdown release notes, and inline editing.
+2. **Monitor grid (Rejected):** Activity heatmap matrix across Groups × days beside a `Needs attention` panel above the repository list. Rejected because monitoring FOSS releases requires scanning version labels, plain-text release summaries, and copyable `update_cmd` actions immediately rather than daily cell density.
+
+### Desktop Wide (`1440px` & `>=112.5rem / 1800px`) & Phone (`375px`) Structure
+
+- **Width:** Dashboard shell expands on large screens up to `min-[112.5rem]:max-w-[1640px]` (explicit `rem` breakpoint to avoid Tailwind v4 `px` vs `rem` ordering bug; all responsive classes kept literal). Settings and Login forms cap at `max-w-[1180px]`.
+- **Page Order (F-pattern, top-to-bottom):**
+  1. **Header Pill Row:** App mark + title (`FOSS Tracker`) left · Freshness pill (`Updated 12m ago`, green breathing dot *only* while `Sync Run` is active) · `Sync now` (`r`) · View mode segmented toggle (`Cards | Compact`) · Theme toggle (`Dark | Light | System`) · `Settings` · Extension-only compact `Chrome Tab / Bookmarks` link right.
+  2. **Page-Level Status Banner (conditional):** Shown only for sync/offline errors (`"Couldn't refresh. Showing cached data…"` + `Retry`) or initial empty state — never repeated inside individual cards.
+  3. **KPI Strip (4 tiles):** Single `rounded-2xl border border-line bg-card` container with `border-r border-line` hairline dividers. Selected KPI filter tile takes `rounded-xl bg-accent/[.06] ring-1 ring-inset ring-accent/20`.
+  4. **Workspace Split (fits above the fold at `1440×900`):**
+     - **Left Sidebar (`240px` desktop; `Menu` 3-column popover grid on `375px` phone — never sideways scroll):**
+       - Smart views: `All`, `Unread`, `Priority 1` (each with right-aligned tabular count).
+       - Ordered `Groups` (`order` asc) with group colour dot + name + tabular Unread count + `+ Group` action.
+     - **Main Feed Column (`flex-1 min-w-0`):**
+       - **Toolbar:** Search input (`/` shortcut, `Esc` clears) · Filter pills (`Priority: All/P1/P2/P3`, `Kind: All/Release/Tag/Commit`, `Unread only`, `Time: 24h/7d/30d/All`, `Show archived stars`) · Sort toggle (`Priority | Recent`) · `+ Repo` · `Mark filtered seen`.
+       - **Tracked Repo List:**
+         - **Cards mode (`daily.dev`-inspired):** Responsive grid (`grid-cols-1 md:grid-cols-2 xl:grid-cols-3 min-[112.5rem]:grid-cols-4 gap-4`). Compact card anatomy: header (`owner/name`, Group pill, Priority pill `P1/P2/P3`, `Unread` dot) → `Latest Update` row (`Release`/`Tag`/`Commit` shape+colour badge, `label`, relative time + exact local-time tooltip, `Pre-release`/`Stale`/`Archived`/`Error` status chips) → 2–3 line `summary` or commit headline → subtle `Default Branch Activity` line if newer → footer actions (`Copy cmd` if `update_cmd` present, `✓ Seen` / `Seen`, `Open Drawer`).
+         - **Compact mode:** Dense table/list rows (`h-11`–`h-12`, hairline separators, zero tinted row blocks): `Unread` dot · `P1/P2/P3` · `owner/name` · Group dot · Kind icon + `label` · `summary`/headline truncated · relative time · `Copy cmd` + `✓ Seen`.
+     - **Right Detail Drawer (`440px` slide-over on desktop; full-screen sheet on `375px` phone):**
+       - Opens when selecting any Tracked Repo; keeps list scroll position intact and returns focus on `Esc`.
+       - Displays metadata + inline edit controls (`Group`, `Priority`, `Track Mode`, `branch`, `include_prereleases`, `update_cmd`, `note`, `Refresh`, `Exclude` / `Delete`), plus chronological `Update` history timeline with XSS-sanitized Markdown release notes (`https://`-only links).
+- **Phone (`375px`) Folding Rules:**
+  - Zero horizontal overflow (`document.documentElement.scrollWidth === innerWidth`).
+  - Sidebar collapses to `Menu` button opening a 3-column grid popover (closes on tap, `Esc`, outside click, or route change).
+  - Repo rows fold secondary metadata (Group, Star count, `Default Branch Activity`) onto a muted second line before truncating `owner/name`.
+
+---
+
+## 3. Design Tokens (Dark Default + Light Mode)
+
+Every colour is defined as a semantic token with both Light and Dark values. Dark mode is the default (`data-theme="dark"` unless overridden to `light` or `system`).
+
+```css
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+  --color-page: #f8f8f6;
+  --color-card: #ffffff;
+  --color-soft: #f1f1ef;
+  --color-side: #f3f3f1;
+  --color-ink: #17171a;
+  --color-ink-2: #48484d;
+  --color-muted: #5e5e66; /* >= 4.5:1 on card, soft, and page */
+  --color-line: rgb(0 0 0 / 0.08);
+  --color-line-strong: rgb(0 0 0 / 0.16);
+  --color-accent: #3e63dd;
+  --color-on-accent: #ffffff;
+  --color-up: #0f7f57; /* Release badge / copy success */
+  --color-tag: #2563eb; /* Tag badge */
+  --color-commit: #6b7280; /* Commit badge */
+  --color-warn: #b45309; /* Stale release / Pre-release */
+  --color-down: #c93238; /* Sync error */
+  --color-tip: #1f2530;
+  --color-live: #12a150;
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.04), 0 1px 1px rgb(0 0 0 / 0.02);
+  --shadow-pop: 0 12px 32px -8px rgb(0 0 0 / 0.18), 0 0 0 1px rgb(0 0 0 / 0.06);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --color-page: #0b0b0d;
+  --color-card: #141417;
+  --color-soft: #1c1c20;
+  --color-side: #101013;
+  --color-ink: #f3f3f5;
+  --color-ink-2: #c4c4ca;
+  --color-muted: #94949e; /* >= 4.5:1 on #0b0b0d, #141417, #1c1c20 */
+  --color-line: rgb(255 255 255 / 0.08);
+  --color-line-strong: rgb(255 255 255 / 0.16);
+  --color-accent: #7b96ff;
+  --color-on-accent: #0b0b0d;
+  --color-up: #34c48b;
+  --color-tag: #60a5fa;
+  --color-commit: #9ca3af;
+  --color-warn: #f6b100;
+  --color-down: #ff6b70;
+  --color-tip: #222836;
+  --color-live: #22c55e;
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.35);
+  --shadow-pop: 0 16px 40px -8px rgb(0 0 0 / 0.55), 0 0 0 1px rgb(255 255 255 / 0.08);
+}
+```
+
+### Intensity & Accessibility Rules
+- **Three intensities:** Pale (`7%–15%` token alpha) for inactive chips and tracks; Medium (`100%` token) for icons/active labels; Bright/High-contrast only for `P1 Unread`, `Stale Release Indicator`, and `Error`.
+- **Shape + Text with Colour:** Every status badge pairs colour with a distinct icon + text label (`Release` tag-check, `Tag` tag, `Commit` git-commit, `Pre-release` flask/beaker, `Stale ≥14d` clock, `Archived` archive, `Error` alert-triangle) so deuteranopia/protanopia/achromatopsia users distinguish every state.
+- **Typography & Density:** Base `14px`, compact rows/metadata `13px`, KPI numbers `28–32px` semibold `tracking-[-.03em]`, icons `16px` (`1.2` default stroke, `1.5` active), `tabular-nums` on every count and timestamp.
+
+---
+
+## 4. Motion, Interaction & States
+
+### Motion Rules
+- **Final on load:** Every KPI and list item renders with final values immediately (no count-up, no staggered entrance).
+- **Calm settled screen:** No pulsing/shimmering on settled screens; only the `Sync Run` pill shows a subtle dot while actively syncing.
+- **Hold order on hover:** While the user hovers or focuses inside the repository list, incoming background refresh data queues behind a `"Updates available · Refresh"` pill instead of jumping rows under the pointer.
+- **Reduced motion:** `@media (prefers-reduced-motion: reduce)` forces transitions to `1ms` and disables animations.
+- **Keyboard shortcuts:** `/` focuses search (ignored inside inputs), `r` triggers `Sync Run`, `Esc` clears active search/filters or closes the Detail Drawer / popover menu.
+
+### Required UI States
+1. **Loading (first load without cache):** Skeleton KPI strip + skeleton cards matching final dimensions (Extension never hits this on normal tab open because `chrome.storage.local` renders in `<50ms`).
+2. **Stale-while-revalidate (filter/sync/background refresh):** Existing feed stays visible, dimmed (`opacity-40 pointer-events-none` on filter reload or subtle header spinner during background `Sync Run`); never flashes zeros; out-of-order responses discarded.
+3. **Error (offline or server failure):** One page-level banner (`"Couldn't reach server · Showing cached data"` with `Retry`), keeping cached data readable.
+4. **Empty (zero Tracked Repos):** Honest setup state with direct actions (`"No repositories tracked yet"` + `Add repo` / `Import config.yaml` / `Enable Stars sync`), never an "All caught up" false positive.
+5. **Empty Filtered Result:** `"No repositories match filters"` + `Reset filters (Esc)`.
+6. **Tiny Dataset (1–3 repos):** Suppresses redundant filter noise; shows clean counts without fake percentages.
+
+---
+
+## 5. Deterministic Known-Totals Fixture (Seam 2 & Playwright QA)
+
+All numbers below are anchored to reference timestamp **`2026-12-04T12:00:00Z`** (`last_sync_at: 2026-12-04T11:45:00Z`).
+
+### Groups (ordered)
+1. `core` — `"Core Apps"` (`order: 1`, `#ef4444`)
+2. `dev` — `"Dev & CLI"` (`order: 2`, `#3b82f6`)
+3. `ai` — `"AI & Agents"` (`order: 3`, `#8b5cf6`)
+4. `stars` — `"GitHub Stars"` (`order: 99`, `#6b7280`)
+
+### 10 Seeded Tracked Repos
+1. `Devolutions/UniGetUI` — `core`, `P1`, `custom+starred`, `release` `v2026.3.6` (`2026-12-04T08:00:00Z`), `seen_label: "v2026.3.5"` → **Unread**, `update_cmd: "winget upgrade MartiCliment.UniGetUI"`, `summary` present, 3 history updates.
+2. `jdx/mise` — `dev`, `P1`, `custom`, `release` `v2026.12.0` (`2026-12-04T06:00:00Z`), `seen_label: "v2026.11.9"` → **Unread**, `update_cmd: "mise self-update"`.
+3. `astral-sh/uv` — `dev`, `P1`, `custom+starred`, `release` `0.5.8` (`2026-12-03T18:00:00Z`), `seen_label: "0.5.8"` → **Seen**.
+4. `owner/stale-cli` — `dev`, `P2`, `custom`, `tag` `v1.2.0` (`2026-10-01T10:00:00Z`), `default_branch_commit` `2026-11-20T10:00:00Z` (50 days newer ≥ 14d), `seen_label: "v1.2.0"` → **Seen**, **`stale_release: true`**.
+5. `owner/commit-agent` — `ai`, `P2`, `custom`, `commit` `9f8e7d6` (`2026-12-04T09:30:00Z`), `seen_label: "1a2b3c4"` → **Unread**.
+6. `owner/beta-tool` — `ai`, `P2`, `custom`, `release` `v0.9.0-beta.2` (`is_prerelease: true`, `2026-12-03T20:00:00Z`), `seen_label: ""` → **Unread**, **Pre-release**.
+7. `owner/broken-repo` — `core`, `P2`, `custom`, `release` `v1.4.0` (`2026-11-15T12:00:00Z`), `seen_label: "v1.4.0"` → **Seen**, **`status: "error"`**, `error: "404 Not Found"`.
+8. `owner/archived-custom` — `dev`, `P3`, `custom`, `release` `v2.0.1` (`2026-06-01T00:00:00Z`), `seen_label: "v2.0.1"` → **Seen**, **`archived: true`** *(visible in default feed because `origin` is `custom`)*.
+9. `owner/fresh-star` — `stars`, `P3`, `starred`, `release` `v1.0.2` (`2026-12-04T10:00:00Z`), `seen_label: ""` → **Unread**.
+10. `owner/archived-star` — `stars`, `P3`, `starred`, `release` `v0.4.0` (`2025-05-01T00:00:00Z`), `seen_label: "v0.4.0"` → **Seen**, **`archived: true`** *(hidden in default feed because `origin` is `starred`)*.
+
+### Expected Known Totals (Default View)
+- **Visible `Tracked Repos`:** `9` (`archived_hidden: 1`, total stored: `10`)
+- **KPI 1 — `P1 Unread`:** `2` (`of 3 P1`) — `Devolutions/UniGetUI`, `jdx/mise`
+- **KPI 2 — `Total Unread`:** `5` (`of 9 visible`)
+- **KPI 3 — `Stale Releases`:** `1` — `owner/stale-cli`
+- **KPI 4 — `Sync Errors`:** `1` — `owner/broken-repo`
+- **Sidebar Group Unread Counts:** `All: 5`, `Unread: 5`, `Priority 1: 2`, `core: 1`, `dev: 1`, `ai: 2`, `stars: 1` (sum across groups = `1 + 1 + 2 + 1 = 5`)
+- **By Kind (visible):** `release: 7`, `tag: 1`, `commit: 1` (sum = `9`)
+- **When `archived=all` filter is enabled:** Visible count becomes `10`, `archived_hidden` becomes `0`, all Unread counts remain `5`.
+
+---
+
+*Dashboard design guided by `dashboard-design` skill (List and detail layout).*
