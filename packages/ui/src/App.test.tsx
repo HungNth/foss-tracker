@@ -371,3 +371,112 @@ describe("Ticket 07: Shared UI Monitoring Feed, KPIs, Navigation & Seen Actions"
     expect(await screen.findByRole("alert")).toHaveTextContent("Server unreachable");
   });
 });
+
+describe("Ticket 08: Detail Drawer XSS Sanitization, Inline Editing, Settings & Auth", () => {
+  it("opens Detail Drawer with Update history and strips XSS / non-https links", async () => {
+    const user = userEvent.setup();
+    const { adapter } = createTestAdapter();
+    render(<App adapter={adapter} now={FIXTURE_NOW} />);
+
+    const card1 = await screen.findByTestId("repo-card-1");
+    await user.click(within(card1).getByRole("button", { name: "Details" }));
+
+    const drawer = await screen.findByRole("dialog", { name: "Devolutions/UniGetUI details" });
+    expect(within(drawer).getByText("UniGetUI 2026.3.6")).toBeInTheDocument();
+    expect(within(drawer).getByText("UniGetUI 2026.3.4")).toBeInTheDocument();
+
+    // XSS payload must not execute or produce script/onerror tags
+    expect(drawer.innerHTML).not.toContain("<script");
+    expect(drawer.innerHTML).not.toContain("onerror");
+    expect(drawer.innerHTML).not.toContain("javascript:");
+
+    const safeLink = within(drawer).getByRole("link", { name: "Release docs" });
+    expect(safeLink).toHaveAttribute("href", "https://github.com/Devolutions/UniGetUI/releases/tag/v2026.3.6");
+    expect(safeLink).toHaveAttribute("target", "_blank");
+    expect(safeLink).toHaveAttribute("rel", "noopener noreferrer");
+
+    // Non-https links must not have href
+    const unsafeText = within(drawer).getByText("Unsafe http");
+    expect(unsafeText.closest("a")?.getAttribute("href")).toBeNull();
+    const badScriptText = within(drawer).getByText("Bad script");
+    expect(badScriptText.closest("a")?.getAttribute("href")).toBeNull();
+  });
+
+  it("supports inline editing (starred -> custom+starred), excluding, restoring, Group CRUD, Add Repo, and Settings YAML", async () => {
+    const user = userEvent.setup();
+    const { adapter } = createTestAdapter();
+    const importSpy = vi.spyOn(adapter, "importConfigYAML");
+    render(<App adapter={adapter} now={FIXTURE_NOW} />);
+
+    // 1. Inline edit on starred repo owner/fresh-star (id=9) -> upgrades to custom+starred
+    const card9 = await screen.findByTestId("repo-card-9");
+    await user.click(within(card9).getByRole("button", { name: "Details" }));
+    const drawer = await screen.findByRole("dialog", { name: "owner/fresh-star details" });
+    await user.selectOptions(within(drawer).getByLabelText("Priority"), "1");
+    await user.click(within(drawer).getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(within(drawer).getByText("custom+starred")).toBeInTheDocument());
+
+    // Exclude owner/fresh-star -> closes drawer and hides repo
+    await user.click(within(drawer).getByRole("button", { name: "Exclude" }));
+    await waitFor(() => expect(screen.queryByTestId("repo-card-9")).not.toBeInTheDocument());
+
+    // 2. Open Settings -> verify Excluded Repos contains owner/fresh-star and restore it; test Export/Import YAML
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    const settingsDialog = await screen.findByRole("dialog", { name: "Settings" });
+    expect(within(settingsDialog).getByText("owner/fresh-star")).toBeInTheDocument();
+    await user.click(within(settingsDialog).getByRole("button", { name: "Restore" }));
+    await waitFor(() => expect(within(settingsDialog).queryByText("owner/fresh-star")).not.toBeInTheDocument());
+
+    await user.click(within(settingsDialog).getByRole("button", { name: "Export YAML" }));
+    await waitFor(() => expect(within(settingsDialog).getByLabelText("config.yaml content")).toHaveValue("schedule_hours: 3\n"));
+    await user.click(within(settingsDialog).getByRole("button", { name: "Import YAML" }));
+    await waitFor(() => expect(importSpy).toHaveBeenCalledWith("schedule_hours: 3\n"));
+    await user.click(within(settingsDialog).getByRole("button", { name: "Close" }));
+
+    // 3. Add Repo modal
+    await user.click(screen.getByRole("button", { name: "Add repo" }));
+    const addDialog = await screen.findByRole("dialog", { name: "Add Tracked Repo" });
+    await user.type(within(addDialog).getByLabelText(/Repository/i), "BurntSushi/ripgrep");
+    await user.click(within(addDialog).getByRole("button", { name: "Add repository" }));
+    await waitFor(() => expect(screen.getByText("BurntSushi/ripgrep")).toBeInTheDocument());
+
+    // 4. Manage Groups modal
+    const sidebar = screen.getByRole("complementary", { name: "Feed navigation" });
+    await user.click(within(sidebar).getByRole("button", { name: "Edit" }));
+    const groupDialog = await screen.findByRole("dialog", { name: "Manage Groups" });
+    await user.type(within(groupDialog).getByPlaceholderText(/Slug/i), "sec");
+    await user.type(within(groupDialog).getByPlaceholderText(/Display name/i), "Security");
+    await user.click(within(groupDialog).getByRole("button", { name: "Add group" }));
+    await waitFor(() => expect(within(groupDialog).getByText("Security")).toBeInTheDocument());
+  });
+
+  it("renders Login screen when AUTH_TOKEN is enabled and supports sign in and sign out", async () => {
+    const user = userEvent.setup();
+    const { adapter } = createTestAdapter();
+    let authed = false;
+    adapter.getAuthStatus = async () => ({ enabled: true, authenticated: authed });
+    adapter.login = async (token) => {
+      if (token !== "valid-token") throw new Error("Invalid token");
+      authed = true;
+      return { enabled: true, authenticated: true };
+    };
+    adapter.logout = async () => {
+      authed = false;
+    };
+
+    render(<App adapter={adapter} now={FIXTURE_NOW} />);
+    expect(await screen.findByText("FOSS Tracker Sign In")).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText(/Access token/i), "bad");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Invalid token");
+
+    await user.clear(screen.getByLabelText(/Access token/i));
+    await user.type(screen.getByLabelText(/Access token/i), "valid-token");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+
+    expect(await screen.findByTestId("repo-card-1")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(await screen.findByText("FOSS Tracker Sign In")).toBeInTheDocument();
+  });
+});

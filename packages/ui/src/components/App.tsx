@@ -4,6 +4,8 @@ import { DEFAULT_FILTER, filterAndSortRepos, type ClientFilterState } from "../u
 import { FeedToolbar } from "./FeedToolbar";
 import { Header } from "./Header";
 import { KpiStrip, type KpiFilterKey } from "./KpiStrip";
+import { DetailDrawer } from "./DetailDrawer";
+import { AddRepoModal, GroupManagerModal, LoginScreen, SettingsModal } from "./Modals";
 import { RepoList } from "./RepoList";
 import { Sidebar } from "./Sidebar";
 
@@ -294,23 +296,26 @@ export function App({ adapter, now, renderOverlays }: AppProps) {
     setFeed(null);
   };
 
-  if (needsLogin && renderOverlays) {
-    return (
-      <div className="min-h-screen bg-page text-ink">
-        {renderOverlays({
-          feed,
-          reloadFeed: () => loadFeed(filter.showArchivedStars),
-          selectedRepo,
-          closeRepoDetail: () => setSelectedRepo(null),
-          addRepoOpen,
-          closeAddRepo: () => setAddRepoOpen(false),
-          groupsOpen,
-          closeGroups: () => setGroupsOpen(false),
-          settingsOpen,
-          closeSettings: () => setSettingsOpen(false),
-        })}
-      </div>
-    );
+  if (needsLogin) {
+    if (renderOverlays) {
+      return (
+        <div className="min-h-screen bg-page text-ink">
+          {renderOverlays({
+            feed,
+            reloadFeed: () => loadFeed(filter.showArchivedStars),
+            selectedRepo,
+            closeRepoDetail: () => setSelectedRepo(null),
+            addRepoOpen,
+            closeAddRepo: () => setAddRepoOpen(false),
+            groupsOpen,
+            closeGroups: () => setGroupsOpen(false),
+            settingsOpen,
+            closeSettings: () => setSettingsOpen(false),
+          })}
+        </div>
+      );
+    }
+    return <LoginScreen adapter={adapter} onSuccess={() => loadFeed(filter.showArchivedStars)} />;
   }
 
   const defaultStats = feed?.stats ?? {
@@ -441,6 +446,52 @@ export function App({ adapter, now, renderOverlays }: AppProps) {
         settingsOpen,
         closeSettings: () => setSettingsOpen(false),
       })}
+
+      {!renderOverlays && selectedRepo && (
+        <DetailDrawer
+          repo={feed?.repos.find((r) => r.id === selectedRepo.id) ?? selectedRepo}
+          groups={feed?.groups ?? []}
+          adapter={adapter}
+          now={now}
+          onClose={() => setSelectedRepo(null)}
+          onUpdated={async () => {
+            await loadFeed(filter.showArchivedStars);
+          }}
+        />
+      )}
+
+      {!renderOverlays && addRepoOpen && (
+        <AddRepoModal
+          groups={feed?.groups ?? []}
+          adapter={adapter}
+          onClose={() => setAddRepoOpen(false)}
+          onSaved={async () => {
+            await loadFeed(filter.showArchivedStars);
+          }}
+        />
+      )}
+
+      {!renderOverlays && groupsOpen && (
+        <GroupManagerModal
+          groups={feed?.groups ?? []}
+          adapter={adapter}
+          onClose={() => setGroupsOpen(false)}
+          onUpdated={async () => {
+            await loadFeed(filter.showArchivedStars);
+          }}
+        />
+      )}
+
+      {!renderOverlays && settingsOpen && (
+        <SettingsModal
+          groups={feed?.groups ?? []}
+          adapter={adapter}
+          onClose={() => setSettingsOpen(false)}
+          onUpdated={async () => {
+            await loadFeed(filter.showArchivedStars);
+          }}
+        />
+      )}
     </div>
   );
 }
