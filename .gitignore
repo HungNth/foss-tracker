@@ -1,0 +1,16 @@
+.scratch/
+.agents/
+.claude/
+skills-lock.json
+node_modules/
+apps/*/dist/
+packages/*/dist/
+web/dist/assets/
+*.db
+*.db-wal
+*.db-shm
+/bin/
+/foss-tracker
+playwright-report/
+test-results/
+.DS_Store

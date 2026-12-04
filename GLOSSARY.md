@@ -1,0 +1,61 @@
+# GitHub FOSS Tracker
+
+A personal tracker that monitors updates across selected and starred GitHub repositories, organizing them by purpose and urgency so important updates stand out immediately.
+
+## Language
+
+### Tracking & Organization
+
+**Tracked Repo**:
+A GitHub repository actively monitored for updates, together with its Group, Priority, Track Mode, and personal metadata such as notes or a local update command.
+_Avoid_: Project, package, item, entry
+
+**Repo Origin**:
+The provenance of a Tracked Repo: imported from GitHub Stars (`starred`), added or customized manually (`custom`), or both (`custom+starred`).
+_Avoid_: Source type, kind
+
+**Excluded Repo**:
+A starred GitHub repository explicitly muted so automatic star synchronization skips it without unstarring it on GitHub.
+_Avoid_: Ignored repo, blacklisted repo, hidden repo
+
+**Group**:
+A user-defined, ordered category used to organize Tracked Repos by purpose or workflow.
+_Avoid_: Folder, tag, collection, bucket
+
+**Priority**:
+An urgency tier (`P1` High, `P2` Medium, `P3` Low) assigned to a Tracked Repo to govern display prominence and attention order.
+_Avoid_: Severity, rank, importance
+
+**Track Mode**:
+The rule deciding which signal counts as a Tracked Repo's Latest Update: `auto` (Release, falling back to Tag, then Commit), `release`, `tag`, or `commit`.
+_Avoid_: Watch mode, sync mode, strategy
+
+### Updates & Attention
+
+**Update**:
+A recorded version or change snapshot for a Tracked Repo—specifically a Release, a Git Tag, or a Commit—with its label, timestamp, and optional release summary or notes.
+_Avoid_: Event, notification, entry
+
+**Latest Update**:
+The single most recent Update matching a Tracked Repo's Track Mode and pre-release setting, used to determine whether the repository has new changes.
+_Avoid_: Current version, head
+
+**Default Branch Activity**:
+The most recent commit on a Tracked Repo's default or configured branch, tracked alongside Latest Update to show ongoing development when releases are infrequent.
+_Avoid_: Latest commit (when ambiguous with a commit-mode Latest Update)
+
+**Stale Release Indicator**:
+A secondary signal indicating that Default Branch Activity is at least 14 days newer than a Tracked Repo's release- or tag-based Latest Update.
+_Avoid_: Outdated warning, commit alert
+
+**Seen Marker**:
+The Latest Update label most recently acknowledged by the user for a Tracked Repo.
+_Avoid_: Read state, bookmark, checkpoint
+
+**Unread**:
+The state of a Tracked Repo whose current Latest Update differs from its Seen Marker, indicating that the latest change has not yet been reviewed.
+_Avoid_: New (as a domain state), dirty, pending
+
+**Sync Run**:
+A scheduled or manually triggered pass that reconciles GitHub Stars and fetches fresh repository metadata and Updates from GitHub.
+_Avoid_: Crawl, scrape, poll, build
