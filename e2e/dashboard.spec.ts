@@ -472,14 +472,15 @@ repos:
     await expect(page.getByTestId("brand-logo")).toBeVisible();
     await page.screenshot({ path: path.join(QA_DIR, "login-1440-dark.png") });
 
-    // Verify served Web favicon assets return HTTP 200 with expected content types
-    for (const [assetPath, expectedMime] of [
-      ["/favicon.svg", "image/svg+xml"],
-      ["/favicon-32x32.png", "image/png"],
-      ["/apple-touch-icon.png", "image/png"],
-    ] as const) {
-      const assetRes = await page.request.get(`${baseUrl}${assetPath}`);
+    // Verify every favicon/icon <link> declared in Web HTML returns HTTP 200 with the expected content type
+    const iconLinks = await page
+      .locator('head link[rel*="icon"]')
+      .evaluateAll((els) => els.map((el) => ({ href: el.getAttribute("href") ?? "", type: el.getAttribute("type") ?? "" })));
+    expect(iconLinks.length).toBeGreaterThanOrEqual(3);
+    for (const link of iconLinks) {
+      const assetRes = await page.request.get(new URL(link.href, baseUrl).toString());
       expect(assetRes.status()).toBe(200);
+      const expectedMime = link.href.endsWith(".svg") ? "image/svg+xml" : "image/png";
       expect(assetRes.headers()["content-type"]).toContain(expectedMime);
     }
 
@@ -554,7 +555,7 @@ repos:
     await page.waitForTimeout(280);
     await page.screenshot({ path: path.join(QA_DIR, "desktop-1440-drawer.png") });
 
-    // Toggle older entry notes open and closed cleanly
+    // Toggle older Update notes open and closed cleanly
     await drawer.getByRole("button", { name: /Show notes/i }).first().click();
     await expect(drawer.getByText("Bug fixes for scoop source refresh.")).toBeVisible();
     await drawer.getByRole("button", { name: /Hide notes/i }).click();

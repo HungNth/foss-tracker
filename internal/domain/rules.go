@@ -129,10 +129,10 @@ func ResolveTrackMode(mode TrackMode, includePrereleases bool, releases []Fetche
 	}
 }
 
-// CollectHistoryUpdates converts qualifying releases and tags into historical Update entries (newest first).
+// CollectHistoryUpdates converts qualifying releases and tags into historical Updates (newest first).
 func CollectHistoryUpdates(mode TrackMode, includePrereleases bool, releases []FetchedRelease, tags []FetchedTag, latest *Update, limit int) []Update {
 	if limit <= 0 {
-		limit = 10
+		limit = MaxRepoUpdates
 	}
 	seen := make(map[string]struct{})
 	out := make([]Update, 0, limit)

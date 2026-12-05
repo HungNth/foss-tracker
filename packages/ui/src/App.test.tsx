@@ -1209,7 +1209,7 @@ describe("BrandLogo & Collapsible DetailDrawer Update History", () => {
     expect(within(drawer).queryByText("Bug fixes for scoop source refresh.")).not.toBeInTheDocument();
     expect(within(drawer).queryByText("Initial Windows 11 25H2 compatibility pass.")).not.toBeInTheDocument();
 
-    // Only the 2 older entries with notes (v2026.3.5, v2026.3.4) render Show notes toggles (v2026.3.3 has none)
+    // Only the 2 older Updates with notes (v2026.3.5, v2026.3.4) render Show notes toggles (v2026.3.3 has none)
     const toggles = within(drawer).getAllByRole("button", { name: /Show notes/i });
     expect(toggles).toHaveLength(2);
     expect(toggles[0]).toHaveAttribute("aria-expanded", "false");

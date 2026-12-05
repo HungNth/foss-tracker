@@ -66,7 +66,7 @@ export function DetailDrawer({ open, repo, groups, adapter, now, onClose, onRepo
   const [saved, setSaved] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [expandedUpdates, setExpandedUpdates] = useState<Record<number, boolean>>({});
+  const [expandedUpdates, setExpandedUpdates] = useState<Record<string, boolean>>({});
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
   const activeRepoId = displayRepo?.id ?? 0;
@@ -553,12 +553,13 @@ export function DetailDrawer({ open, repo, groups, adapter, now, onClose, onRepo
             ) : (
               <div className="space-y-3">
                 {updates.map((u, i) => {
+                  const updateKey = `${u.kind}:${u.label}`;
                   const link = safeHttpsUrl(u.url);
                   const safeHtml = u.body ? renderSafeMarkdown(u.body) : "";
                   const hasNotes = Boolean(safeHtml || u.summary);
-                  const isExpanded = i === 0 || Boolean(expandedUpdates[i]);
+                  const isExpanded = i === 0 || Boolean(expandedUpdates[updateKey]);
                   return (
-                    <div key={`${u.kind}-${u.label}-${i}`} className="rounded-xl border border-line bg-page p-3.5">
+                    <div key={`${updateKey}-${i}`} className="rounded-xl border border-line bg-page p-3.5">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
                           <span className="rounded bg-soft px-1.5 py-0.5 text-[11px] font-medium uppercase text-ink-2">
@@ -593,7 +594,7 @@ export function DetailDrawer({ open, repo, groups, adapter, now, onClose, onRepo
                           onClick={() =>
                             setExpandedUpdates((prev) => ({
                               ...prev,
-                              [i]: !prev[i],
+                              [updateKey]: !prev[updateKey],
                             }))
                           }
                           className="mt-2 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] font-medium text-muted transition-all duration-150 ease-out hover:bg-soft hover:text-ink active:scale-[0.98]"
