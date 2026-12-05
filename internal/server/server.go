@@ -81,6 +81,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("PATCH /api/settings", s.handlePatchSettings)
 	s.mux.HandleFunc("POST /api/config/import", s.handleConfigImport)
 	s.mux.HandleFunc("GET /api/config/export", s.handleConfigExport)
+	mcpHandler := s.mcpHandler()
+	s.mux.Handle("/mcp", mcpHandler)
+	s.mux.Handle("/mcp/", mcpHandler)
 	s.mux.Handle("/", s.spaHandler())
 }
 

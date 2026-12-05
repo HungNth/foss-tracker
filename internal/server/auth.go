@@ -51,7 +51,8 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 			return
 		}
 		path := r.URL.Path
-		if !strings.HasPrefix(path, "/api/") {
+		isProtected := strings.HasPrefix(path, "/api/") || path == "/mcp" || strings.HasPrefix(path, "/mcp/")
+		if !isProtected {
 			next.ServeHTTP(w, r)
 			return
 		}
