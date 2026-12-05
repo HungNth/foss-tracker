@@ -67,7 +67,7 @@ func (s *Store) AddExcludedRepo(fullName, reason string, now time.Time) error {
 	err = tx.QueryRow(`SELECT id, origin FROM tracked_repos WHERE full_name = ? COLLATE NOCASE`, fullName).Scan(&id, &origin)
 	if err == nil {
 		if origin == string(domain.OriginStarred) {
-			if _, err := tx.Exec(`DELETE FROM tracked_repos WHERE id = ?`, id); err != nil {
+			if _, err := deleteTrackedRepoTx(tx, id); err != nil {
 				return err
 			}
 		} else if origin == string(domain.OriginCustomStarred) {
@@ -106,7 +106,7 @@ func (s *Store) ExcludeRepoByID(id int64, reason string, now time.Time) error {
 		return err
 	}
 
-	if _, err := tx.Exec(`DELETE FROM tracked_repos WHERE id = ?`, id); err != nil {
+	if _, err := deleteTrackedRepoTx(tx, id); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -226,7 +226,7 @@ func (s *Store) ReconcileStarredRepos(starred []StarredRepoInput, settings domai
 		}
 		switch domain.RepoOrigin(row.origin) {
 		case domain.OriginStarred:
-			if _, err := tx.Exec(`DELETE FROM tracked_repos WHERE id = ?`, row.id); err != nil {
+			if _, err := deleteTrackedRepoTx(tx, row.id); err != nil {
 				return err
 			}
 		case domain.OriginCustomStarred:

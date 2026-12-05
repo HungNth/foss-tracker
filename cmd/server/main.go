@@ -14,6 +14,7 @@ import (
 
 	"github.com/HungNth/foss-tracker/internal/collector"
 	"github.com/HungNth/foss-tracker/internal/configsync"
+	"github.com/HungNth/foss-tracker/internal/notify"
 	"github.com/HungNth/foss-tracker/internal/server"
 	"github.com/HungNth/foss-tracker/internal/store"
 )
@@ -43,18 +44,28 @@ func main() {
 		log.Fatalf("init external config: %v", err)
 	}
 
+	tgBaseURL := strings.TrimSpace(os.Getenv("TELEGRAM_API_BASE_URL"))
+	notifyRegistry := notify.NewRegistry(notify.NewTelegramNotifier(tgBaseURL, nil))
+	dispatcher := notify.NewDispatcher(st, notifyRegistry, notify.DispatcherOptions{
+		ChatPace: notify.DefaultChatPaceFromEnv(os.Getenv("NOTIFY_PACE_MS")),
+	})
+
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	dispatcher.Start(ctx)
+	syncer.SetOnUpdates(dispatcher.Enqueue)
 	cfgSync.Start(ctx)
 	syncer.StartScheduler(ctx)
 	syncer.MaybeStartInitialSync(ctx)
 
 	addr := envOrDefault("LISTEN_ADDR", ":8080")
 	srv := server.New(st, syncer, server.Config{
-		Addr:        addr,
-		AuthToken:   strings.TrimSpace(os.Getenv("AUTH_TOKEN")),
-		CORSOrigins: splitCSV(os.Getenv("CORS_ORIGINS")),
+		Addr:            addr,
+		AuthToken:       strings.TrimSpace(os.Getenv("AUTH_TOKEN")),
+		CORSOrigins:     splitCSV(os.Getenv("CORS_ORIGINS")),
+		TelegramBaseURL: tgBaseURL,
+		NotifyRegistry:  notifyRegistry,
 		OnConfigMutated: func() {
 			if err := cfgSync.SyncToFile(); err != nil {
 				log.Printf("warning: write config %q: %v", configPath, err)
@@ -68,17 +79,21 @@ func main() {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
+	shutdownDone := make(chan struct{})
 	go func() {
+		defer close(shutdownDone)
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		_ = httpServer.Shutdown(shutdownCtx)
+		_ = dispatcher.WaitIdle(shutdownCtx)
 	}()
 
 	log.Printf("foss-tracker listening on %s", addr)
 	if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("http server: %v", err)
 	}
+	<-shutdownDone
 }
 
 func envOrDefault(key, fallback string) string {

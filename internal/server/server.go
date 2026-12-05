@@ -12,6 +12,7 @@ import (
 
 	"github.com/HungNth/foss-tracker/internal/collector"
 	"github.com/HungNth/foss-tracker/internal/domain"
+	"github.com/HungNth/foss-tracker/internal/notify"
 	"github.com/HungNth/foss-tracker/internal/store"
 	"github.com/HungNth/foss-tracker/web"
 )
@@ -22,25 +23,33 @@ type Config struct {
 	AuthToken       string
 	CORSOrigins     []string
 	OnConfigMutated func()
+	TelegramBaseURL string
+	NotifyRegistry  *notify.Registry
 }
 
 // Server serves the JSON API and embedded Web Dashboard.
 type Server struct {
-	store  *store.Store
-	syncer *collector.Syncer
-	cfg    Config
-	mux    *http.ServeMux
-	now    func() time.Time
+	store          *store.Store
+	syncer         *collector.Syncer
+	notifyRegistry *notify.Registry
+	cfg            Config
+	mux            *http.ServeMux
+	now            func() time.Time
 }
 
 // New constructs a configured HTTP Server.
 func New(st *store.Store, syncer *collector.Syncer, cfg Config) *Server {
+	reg := cfg.NotifyRegistry
+	if reg == nil {
+		reg = notify.NewRegistry(notify.NewTelegramNotifier(cfg.TelegramBaseURL, nil))
+	}
 	s := &Server{
-		store:  st,
-		syncer: syncer,
-		cfg:    cfg,
-		mux:    http.NewServeMux(),
-		now:    func() time.Time { return time.Now().UTC() },
+		store:          st,
+		syncer:         syncer,
+		notifyRegistry: reg,
+		cfg:            cfg,
+		mux:            http.NewServeMux(),
+		now:            func() time.Time { return time.Now().UTC() },
 	}
 	s.registerRoutes()
 	return s
@@ -81,6 +90,12 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("PATCH /api/settings", s.handlePatchSettings)
 	s.mux.HandleFunc("POST /api/config/import", s.handleConfigImport)
 	s.mux.HandleFunc("GET /api/config/export", s.handleConfigExport)
+	s.mux.HandleFunc("GET /api/notifications/channels", s.handleListNotificationChannels)
+	s.mux.HandleFunc("POST /api/notifications/channels", s.handleCreateNotificationChannel)
+	s.mux.HandleFunc("PATCH /api/notifications/channels/{id}", s.handlePatchNotificationChannel)
+	s.mux.HandleFunc("DELETE /api/notifications/channels/{id}", s.handleDeleteNotificationChannel)
+	s.mux.HandleFunc("POST /api/notifications/test", s.handleTestNotificationChannel)
+	s.mux.HandleFunc("GET /api/notifications/channels/{id}/deliveries", s.handleListNotificationDeliveries)
 	mcpHandler := s.mcpHandler()
 	s.mux.Handle("/mcp", mcpHandler)
 	s.mux.Handle("/mcp/", mcpHandler)
@@ -473,7 +488,9 @@ func (s *Server) handlePatchRepo(w http.ResponseWriter, r *http.Request) {
 		mapStoreError(w, err)
 		return
 	}
-	s.notifyConfigMutated()
+	if patch.HasConfigFields() {
+		s.notifyConfigMutated()
+	}
 	writeJSON(w, http.StatusOK, updated)
 }
 

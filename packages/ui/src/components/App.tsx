@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { FeedResponse, RuntimeAdapter, ThemeMode, TrackedRepo, ViewMode } from "../types";
+import type { FeedResponse, NotificationChannel, RuntimeAdapter, ThemeMode, TrackedRepo, ViewMode } from "../types";
 import {
   DEFAULT_FILTER,
   applyRepoUpdateToFeed,
@@ -12,6 +12,7 @@ import { Header } from "./Header";
 import { KpiStrip, type KpiFilterKey } from "./KpiStrip";
 import { DetailDrawer } from "./DetailDrawer";
 import { AddRepoModal, GroupManagerModal, LoginScreen, SettingsModal } from "./Modals";
+import { NotificationsModal } from "./NotificationsModal";
 import { RepoList } from "./RepoList";
 import { Sidebar } from "./Sidebar";
 
@@ -44,7 +45,10 @@ export function App({ adapter, now }: AppProps) {
   const [selectedRepo, setSelectedRepo] = useState<TrackedRepo | null>(null);
   const [addRepoOpen, setAddRepoOpen] = useState(false);
   const [groupsOpen, setGroupsOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [notificationChannels, setNotificationChannels] = useState<NotificationChannel[]>([]);
+  const [unfilteredRepos, setUnfilteredRepos] = useState<TrackedRepo[]>([]);
 
   const hoverListRef = useRef(false);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -104,6 +108,34 @@ export function App({ adapter, now }: AppProps) {
     };
   }, [adapter]);
 
+  const applyNotificationChannels = useCallback((list: NotificationChannel[]) => {
+    setNotificationChannels(list);
+    const enabled = list.filter((c) => c.enabled);
+    const failing = enabled.filter((c) => c.last_status === "failed").length;
+    setFeed((prev) =>
+      prev
+        ? {
+            ...prev,
+            notifications_summary: {
+              total_channels: list.length,
+              enabled_channels: enabled.length,
+              failing_channels: failing,
+            },
+          }
+        : prev
+    );
+  }, []);
+
+  const refreshNotificationChannels = useCallback(async () => {
+    try {
+      const list = await adapter.fetchNotificationChannels();
+      setNotificationChannels(list);
+      applyNotificationChannels(list);
+    } catch {
+      // Non-blocking: feed notifications_summary remains authoritative if channel list is unavailable
+    }
+  }, [adapter, applyNotificationChannels]);
+
   const applyIncomingFeed = useCallback((next: FeedResponse) => {
     if (hoverListRef.current) {
       setQueuedFeed(next);
@@ -136,6 +168,13 @@ export function App({ adapter, now }: AppProps) {
         if (seq !== requestSeqRef.current) return;
         setErrorBanner(null);
         applyIncomingFeed(data);
+        if (!searchQuery.trim()) {
+          setUnfilteredRepos(data.repos);
+        }
+        void adapter
+          .fetchNotificationChannels()
+          .then((channels) => setNotificationChannels(channels))
+          .catch(() => undefined);
       } catch (err) {
         if (seq !== requestSeqRef.current) return;
         const msg = err instanceof Error ? err.message : "Failed to fetch feed";
@@ -218,6 +257,7 @@ export function App({ adapter, now }: AppProps) {
       pendingScrollYRef.current = window.scrollY;
     }
     setFeed((prev) => (prev ? applyRepoUpdateToFeed(prev, updated, latestFilterRef.current.showArchivedStars) : prev));
+    setUnfilteredRepos((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
     setSelectedRepo((prev) => (prev && prev.id === updated.id ? updated : prev));
     setErrorBanner(null);
   }, []);
@@ -227,6 +267,7 @@ export function App({ adapter, now }: AppProps) {
       pendingScrollYRef.current = window.scrollY;
     }
     setFeed((prev) => (prev ? removeRepoFromFeed(prev, repoId, latestFilterRef.current.showArchivedStars) : prev));
+    setUnfilteredRepos((prev) => prev.filter((r) => r.id !== repoId));
     setErrorBanner(null);
   }, []);
 
@@ -275,6 +316,10 @@ export function App({ adapter, now }: AppProps) {
           setGroupsOpen(false);
           return;
         }
+        if (notificationsOpen) {
+          setNotificationsOpen(false);
+          return;
+        }
         if (settingsOpen) {
           setSettingsOpen(false);
           return;
@@ -295,7 +340,7 @@ export function App({ adapter, now }: AppProps) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [addRepoOpen, closeDrawer, groupsOpen, handleResetFilters, handleSync, selectedRepo, settingsOpen]);
+  }, [addRepoOpen, closeDrawer, groupsOpen, handleResetFilters, handleSync, notificationsOpen, selectedRepo, settingsOpen]);
 
   const groupsById = useMemo(() => {
     const map: Record<string, NonNullable<FeedResponse["groups"]>[number]> = {};
@@ -428,9 +473,11 @@ export function App({ adapter, now }: AppProps) {
           now={now}
           authEnabled={authEnabled}
           isExtension={adapter.kind === "extension"}
+          notificationsSummary={feed?.notifications_summary}
           onSync={() => void handleSync()}
           onViewModeChange={handleViewModeChange}
           onThemeChange={handleThemeChange}
+          onOpenNotifications={() => setNotificationsOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
           onLogout={authEnabled ? () => void handleLogout() : undefined}
           onOpenNewTab={adapter.openBrowserNewTab}
@@ -523,11 +570,17 @@ export function App({ adapter, now }: AppProps) {
         open={selectedRepo !== null}
         repo={selectedRepo ? (feed?.repos.find((r) => r.id === selectedRepo.id) ?? selectedRepo) : null}
         groups={feed?.groups ?? []}
+        notificationChannels={notificationChannels}
         adapter={adapter}
         now={now}
         onClose={closeDrawer}
         onRepoUpdated={handleRepoUpdatedInPlace}
         onRepoRemoved={handleRepoRemovedInPlace}
+        onOpenNotifications={() => {
+          closeDrawer();
+          setNotificationsOpen(true);
+        }}
+        onChannelsChanged={refreshNotificationChannels}
       />
 
       <AddRepoModal
@@ -559,6 +612,16 @@ export function App({ adapter, now }: AppProps) {
         onUpdated={async () => {
           await loadFeed(filter.showArchivedStars, filter.query);
         }}
+      />
+
+      <NotificationsModal
+        open={notificationsOpen}
+        adapter={adapter}
+        groups={feed?.groups ?? []}
+        repos={unfilteredRepos.length > 0 ? unfilteredRepos : (feed?.repos ?? [])}
+        now={now}
+        onClose={() => setNotificationsOpen(false)}
+        onChannelsUpdated={applyNotificationChannels}
       />
     </div>
   );

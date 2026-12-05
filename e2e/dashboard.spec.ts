@@ -17,13 +17,26 @@ function daysAgo(d: number): string {
   return new Date(Date.now() - d * 24 * 3600 * 1000).toISOString();
 }
 
+interface TelegramPayload {
+  path: string;
+  chat_id: string;
+  message_thread_id?: number;
+  text: string;
+  disable_notification?: boolean;
+  link_preview_options?: { is_disabled?: boolean };
+}
+
 let fakeGhServer: http.Server;
+let fakeTgServer: http.Server;
 let apiProc: ChildProcess;
 let tempDir: string;
 let baseUrl: string;
 let breakBrokenRepo = false;
+let failTelegram401 = false;
+let repoNodes: Record<string, unknown> = {};
+const tgCalls: TelegramPayload[] = [];
 
-test.describe("Real-Binary E2E & dashboard-design Visual QA", () => {
+test.describe.serial("Real-Binary E2E & dashboard-design Visual QA", () => {
   test.beforeAll(async () => {
     fs.mkdirSync(QA_DIR, { recursive: true });
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "foss-tracker-e2e-"));
@@ -38,7 +51,7 @@ test.describe("Real-Binary E2E & dashboard-design Visual QA", () => {
     });
 
     // 2. Start fake GitHub GraphQL server serving the DESIGN.md 10-repo fixture
-    const repoNodes: Record<string, unknown> = {
+    repoNodes = {
       "Devolutions/UniGetUI": {
         nameWithOwner: "Devolutions/UniGetUI",
         description: "Graphical interface for Windows package managers",
@@ -346,6 +359,24 @@ test.describe("Real-Binary E2E & dashboard-design Visual QA", () => {
     await new Promise<void>((resolve) => fakeGhServer.listen(0, "127.0.0.1", resolve));
     const ghPort = (fakeGhServer.address() as { port: number }).port;
 
+    // 2b. Start local fake Telegram Bot API server
+    fakeTgServer = http.createServer((req, res) => {
+      let raw = "";
+      req.on("data", (c) => (raw += c));
+      req.on("end", () => {
+        const parsed = JSON.parse(raw || "{}") as Omit<TelegramPayload, "path">;
+        tgCalls.push({ path: req.url ?? "", ...parsed });
+        res.writeHead(failTelegram401 ? 401 : 200, { "Content-Type": "application/json" });
+        if (failTelegram401) {
+          res.end(JSON.stringify({ ok: false, error_code: 401, description: "Unauthorized" }));
+        } else {
+          res.end(JSON.stringify({ ok: true, result: { message_id: tgCalls.length } }));
+        }
+      });
+    });
+    await new Promise<void>((resolve) => fakeTgServer.listen(0, "127.0.0.1", resolve));
+    const tgPort = (fakeTgServer.address() as { port: number }).port;
+
     // 3. Write seed config.yaml
     const seedPath = path.join(tempDir, "seed.yaml");
     fs.writeFileSync(
@@ -424,6 +455,8 @@ repos:
         AUTH_TOKEN: "e2e-secret",
         GITHUB_TOKEN: "e2e-gh-token",
         GITHUB_GRAPHQL_URL: `http://127.0.0.1:${ghPort}`,
+        TELEGRAM_API_BASE_URL: `http://127.0.0.1:${tgPort}`,
+        NOTIFY_PACE_MS: "10",
         CONFIG_PATH: seedPath,
       },
       stdio: "inherit",
@@ -455,6 +488,7 @@ repos:
   test.afterAll(async () => {
     apiProc?.kill("SIGTERM");
     await new Promise<void>((resolve) => fakeGhServer?.close(() => resolve()));
+    await new Promise<void>((resolve) => fakeTgServer?.close(() => resolve()));
     if (fs.existsSync(BIN_PATH)) fs.unlinkSync(BIN_PATH);
     if (tempDir && fs.existsSync(tempDir)) fs.rmSync(tempDir, { recursive: true, force: true });
   });
@@ -795,6 +829,171 @@ repos:
       expect(isTruncated).toBe(false);
     }
     await page.screenshot({ path: path.join(QA_DIR, "sidebar-wide-1440-dark.png") });
+
+    await context.close();
+  });
+
+  test("verifies Telegram notifications lifecycle: pre-save Send test, sync delivery, DetailDrawer mute, failure dot, and Dark/Light/375px QA", async ({
+    browser,
+  }) => {
+    tgCalls.length = 0;
+    failTelegram401 = false;
+
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+    const page = await context.newPage();
+
+    await page.goto(baseUrl);
+    await page.getByPlaceholder("Enter AUTH_TOKEN").fill("e2e-secret");
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.getByRole("region", { name: "Key metrics" })).toBeVisible();
+
+    // 1. Open Notifications workspace, create Telegram channel targeting Supergroup Forum Topic, and Send test BEFORE saving
+    await page.getByRole("button", { name: "Notifications" }).click();
+    const notifDialog = page.getByRole("dialog", { name: "Notifications" });
+    await expect(notifDialog).toBeVisible();
+
+    await notifDialog.getByLabel("Channel Name").fill("P1 Team Topic");
+    await notifDialog.getByLabel(/Bot Token/i).fill("55556666:E2E_TELEGRAM_SECRET");
+    await notifDialog.getByLabel(/Chat ID/i).fill("-1001234567890");
+    await notifDialog.getByLabel(/Topic \/ Thread ID/i).fill("42");
+    await notifDialog.getByRole("button", { name: "P1", exact: true }).click();
+
+    await notifDialog.getByRole("button", { name: "Send test" }).click();
+    await expect(notifDialog.getByText("Test notification sent")).toBeVisible();
+    expect(tgCalls).toHaveLength(1);
+    expect(tgCalls[0].chat_id).toBe("-1001234567890");
+    expect(tgCalls[0].message_thread_id).toBe(42);
+    expect(tgCalls[0].path).toContain("/bot55556666:E2E_TELEGRAM_SECRET/sendMessage");
+
+    // Save channel -> capture Dark, Light, and Phone 375px screenshots
+    await notifDialog.getByRole("button", { name: "Create channel" }).click();
+    await expect(notifDialog.getByText("Channel created")).toBeVisible();
+    await expect(notifDialog.getByRole("button", { name: "Save channel" })).toBeVisible();
+    await page.waitForTimeout(220);
+    await page.screenshot({ path: path.join(QA_DIR, "notifications-1440-dark.png") });
+
+    // Switch to Light theme before re-opening modal (overlay blocks underlying header clicks while open)
+    await notifDialog.getByRole("button", { name: "Close" }).click();
+    await expect(notifDialog).toBeHidden();
+    await page.getByRole("button", { name: "Light theme" }).click();
+    await page.getByRole("button", { name: "Notifications" }).click();
+    await expect(notifDialog).toBeVisible();
+    await page.waitForTimeout(220);
+    await page.screenshot({ path: path.join(QA_DIR, "notifications-1440-light.png") });
+
+    await notifDialog.getByRole("button", { name: "Close" }).click();
+    await expect(notifDialog).toBeHidden();
+    await page.getByRole("button", { name: "Dark theme" }).click();
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.getByRole("button", { name: "Notifications" }).click();
+    await expect(notifDialog).toBeVisible();
+    await page.waitForTimeout(220);
+    const phoneOverflow = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+    }));
+    expect(phoneOverflow.scrollWidth).toBe(phoneOverflow.innerWidth);
+    await page.screenshot({ path: path.join(QA_DIR, "notifications-375-dark.png") });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await notifDialog.getByRole("button", { name: "Close" }).click();
+    await expect(notifDialog).toBeHidden();
+
+    // 2. Publish new release v2026.3.7 on Devolutions/UniGetUI -> trigger Sync now -> verify async Telegram delivery & log
+    const prevCalls = tgCalls.length;
+    repoNodes["Devolutions/UniGetUI"] = {
+      nameWithOwner: "Devolutions/UniGetUI",
+      description: "Graphical interface for Windows package managers",
+      url: "https://github.com/Devolutions/UniGetUI",
+      stargazerCount: 27501,
+      isArchived: false,
+      isPrivate: false,
+      primaryLanguage: { name: "C#" },
+      releases: {
+        nodes: [
+          {
+            tagName: "v2026.3.7",
+            name: "UniGetUI 2026.3.7",
+            description: "Telegram notification milestone release.",
+            url: "https://github.com/Devolutions/UniGetUI/releases/tag/v2026.3.7",
+            isDraft: false,
+            isPrerelease: false,
+            publishedAt: hoursAgo(0.1),
+            createdAt: hoursAgo(0.1),
+          },
+        ],
+      },
+    };
+
+    await page.getByRole("button", { name: /Sync now/i }).click();
+    await expect.poll(() => tgCalls.length, { timeout: 10000 }).toBeGreaterThan(prevCalls);
+    const releaseMsg = tgCalls[tgCalls.length - 1];
+    expect(releaseMsg.chat_id).toBe("-1001234567890");
+    expect(releaseMsg.message_thread_id).toBe(42);
+    expect(releaseMsg.text).toContain("Devolutions/UniGetUI");
+    expect(releaseMsg.text).toContain("v2026.3.7");
+    expect(releaseMsg.text).toContain("winget upgrade MartiCliment.UniGetUI");
+
+    // Re-open Notifications modal -> verify delivery appears as Sent in Recent Deliveries
+    await page.getByRole("button", { name: "Notifications" }).click();
+    await expect(notifDialog).toBeVisible();
+    await expect(notifDialog.getByText("Devolutions/UniGetUI").first()).toBeVisible();
+    await expect(notifDialog.getByText("Sent").first()).toBeVisible();
+    await notifDialog.getByRole("button", { name: "Close" }).click();
+    await expect(notifDialog).toBeHidden();
+
+    // 3. Open Devolutions/UniGetUI DetailDrawer -> inspect matched channel chip, capture screenshot, Mute notifications -> confirm v2026.3.8 stays silent
+    await page.getByTestId("repo-card-1").getByRole("button", { name: "Details" }).click();
+    const drawer = page.getByRole("dialog", { name: "Devolutions/UniGetUI details" });
+    await expect(drawer).toBeVisible();
+    await expect(drawer.getByLabel("Matched notification channels").getByText("P1 Team Topic")).toBeVisible();
+    await page.waitForTimeout(280);
+    await page.screenshot({ path: path.join(QA_DIR, "drawer-notifications-1440-dark.png") });
+
+    await drawer.getByLabel("Mute notifications").click();
+    await drawer.getByRole("button", { name: "Save changes" }).click();
+    await expect(drawer.getByRole("button", { name: "Saved" })).toBeVisible();
+    await expect(drawer.getByLabel("Matched notification channels").getByText("Muted")).toBeVisible();
+    await drawer.getByRole("button", { name: "Close drawer" }).click();
+    await expect(drawer).toBeHidden();
+
+    const callsBeforeMutedSync = tgCalls.length;
+    repoNodes["Devolutions/UniGetUI"] = {
+      nameWithOwner: "Devolutions/UniGetUI",
+      description: "Graphical interface for Windows package managers",
+      url: "https://github.com/Devolutions/UniGetUI",
+      stargazerCount: 27502,
+      isArchived: false,
+      isPrivate: false,
+      primaryLanguage: { name: "C#" },
+      releases: {
+        nodes: [
+          {
+            tagName: "v2026.3.8",
+            name: "UniGetUI 2026.3.8",
+            description: "Should not trigger notification because muted.",
+            url: "https://github.com/Devolutions/UniGetUI/releases/tag/v2026.3.8",
+            isDraft: false,
+            isPrerelease: false,
+            publishedAt: hoursAgo(0.05),
+            createdAt: hoursAgo(0.05),
+          },
+        ],
+      },
+    };
+    await page.getByRole("button", { name: /Sync now/i }).click();
+    await page.waitForTimeout(400);
+    expect(tgCalls.length).toBe(callsBeforeMutedSync);
+
+    // 4. Inject Telegram 401 failure -> run Send test on saved channel -> verify UI surfaces error and Header red dot appears
+    failTelegram401 = true;
+    await page.getByRole("button", { name: "Notifications" }).click();
+    await expect(notifDialog).toBeVisible();
+    await notifDialog.getByRole("button", { name: "Send test" }).click();
+    await expect(notifDialog.getByText(/Telegram API 401/i).first()).toBeVisible();
+    await notifDialog.getByRole("button", { name: "Close" }).click();
+    await expect(notifDialog).toBeHidden();
+    await expect(page.getByTestId("notifications-failure-dot")).toBeVisible();
 
     await context.close();
   });

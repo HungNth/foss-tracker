@@ -274,7 +274,7 @@ func TestMCP_StreamableHTTPAuthAndAllTools(t *testing.T) {
 			URL:         fmt.Sprintf("https://github.com/caddyserver/caddy/releases/tag/v2.9.%d", i),
 		})
 	}
-	if err := st.ApplyRepoSnapshot(store.RepoSnapshotUpdate{
+	if _, err := st.ApplyRepoSnapshot(store.RepoSnapshotUpdate{
 		RepoID:        singleRepo.ID,
 		CanonicalName: "caddyserver/caddy",
 		HTMLURL:       "https://github.com/caddyserver/caddy",

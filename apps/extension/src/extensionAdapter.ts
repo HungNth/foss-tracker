@@ -8,6 +8,12 @@ import {
   type ExtensionConnectionSettings,
   type FeedResponse,
   type Group,
+  type NotificationChannel,
+  type NotificationChannelInput,
+  type NotificationChannelPatch,
+  type NotificationDelivery,
+  type NotificationTestInput,
+  type NotificationTestResult,
   type PatchRepoInput,
   type RuntimeAdapter,
   type Settings,
@@ -232,6 +238,35 @@ export function createExtensionAdapter(deps: ExtensionAdapterDeps = {}): Runtime
     },
     exportConfigYAML() {
       return request<string>("/api/config/export");
+    },
+    async fetchNotificationChannels() {
+      const res = await request<{ channels: NotificationChannel[] }>("/api/notifications/channels");
+      return res.channels;
+    },
+    createNotificationChannel(input: NotificationChannelInput) {
+      return request<NotificationChannel>("/api/notifications/channels", {
+        method: "POST",
+        body: JSON.stringify(input),
+      });
+    },
+    updateNotificationChannel(id: number, patch: NotificationChannelPatch) {
+      return request<NotificationChannel>(`/api/notifications/channels/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      });
+    },
+    async deleteNotificationChannel(id: number) {
+      await request(`/api/notifications/channels/${id}`, { method: "DELETE" });
+    },
+    testNotificationChannel(input: NotificationTestInput) {
+      return request<NotificationTestResult>("/api/notifications/test", {
+        method: "POST",
+        body: JSON.stringify(input),
+      });
+    },
+    async fetchNotificationDeliveries(channelId: number) {
+      const res = await request<{ deliveries: NotificationDelivery[] }>(`/api/notifications/channels/${channelId}/deliveries`);
+      return res.deliveries;
     },
     async getAuthStatus(): Promise<AuthStatus> {
       // Extension authenticates via Bearer api_token configured in Extension Settings rather than login screen.

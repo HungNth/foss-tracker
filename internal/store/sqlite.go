@@ -91,6 +91,7 @@ func (s *Store) migrate() error {
 			stale_release INTEGER NOT NULL DEFAULT 0,
 			seen_label TEXT NOT NULL DEFAULT '',
 			bootstrapped INTEGER NOT NULL DEFAULT 0,
+			notifications_muted INTEGER NOT NULL DEFAULT 0,
 			status TEXT NOT NULL DEFAULT 'pending',
 			error_message TEXT NOT NULL DEFAULT '',
 			last_fetched_at TEXT NOT NULL DEFAULT ''
@@ -134,6 +135,41 @@ func (s *Store) migrate() error {
 			errors_count INTEGER NOT NULL DEFAULT 0,
 			error_message TEXT NOT NULL DEFAULT ''
 		);`,
+		`CREATE TABLE IF NOT EXISTS notification_channels (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			name TEXT NOT NULL,
+			provider TEXT NOT NULL,
+			enabled INTEGER NOT NULL DEFAULT 1,
+			config_json TEXT NOT NULL,
+			delivery_mode TEXT NOT NULL DEFAULT 'instant',
+			scope_mode TEXT NOT NULL DEFAULT 'filtered',
+			rule_groups_json TEXT NOT NULL DEFAULT '[]',
+			rule_priorities_json TEXT NOT NULL DEFAULT '[]',
+			rule_repo_ids_json TEXT NOT NULL DEFAULT '[]',
+			created_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL
+		);`,
+		`CREATE TABLE IF NOT EXISTS notification_deliveries (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			channel_id INTEGER NOT NULL REFERENCES notification_channels(id) ON DELETE CASCADE,
+			repo_id INTEGER REFERENCES tracked_repos(id) ON DELETE SET NULL,
+			repo_full_name TEXT NOT NULL DEFAULT '',
+			update_kind TEXT NOT NULL DEFAULT '',
+			update_label TEXT NOT NULL DEFAULT '',
+			delivery_kind TEXT NOT NULL,
+			status TEXT NOT NULL,
+			error_message TEXT NOT NULL DEFAULT '',
+			created_at TEXT NOT NULL
+		);`,
+		`CREATE INDEX IF NOT EXISTS idx_notification_deliveries_channel_created ON notification_deliveries(channel_id, created_at DESC, id DESC);`,
+		`CREATE TABLE IF NOT EXISTS notification_sent_keys (
+			channel_id INTEGER NOT NULL REFERENCES notification_channels(id) ON DELETE CASCADE,
+			repo_id INTEGER NOT NULL REFERENCES tracked_repos(id) ON DELETE CASCADE,
+			update_kind TEXT NOT NULL,
+			update_label TEXT NOT NULL,
+			sent_at TEXT NOT NULL,
+			PRIMARY KEY (channel_id, repo_id, update_kind, update_label)
+		);`,
 		`INSERT OR IGNORE INTO groups (id, name, sort_order, color, description)
 			VALUES ('stars', 'GitHub Stars', 99, '#6b7280', 'Synced from GitHub Stars');`,
 		`INSERT OR IGNORE INTO settings (id, stars_enabled, stars_default_group, stars_default_priority, exclude_private, sync_interval_minutes)
@@ -148,7 +184,37 @@ func (s *Store) migrate() error {
 	if err := s.ensureTopicsAndFTS5(); err != nil {
 		return err
 	}
+	if err := s.ensureNotificationsSchema(); err != nil {
+		return err
+	}
 	return s.pruneAllRepoUpdates()
+}
+
+func (s *Store) ensureNotificationsSchema() error {
+	hasMuted, err := s.columnExists("tracked_repos", "notifications_muted")
+	if err != nil {
+		return err
+	}
+	if !hasMuted {
+		if _, err := s.db.Exec(`ALTER TABLE tracked_repos ADD COLUMN notifications_muted INTEGER NOT NULL DEFAULT 0;`); err != nil {
+			return fmt.Errorf("add tracked_repos.notifications_muted: %w", err)
+		}
+	}
+	_, err = s.db.Exec(`
+		DELETE FROM notification_deliveries
+		WHERE id IN (
+			SELECT id FROM (
+				SELECT id,
+				       ROW_NUMBER() OVER (PARTITION BY channel_id ORDER BY created_at DESC, id DESC) AS rn
+				FROM notification_deliveries
+			)
+			WHERE rn > ?
+		)
+	`, domain.MaxNotificationDeliveries)
+	if err != nil {
+		return fmt.Errorf("prune notification_deliveries: %w", err)
+	}
+	return nil
 }
 
 func (s *Store) pruneAllRepoUpdates() error {

@@ -99,6 +99,7 @@ type TrackedRepo struct {
 	Status              string                 `json:"status"`
 	Error               string                 `json:"error,omitempty"`
 	Bootstrapped        bool                   `json:"-"`
+	NotificationsMuted  bool                   `json:"notifications_muted"`
 	LastFetchedAt       *time.Time             `json:"last_fetched_at,omitempty"`
 }
 
@@ -145,13 +146,14 @@ type FeedStats struct {
 
 // FeedResponse is the stable JSON contract returned by GET /api/feed.
 type FeedResponse struct {
-	SchemaVersion int           `json:"schema_version"`
-	GeneratedAt   time.Time     `json:"generated_at"`
-	ScheduleHours float64       `json:"schedule_hours"`
-	SyncStatus    *SyncRun      `json:"sync_status,omitempty"`
-	Stats         FeedStats     `json:"stats"`
-	Groups        []Group       `json:"groups"`
-	Repos         []TrackedRepo `json:"repos"`
+	SchemaVersion        int                  `json:"schema_version"`
+	GeneratedAt          time.Time            `json:"generated_at"`
+	ScheduleHours        float64              `json:"schedule_hours"`
+	SyncStatus           *SyncRun             `json:"sync_status,omitempty"`
+	Stats                FeedStats            `json:"stats"`
+	NotificationsSummary NotificationsSummary `json:"notifications_summary"`
+	Groups               []Group              `json:"groups"`
+	Repos                []TrackedRepo        `json:"repos"`
 }
 
 // FeedFilter describes optional server-side filters for GET /api/feed.
