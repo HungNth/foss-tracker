@@ -83,7 +83,7 @@ function CopyCmdButton({ cmd }: { cmd: string }) {
       type="button"
       onClick={handleCopy}
       title={`Copy command: ${cmd}`}
-      className="inline-flex items-center gap-1 rounded-md border border-line bg-page px-2 py-1 text-[12px] text-ink-2 hover:bg-soft hover:text-ink"
+      className="inline-flex items-center gap-1 rounded-md border border-line bg-page px-2 py-1 text-[12px] text-ink-2 transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft hover:text-ink active:scale-[0.97]"
     >
       {copied ? <Check size={13} className="text-up" /> : <Copy size={13} strokeWidth={1.3} />}
       <span>{copied ? "Copied" : "Copy cmd"}</span>
@@ -103,7 +103,7 @@ function RepoExternalLink({ repo }: { repo: TrackedRepo }) {
       onClick={(e) => e.stopPropagation()}
       aria-label={label}
       title={label}
-      className="inline-flex shrink-0 items-center rounded p-0.5 text-muted hover:text-accent focus-visible:text-accent"
+      className="inline-flex shrink-0 items-center rounded p-0.5 text-muted transition-colors duration-150 ease-out hover:text-accent focus-visible:text-accent"
     >
       <ExternalLink size={14} strokeWidth={1.4} />
     </a>
@@ -208,7 +208,7 @@ export const RepoList = memo(function RepoList({
                 key={repo.id}
                 data-testid={`repo-row-${repo.id}`}
                 data-selected={isSelected ? "true" : undefined}
-                className={`flex flex-col gap-1.5 px-3 py-2.5 transition-colors sm:flex-row sm:items-center sm:justify-between sm:gap-2 sm:px-4 ${
+                className={`flex flex-col gap-1.5 px-3 py-2.5 transition-all duration-150 ease-out sm:flex-row sm:items-center sm:justify-between sm:gap-2 sm:px-4 ${
                   isSelected ? "bg-accent/[.06] ring-1 ring-inset ring-accent/20" : "hover:bg-soft/60"
                 }`}
               >
@@ -292,7 +292,7 @@ export const RepoList = memo(function RepoList({
                       type="button"
                       onClick={() => onRefreshRepo(repo.id)}
                       title="Retry fetch"
-                      className="inline-flex items-center gap-1 rounded-md border border-down/30 px-2 py-1 text-[12px] text-down hover:bg-down/10"
+                      className="inline-flex items-center gap-1 rounded-md border border-down/30 px-2 py-1 text-[12px] text-down transition-all duration-150 ease-out hover:bg-down/10 active:scale-[0.97]"
                     >
                       <RefreshCw size={12} />
                       <span>Retry</span>
@@ -304,7 +304,7 @@ export const RepoList = memo(function RepoList({
                       type="button"
                       onClick={() => onMarkSeen(repo.id)}
                       title="Mark as seen"
-                      className="inline-flex items-center gap-1 rounded-md border border-line bg-page px-2 py-1 text-[12px] font-medium text-ink hover:bg-soft"
+                      className="inline-flex items-center gap-1 rounded-md border border-line bg-page px-2 py-1 text-[12px] font-medium text-ink transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft active:scale-[0.97]"
                     >
                       <Check size={13} />
                       <span>Seen</span>
@@ -338,12 +338,12 @@ export const RepoList = memo(function RepoList({
             key={repo.id}
             data-testid={`repo-card-${repo.id}`}
             data-selected={isSelected ? "true" : undefined}
-            className={`flex flex-col justify-between gap-3 rounded-2xl border p-4 card-surface transition-colors ${
+            className={`flex flex-col justify-between gap-3 rounded-2xl border p-4 card-surface transition-all duration-150 ease-out ${
               isSelected
                 ? "border-accent/45 bg-accent/[.06] ring-1 ring-inset ring-accent/20"
                 : isHighAttention
-                  ? "border-accent/35 bg-card ring-1 ring-inset ring-accent/20"
-                  : "border-line bg-card hover:border-line-strong"
+                  ? "border-accent/35 bg-card ring-1 ring-inset ring-accent/20 hover:border-accent/55"
+                  : "border-line bg-card hover:border-line-strong hover:bg-soft/[.25]"
             }`}
           >
             <div className="flex flex-col gap-2.5">
@@ -465,7 +465,7 @@ export const RepoList = memo(function RepoList({
                   <button
                     type="button"
                     onClick={() => onRefreshRepo(repo.id)}
-                    className="inline-flex items-center gap-1 rounded-md border border-down/30 px-2 py-1 text-[12px] text-down hover:bg-down/10"
+                    className="inline-flex items-center gap-1 rounded-md border border-down/30 px-2 py-1 text-[12px] text-down transition-all duration-150 ease-out hover:bg-down/10 active:scale-[0.97]"
                   >
                     <RefreshCw size={12} />
                     <span>Refresh</span>
@@ -478,7 +478,7 @@ export const RepoList = memo(function RepoList({
                   <button
                     type="button"
                     onClick={() => onMarkSeen(repo.id)}
-                    className="inline-flex items-center gap-1 rounded-md border border-line bg-page px-2.5 py-1 text-[12px] font-medium text-ink hover:bg-soft"
+                    className="inline-flex items-center gap-1 rounded-md border border-line bg-page px-2.5 py-1 text-[12px] font-medium text-ink transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft active:scale-[0.97]"
                   >
                     <Check size={13} />
                     <span>Seen</span>
@@ -487,7 +487,7 @@ export const RepoList = memo(function RepoList({
                 <button
                   type="button"
                   onClick={() => onSelectRepo(repo)}
-                  className="rounded-md px-2 py-1 text-[12px] text-muted hover:bg-soft hover:text-ink"
+                  className="rounded-md px-2 py-1 text-[12px] text-muted transition-all duration-150 ease-out hover:bg-soft hover:text-ink active:scale-[0.97]"
                 >
                   Details
                 </button>

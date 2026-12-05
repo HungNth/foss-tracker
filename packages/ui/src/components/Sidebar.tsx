@@ -57,7 +57,7 @@ export function Sidebar({ groups, stats, activeView, onSelectView, onManageGroup
             type="button"
             aria-expanded={menuOpen}
             onClick={() => setMenuOpen((o) => !o)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-card px-3 py-1.5 text-[13px] font-medium text-ink hover:bg-soft"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-card px-3 py-1.5 text-[13px] font-medium text-ink transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft active:scale-[0.98]"
           >
             {menuOpen ? <X size={15} strokeWidth={1.3} /> : <Menu size={15} strokeWidth={1.3} />}
             <span>Menu</span>
@@ -67,7 +67,7 @@ export function Sidebar({ groups, stats, activeView, onSelectView, onManageGroup
         <button
           type="button"
           onClick={onManageGroups}
-          className="inline-flex items-center gap-1 rounded-lg border border-line bg-card px-2.5 py-1.5 text-[12px] text-ink-2 hover:bg-soft hover:text-ink"
+          className="inline-flex items-center gap-1 rounded-lg border border-line bg-card px-2.5 py-1.5 text-[12px] text-ink-2 transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft hover:text-ink active:scale-[0.98]"
         >
           <FolderPlus size={14} strokeWidth={1.2} />
           <span>Groups</span>
@@ -88,7 +88,7 @@ export function Sidebar({ groups, stats, activeView, onSelectView, onManageGroup
                     key={item.id}
                     type="button"
                     onClick={() => pick(item.id)}
-                    className={`flex flex-col items-center justify-center gap-1 rounded-xl px-2 py-2.5 text-center transition-colors ${
+                    className={`flex flex-col items-center justify-center gap-1 rounded-xl px-2 py-2.5 text-center transition-all duration-150 ease-out active:scale-[0.97] ${
                       active ? "bg-accent/[.10] text-ink ring-1 ring-inset ring-accent/25" : "bg-soft/60 text-ink-2 hover:bg-soft"
                     }`}
                   >
@@ -105,7 +105,7 @@ export function Sidebar({ groups, stats, activeView, onSelectView, onManageGroup
                     key={g.id}
                     type="button"
                     onClick={() => pick(g.id)}
-                    className={`flex flex-col items-center justify-center gap-1 rounded-xl px-2 py-2.5 text-center transition-colors ${
+                    className={`flex flex-col items-center justify-center gap-1 rounded-xl px-2 py-2.5 text-center transition-all duration-150 ease-out active:scale-[0.97] ${
                       active ? "bg-accent/[.10] text-ink ring-1 ring-inset ring-accent/25" : "bg-soft/60 text-ink-2 hover:bg-soft"
                     }`}
                   >
@@ -135,7 +135,7 @@ export function Sidebar({ groups, stats, activeView, onSelectView, onManageGroup
                 type="button"
                 aria-current={active ? "page" : undefined}
                 onClick={() => onSelectView(item.id)}
-                className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-[13px] transition-colors ${
+                className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-[13px] transition-all duration-150 ease-out active:scale-[0.99] ${
                   active
                     ? "bg-accent/[.08] font-medium text-ink ring-1 ring-inset ring-accent/20"
                     : "text-ink-2 hover:bg-soft/70 hover:text-ink"
@@ -160,7 +160,7 @@ export function Sidebar({ groups, stats, activeView, onSelectView, onManageGroup
               type="button"
               onClick={onManageGroups}
               title="Manage Groups"
-              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] text-ink-2 hover:bg-soft hover:text-ink"
+              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] text-ink-2 transition-all duration-150 ease-out hover:bg-soft hover:text-ink active:scale-[0.97]"
             >
               <FolderPlus size={14} strokeWidth={1.2} />
               <span>Edit</span>
@@ -175,7 +175,7 @@ export function Sidebar({ groups, stats, activeView, onSelectView, onManageGroup
                 type="button"
                 aria-current={active ? "page" : undefined}
                 onClick={() => onSelectView(g.id)}
-                className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-[13px] transition-colors ${
+                className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-[13px] transition-all duration-150 ease-out active:scale-[0.99] ${
                   active
                     ? "bg-accent/[.08] font-medium text-ink ring-1 ring-inset ring-accent/20"
                     : "text-ink-2 hover:bg-soft/70 hover:text-ink"

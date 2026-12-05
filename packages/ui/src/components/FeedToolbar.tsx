@@ -72,7 +72,7 @@ export function FeedToolbar({
                 type="button"
                 aria-pressed={filter.sort === opt.id}
                 onClick={() => onChangeFilter({ sort: opt.id })}
-                className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors ${
+                className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition-all duration-150 ease-out active:scale-[0.98] ${
                   filter.sort === opt.id ? "bg-accent/[.10] text-ink" : "text-muted hover:text-ink"
                 }`}
               >
@@ -84,7 +84,7 @@ export function FeedToolbar({
           <button
             type="button"
             onClick={onOpenAddRepo}
-            className="inline-flex items-center gap-1 rounded-lg bg-accent px-2.5 py-1.5 text-[12px] font-medium text-on-accent hover:opacity-90"
+            className="inline-flex items-center gap-1 rounded-lg bg-accent px-2.5 py-1.5 text-[12px] font-medium text-on-accent transition-all duration-150 ease-out hover:opacity-90 active:scale-[0.98]"
           >
             <Plus size={14} strokeWidth={1.6} />
             <span>Add repo</span>
@@ -95,7 +95,7 @@ export function FeedToolbar({
             disabled={filteredUnreadCount === 0}
             onClick={onMarkFilteredSeen}
             title={`Mark ${filteredUnreadCount} visible unread repositories as seen`}
-            className="inline-flex items-center gap-1 rounded-lg border border-line bg-page px-2.5 py-1.5 text-[12px] font-medium text-ink-2 hover:bg-soft hover:text-ink disabled:opacity-40"
+            className="inline-flex items-center gap-1 rounded-lg border border-line bg-page px-2.5 py-1.5 text-[12px] font-medium text-ink-2 transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft hover:text-ink active:scale-[0.98] disabled:opacity-40 disabled:active:scale-100"
           >
             <CheckCheck size={14} strokeWidth={1.4} />
             <span className="tnum">Mark seen ({filteredUnreadCount})</span>
@@ -113,7 +113,7 @@ export function FeedToolbar({
                 type="button"
                 aria-pressed={filter.priority === p}
                 onClick={() => onChangeFilter({ priority: p })}
-                className={`rounded-md px-2 py-0.5 text-[12px] transition-colors ${
+                className={`rounded-md px-2 py-0.5 text-[12px] transition-all duration-150 ease-out active:scale-[0.97] ${
                   filter.priority === p ? "bg-accent/[.10] font-medium text-ink" : "text-muted hover:text-ink"
                 }`}
               >
@@ -137,7 +137,7 @@ export function FeedToolbar({
                 type="button"
                 aria-pressed={filter.kind === k.id}
                 onClick={() => onChangeFilter({ kind: k.id })}
-                className={`rounded-md px-2 py-0.5 text-[12px] transition-colors ${
+                className={`rounded-md px-2 py-0.5 text-[12px] transition-all duration-150 ease-out active:scale-[0.97] ${
                   filter.kind === k.id ? "bg-accent/[.10] font-medium text-ink" : "text-muted hover:text-ink"
                 }`}
               >
@@ -154,7 +154,7 @@ export function FeedToolbar({
                 type="button"
                 aria-pressed={filter.timeframe === tf}
                 onClick={() => onChangeFilter({ timeframe: tf })}
-                className={`rounded-md px-2 py-0.5 text-[12px] transition-colors ${
+                className={`rounded-md px-2 py-0.5 text-[12px] transition-all duration-150 ease-out active:scale-[0.97] ${
                   filter.timeframe === tf ? "bg-accent/[.10] font-medium text-ink" : "text-muted hover:text-ink"
                 }`}
               >
@@ -167,10 +167,10 @@ export function FeedToolbar({
             type="button"
             aria-pressed={filter.unreadOnly}
             onClick={() => onChangeFilter({ unreadOnly: !filter.unreadOnly })}
-            className={`rounded-lg border px-2.5 py-1 text-[12px] transition-colors ${
+            className={`rounded-lg border px-2.5 py-1 text-[12px] transition-all duration-150 ease-out active:scale-[0.98] ${
               filter.unreadOnly
                 ? "border-accent/30 bg-accent/[.08] font-medium text-ink"
-                : "border-line bg-page text-muted hover:text-ink"
+                : "border-line bg-page text-muted hover:border-line-strong hover:text-ink"
             }`}
           >
             Unread only
@@ -180,10 +180,10 @@ export function FeedToolbar({
             type="button"
             aria-pressed={filter.showArchivedStars}
             onClick={() => onChangeFilter({ showArchivedStars: !filter.showArchivedStars })}
-            className={`rounded-lg border px-2.5 py-1 text-[12px] transition-colors ${
+            className={`rounded-lg border px-2.5 py-1 text-[12px] transition-all duration-150 ease-out active:scale-[0.98] ${
               filter.showArchivedStars
                 ? "border-accent/30 bg-accent/[.08] font-medium text-ink"
-                : "border-line bg-page text-muted hover:text-ink"
+                : "border-line bg-page text-muted hover:border-line-strong hover:text-ink"
             }`}
           >
             Archived stars
@@ -198,7 +198,7 @@ export function FeedToolbar({
             <button
               type="button"
               onClick={onResetFilters}
-              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] text-ink-2 hover:bg-soft hover:text-ink"
+              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] text-ink-2 transition-all duration-150 ease-out hover:bg-soft hover:text-ink active:scale-[0.98]"
             >
               <span>Reset</span>
               <kbd className="rounded border border-line bg-soft px-1 text-[10px]">Esc</kbd>

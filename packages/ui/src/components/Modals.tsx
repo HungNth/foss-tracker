@@ -108,7 +108,7 @@ export function AddRepoModal({
       >
         <div className="flex items-center justify-between border-b border-line pb-3">
           <h2 className="text-[16px] font-semibold text-ink">Add Tracked Repo</h2>
-          <button type="button" aria-label="Close" onClick={onClose} className="rounded-lg p-1 text-muted hover:bg-soft">
+          <button type="button" aria-label="Close" onClick={onClose} className="rounded-lg p-1 text-muted transition-all duration-150 ease-out hover:bg-soft hover:text-ink active:scale-[0.95]">
             <X size={18} />
           </button>
         </div>
@@ -291,7 +291,7 @@ export function GroupManagerModal({
       >
         <div className="flex items-center justify-between border-b border-line pb-3">
           <h2 className="text-[16px] font-semibold text-ink">Manage Groups</h2>
-          <button type="button" aria-label="Close" onClick={onClose} className="rounded-lg p-1 text-muted hover:bg-soft">
+          <button type="button" aria-label="Close" onClick={onClose} className="rounded-lg p-1 text-muted transition-all duration-150 ease-out hover:bg-soft hover:text-ink active:scale-[0.95]">
             <X size={18} />
           </button>
         </div>
@@ -610,7 +610,7 @@ export function SettingsModal({
       >
         <div className="flex items-center justify-between border-b border-line pb-3">
           <h2 className="text-[16px] font-semibold text-ink">Settings</h2>
-          <button type="button" aria-label="Close" onClick={onClose} className="rounded-lg p-1 text-muted hover:bg-soft">
+          <button type="button" aria-label="Close" onClick={onClose} className="rounded-lg p-1 text-muted transition-all duration-150 ease-out hover:bg-soft hover:text-ink active:scale-[0.95]">
             <X size={18} />
           </button>
         </div>
@@ -724,7 +724,7 @@ export function SettingsModal({
               </div>
 
               <div className="flex justify-end">
-                <button type="submit" className="rounded-lg bg-accent px-3 py-1.5 text-[12px] font-medium text-on-accent">
+                <button type="submit" className="rounded-lg bg-accent px-3 py-1.5 text-[12px] font-medium text-on-accent transition-all duration-150 ease-out hover:opacity-90 active:scale-[0.98]">
                   Save settings
                 </button>
               </div>
@@ -747,7 +747,7 @@ export function SettingsModal({
                         await adapter.removeExcluded(ex.full_name);
                         setExcluded((prev) => prev.filter((x) => x.full_name !== ex.full_name));
                       }}
-                      className="inline-flex items-center gap-1 rounded border border-line px-2 py-0.5 text-[11px] text-ink-2 hover:bg-soft"
+                      className="inline-flex items-center gap-1 rounded border border-line px-2 py-0.5 text-[11px] text-ink-2 transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft hover:text-ink active:scale-[0.97]"
                     >
                       <RotateCcw size={11} />
                       <span>Restore</span>
@@ -767,7 +767,7 @@ export function SettingsModal({
                   type="button"
                   disabled={!mcpUrl}
                   onClick={() => void handleCopyMCP("url", mcpUrl)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-line bg-card px-2.5 py-1 text-[12px] text-ink hover:bg-soft disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded-lg border border-line bg-card px-2.5 py-1 text-[12px] text-ink transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft active:scale-[0.98] disabled:opacity-50 disabled:active:scale-100"
                 >
                   {copiedMCP === "url" ? <Check size={13} className="text-up" /> : <Copy size={13} />}
                   <span>{copiedMCP === "url" ? "Copied URL" : "Copy URL"}</span>
@@ -775,7 +775,7 @@ export function SettingsModal({
                 <button
                   type="button"
                   onClick={() => void handleCopyMCP("config", mcpConfigSnippet)}
-                  className="inline-flex items-center gap-1 rounded-lg bg-accent px-2.5 py-1 text-[12px] font-medium text-on-accent hover:opacity-90"
+                  className="inline-flex items-center gap-1 rounded-lg bg-accent px-2.5 py-1 text-[12px] font-medium text-on-accent transition-all duration-150 ease-out hover:opacity-90 active:scale-[0.98]"
                 >
                   {copiedMCP === "config" ? <Check size={13} /> : <Copy size={13} />}
                   <span>{copiedMCP === "config" ? "Copied Config" : "Copy Config"}</span>
@@ -825,7 +825,7 @@ export function SettingsModal({
                         setPromptScope("global");
                         setCopiedMCP((cur) => (cur === "prompt" ? null : cur));
                       }}
-                      className={`rounded-md px-2 py-0.5 font-medium transition-colors ${
+                      className={`rounded-md px-2 py-0.5 font-medium transition-all duration-150 ease-out active:scale-[0.97] ${
                         promptScope === "global" ? "bg-accent text-on-accent" : "text-ink-2 hover:text-ink"
                       }`}
                     >
@@ -839,7 +839,7 @@ export function SettingsModal({
                         setPromptScope("local");
                         setCopiedMCP((cur) => (cur === "prompt" ? null : cur));
                       }}
-                      className={`rounded-md px-2 py-0.5 font-medium transition-colors ${
+                      className={`rounded-md px-2 py-0.5 font-medium transition-all duration-150 ease-out active:scale-[0.97] ${
                         promptScope === "local" ? "bg-accent text-on-accent" : "text-ink-2 hover:text-ink"
                       }`}
                     >
@@ -850,7 +850,7 @@ export function SettingsModal({
                 <button
                   type="button"
                   onClick={() => void handleCopyMCP("prompt", activeAgentPrompt)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-line bg-card px-2.5 py-1 text-[12px] text-ink hover:bg-soft"
+                  className="inline-flex items-center gap-1 rounded-lg border border-line bg-card px-2.5 py-1 text-[12px] text-ink transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft active:scale-[0.98]"
                 >
                   {copiedMCP === "prompt" ? <Check size={13} className="text-up" /> : <Copy size={13} />}
                   <span>{copiedMCP === "prompt" ? "Copied Prompt" : "Copy Prompt"}</span>
@@ -891,7 +891,7 @@ export function SettingsModal({
                 <button
                   type="button"
                   onClick={() => void handleExportYAML()}
-                  className="inline-flex items-center gap-1 rounded-lg border border-line bg-card px-2.5 py-1 text-[12px] text-ink hover:bg-soft"
+                  className="inline-flex items-center gap-1 rounded-lg border border-line bg-card px-2.5 py-1 text-[12px] text-ink transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft active:scale-[0.98]"
                 >
                   <Download size={13} />
                   <span>Export YAML</span>
@@ -899,7 +899,7 @@ export function SettingsModal({
                 <button
                   type="button"
                   onClick={() => void handleImportYAML()}
-                  className="inline-flex items-center gap-1 rounded-lg bg-accent px-2.5 py-1 text-[12px] font-medium text-on-accent"
+                  className="inline-flex items-center gap-1 rounded-lg bg-accent px-2.5 py-1 text-[12px] font-medium text-on-accent transition-all duration-150 ease-out hover:opacity-90 active:scale-[0.98]"
                 >
                   <Upload size={13} />
                   <span>Import YAML</span>
@@ -971,7 +971,7 @@ export function LoginScreen({
         <button
           type="submit"
           disabled={busy}
-          className="w-full rounded-lg bg-accent py-2 text-[13px] font-medium text-on-accent hover:opacity-90 disabled:opacity-50"
+          className="w-full rounded-lg bg-accent py-2 text-[13px] font-medium text-on-accent transition-all duration-150 ease-out hover:opacity-90 active:scale-[0.98] disabled:opacity-50 disabled:active:scale-100"
         >
           Sign in
         </button>

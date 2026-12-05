@@ -302,7 +302,7 @@ export function DetailDrawer({ open, repo, groups, adapter, now, onClose, onRepo
             type="button"
             aria-label="Close drawer"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-muted hover:bg-soft hover:text-ink"
+            className="rounded-lg p-1.5 text-muted transition-all duration-150 ease-out hover:bg-soft hover:text-ink active:scale-[0.95]"
           >
             <X size={18} />
           </button>
@@ -321,7 +321,7 @@ export function DetailDrawer({ open, repo, groups, adapter, now, onClose, onRepo
               type="button"
               disabled={busy}
               onClick={() => void handleRefresh()}
-              className="inline-flex items-center gap-1 rounded-lg border border-line bg-page px-2.5 py-1.5 text-[12px] font-medium text-ink hover:bg-soft"
+              className="inline-flex items-center gap-1 rounded-lg border border-line bg-page px-2.5 py-1.5 text-[12px] font-medium text-ink transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft active:scale-[0.98] disabled:opacity-50 disabled:active:scale-100"
             >
               <RefreshCw size={13} />
               <span>Refresh</span>
@@ -331,7 +331,7 @@ export function DetailDrawer({ open, repo, groups, adapter, now, onClose, onRepo
                 type="button"
                 disabled={busy}
                 onClick={() => void handleMarkSeenInDrawer()}
-                className="inline-flex items-center gap-1 rounded-lg border border-line bg-page px-2.5 py-1.5 text-[12px] font-medium text-ink hover:bg-soft"
+                className="inline-flex items-center gap-1 rounded-lg border border-line bg-page px-2.5 py-1.5 text-[12px] font-medium text-ink transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft active:scale-[0.98] disabled:opacity-50 disabled:active:scale-100"
               >
                 <Check size={13} />
                 <span>Mark seen</span>
@@ -342,7 +342,7 @@ export function DetailDrawer({ open, repo, groups, adapter, now, onClose, onRepo
                 type="button"
                 disabled={busy}
                 onClick={() => void handleSwitchToCommit()}
-                className="inline-flex items-center gap-1 rounded-lg border border-warn/40 bg-warn/10 px-2.5 py-1.5 text-[12px] font-medium text-warn hover:bg-warn/20"
+                className="inline-flex items-center gap-1 rounded-lg border border-warn/40 bg-warn/10 px-2.5 py-1.5 text-[12px] font-medium text-warn transition-all duration-150 ease-out hover:bg-warn/20 active:scale-[0.98] disabled:opacity-50 disabled:active:scale-100"
               >
                 <Clock size={13} />
                 <span>Switch to commit</span>
@@ -352,7 +352,7 @@ export function DetailDrawer({ open, repo, groups, adapter, now, onClose, onRepo
               type="button"
               disabled={busy}
               onClick={() => void handleExclude()}
-              className="inline-flex items-center gap-1 rounded-lg border border-line bg-page px-2.5 py-1.5 text-[12px] text-ink-2 hover:bg-soft hover:text-ink"
+              className="inline-flex items-center gap-1 rounded-lg border border-line bg-page px-2.5 py-1.5 text-[12px] text-ink-2 transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft hover:text-ink active:scale-[0.98] disabled:opacity-50 disabled:active:scale-100"
             >
               <Ban size={13} />
               <span>Exclude</span>
@@ -361,7 +361,7 @@ export function DetailDrawer({ open, repo, groups, adapter, now, onClose, onRepo
               type="button"
               disabled={busy}
               onClick={() => void handleDelete()}
-              className="ml-auto inline-flex items-center gap-1 rounded-lg border border-down/30 px-2.5 py-1.5 text-[12px] text-down hover:bg-down/10"
+              className="ml-auto inline-flex items-center gap-1 rounded-lg border border-down/30 px-2.5 py-1.5 text-[12px] text-down transition-all duration-150 ease-out hover:bg-down/10 active:scale-[0.98] disabled:opacity-50 disabled:active:scale-100"
             >
               <Trash2 size={13} />
               <span>Delete</span>
@@ -481,7 +481,7 @@ export function DetailDrawer({ open, repo, groups, adapter, now, onClose, onRepo
               <button
                 type="submit"
                 disabled={busy}
-                className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-[12px] font-medium transition-colors disabled:opacity-50 ${
+                className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-[12px] font-medium transition-all duration-150 ease-out active:scale-[0.98] disabled:opacity-50 disabled:active:scale-100 ${
                   saved ? "bg-up text-on-accent" : "bg-accent text-on-accent hover:opacity-90"
                 }`}
               >

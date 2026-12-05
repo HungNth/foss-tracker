@@ -71,7 +71,7 @@ export function Header({
                 type="button"
                 onClick={onOpenNewTab}
                 title="Open Chrome Default Tab"
-                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[12px] text-ink-2 hover:bg-soft hover:text-ink"
+                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[12px] text-ink-2 transition-all duration-150 ease-out hover:bg-soft hover:text-ink active:scale-[0.98]"
               >
                 <ExternalLink size={14} strokeWidth={1.2} />
                 <span className="hidden sm:inline">Chrome Tab</span>
@@ -82,7 +82,7 @@ export function Header({
                 type="button"
                 onClick={onOpenBookmarks}
                 title="Open Bookmarks"
-                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[12px] text-ink-2 hover:bg-soft hover:text-ink"
+                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[12px] text-ink-2 transition-all duration-150 ease-out hover:bg-soft hover:text-ink active:scale-[0.98]"
               >
                 <Bookmark size={14} strokeWidth={1.2} />
                 <span className="hidden sm:inline">Bookmarks</span>
@@ -96,7 +96,7 @@ export function Header({
           onClick={onSync}
           disabled={isSyncing}
           title="Run Sync (shortcut: r)"
-          className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-card px-2.5 py-1.5 text-[13px] font-medium text-ink hover:bg-soft disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-card px-2.5 py-1.5 text-[13px] font-medium text-ink transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft active:scale-[0.98] disabled:opacity-50 disabled:active:scale-100"
         >
           <RefreshCw size={15} strokeWidth={1.4} className={isSyncing ? "animate-spin" : ""} />
           <span>Sync now</span>
@@ -109,7 +109,7 @@ export function Header({
             aria-pressed={viewMode === "cards"}
             onClick={() => onViewModeChange("cards")}
             title="Card view"
-            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[12px] font-medium transition-colors ${
+            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[12px] font-medium transition-all duration-150 ease-out active:scale-[0.98] ${
               viewMode === "cards" ? "bg-accent/[.10] text-ink" : "text-muted hover:text-ink"
             }`}
           >
@@ -121,7 +121,7 @@ export function Header({
             aria-pressed={viewMode === "compact"}
             onClick={() => onViewModeChange("compact")}
             title="Compact list view"
-            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[12px] font-medium transition-colors ${
+            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[12px] font-medium transition-all duration-150 ease-out active:scale-[0.98] ${
               viewMode === "compact" ? "bg-accent/[.10] text-ink" : "text-muted hover:text-ink"
             }`}
           >
@@ -145,7 +145,7 @@ export function Header({
               aria-pressed={theme === id}
               title={label}
               onClick={() => onThemeChange(id)}
-              className={`rounded-md p-1.5 transition-colors ${
+              className={`rounded-md p-1.5 transition-all duration-150 ease-out active:scale-[0.96] ${
                 theme === id ? "bg-accent/[.10] text-ink" : "text-muted hover:text-ink"
               }`}
             >
@@ -159,7 +159,7 @@ export function Header({
           onClick={onOpenSettings}
           title="Settings"
           aria-label="Settings"
-          className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-card px-2.5 py-1.5 text-[13px] font-medium text-ink-2 hover:bg-soft hover:text-ink"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-card px-2.5 py-1.5 text-[13px] font-medium text-ink-2 transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft hover:text-ink active:scale-[0.98]"
         >
           <SettingsIcon size={15} strokeWidth={1.3} />
           <span className="hidden sm:inline">Settings</span>
@@ -171,7 +171,7 @@ export function Header({
             onClick={onLogout}
             title="Sign out"
             aria-label="Sign out"
-            className="inline-flex items-center rounded-lg border border-line bg-card p-1.5 text-ink-2 hover:bg-soft hover:text-ink"
+            className="inline-flex items-center rounded-lg border border-line bg-card p-1.5 text-ink-2 transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft hover:text-ink active:scale-[0.98]"
           >
             <LogOut size={15} strokeWidth={1.3} />
           </button>
