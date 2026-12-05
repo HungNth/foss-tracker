@@ -423,7 +423,7 @@ repos:
         AUTH_TOKEN: "e2e-secret",
         GITHUB_TOKEN: "e2e-gh-token",
         GITHUB_GRAPHQL_URL: `http://127.0.0.1:${ghPort}`,
-        CONFIG_SEED_PATH: seedPath,
+        CONFIG_PATH: seedPath,
       },
       stdio: "inherit",
     });

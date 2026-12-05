@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 	"time"
 
@@ -220,73 +221,339 @@ func (s *Store) DeleteRepo(id int64) error {
 	return nil
 }
 
-// ImportConfigYAML parses a config.yaml payload and idempotently upserts groups, settings, custom repos, and exclusions.
+func isValidRepoSlug(s string) bool {
+	if strings.Count(s, "/") != 1 {
+		return false
+	}
+	owner, name, _ := strings.Cut(s, "/")
+	return strings.TrimSpace(owner) != "" && strings.TrimSpace(name) != "" &&
+		!strings.ContainsAny(s, " \t\r\n")
+}
+
+func validateAndNormalizeConfigYAML(cfg *domain.ConfigYAML) (fallbackGroup string, err error) {
+	if cfg.ScheduleHours < 0 {
+		return "", fmt.Errorf("%w: schedule_hours cannot be negative", ErrConflict)
+	}
+	if len(cfg.Groups) == 0 {
+		return "", fmt.Errorf("%w: config.yaml must define at least one group", ErrConflict)
+	}
+
+	groupIDs := make(map[string]struct{}, len(cfg.Groups))
+	for i := range cfg.Groups {
+		g := &cfg.Groups[i]
+		g.ID = strings.TrimSpace(g.ID)
+		g.Name = strings.TrimSpace(g.Name)
+		g.Color = strings.TrimSpace(g.Color)
+		g.Description = strings.TrimSpace(g.Description)
+		if g.ID == "" || g.Name == "" {
+			return "", fmt.Errorf("%w: group id and name are required", ErrConflict)
+		}
+		if _, dup := groupIDs[g.ID]; dup {
+			return "", fmt.Errorf("%w: duplicate group id %q", ErrConflict, g.ID)
+		}
+		groupIDs[g.ID] = struct{}{}
+	}
+
+	if _, hasStars := groupIDs["stars"]; hasStars {
+		fallbackGroup = "stars"
+	} else {
+		best := cfg.Groups[0]
+		for _, g := range cfg.Groups[1:] {
+			if g.Order < best.Order || (g.Order == best.Order && g.ID < best.ID) {
+				best = g
+			}
+		}
+		fallbackGroup = best.ID
+	}
+
+	cfg.Stars.DefaultGroup = strings.TrimSpace(cfg.Stars.DefaultGroup)
+	if cfg.Stars.DefaultGroup == "" {
+		cfg.Stars.DefaultGroup = fallbackGroup
+	}
+	if _, ok := groupIDs[cfg.Stars.DefaultGroup]; !ok {
+		return "", fmt.Errorf("%w: stars.default_group %q does not match any group", ErrConflict, cfg.Stars.DefaultGroup)
+	}
+	if cfg.Stars.DefaultPriority == 0 {
+		cfg.Stars.DefaultPriority = domain.PriorityLow
+	}
+	if cfg.Stars.DefaultPriority < domain.PriorityHigh || cfg.Stars.DefaultPriority > domain.PriorityLow {
+		return "", fmt.Errorf("%w: stars.default_priority must be 1, 2, or 3", ErrConflict)
+	}
+
+	for i, ex := range cfg.Stars.ExcludeRepos {
+		trimmed := strings.TrimSpace(ex)
+		if trimmed == "" {
+			cfg.Stars.ExcludeRepos[i] = ""
+			continue
+		}
+		if !isValidRepoSlug(trimmed) {
+			return "", fmt.Errorf("%w: invalid excluded repo %q", ErrConflict, ex)
+		}
+		cfg.Stars.ExcludeRepos[i] = trimmed
+	}
+
+	for i := range cfg.Repos {
+		r := &cfg.Repos[i]
+		r.Repo = strings.TrimSpace(r.Repo)
+		if !isValidRepoSlug(r.Repo) {
+			return "", fmt.Errorf("%w: invalid repo %q (expected owner/name)", ErrConflict, r.Repo)
+		}
+		r.Group = strings.TrimSpace(r.Group)
+		if r.Group == "" {
+			r.Group = cfg.Stars.DefaultGroup
+		}
+		if _, ok := groupIDs[r.Group]; !ok {
+			return "", fmt.Errorf("%w: repo %q references unknown group %q", ErrConflict, r.Repo, r.Group)
+		}
+		if r.Priority == 0 {
+			r.Priority = domain.PriorityMedium
+		}
+		if r.Priority < domain.PriorityHigh || r.Priority > domain.PriorityLow {
+			return "", fmt.Errorf("%w: repo %q priority must be 1, 2, or 3", ErrConflict, r.Repo)
+		}
+		r.TrackMode = domain.TrackMode(strings.TrimSpace(string(r.TrackMode)))
+		if r.TrackMode == "" {
+			r.TrackMode = domain.TrackAuto
+		}
+		switch r.TrackMode {
+		case domain.TrackAuto, domain.TrackRelease, domain.TrackTag, domain.TrackCommit:
+		default:
+			return "", fmt.Errorf("%w: repo %q has invalid track_mode %q", ErrConflict, r.Repo, r.TrackMode)
+		}
+		r.Branch = strings.TrimSpace(r.Branch)
+		r.UpdateCmd = strings.TrimSpace(r.UpdateCmd)
+		r.Note = strings.TrimSpace(r.Note)
+	}
+	return fallbackGroup, nil
+}
+
+// ImportConfigYAML parses and validates a config.yaml payload and atomically reconciles groups, settings, exclusions, and custom Tracked Repos inside a single SQLite transaction.
 func (s *Store) ImportConfigYAML(raw []byte, now time.Time) error {
 	var cfg domain.ConfigYAML
 	if err := yaml.Unmarshal(raw, &cfg); err != nil {
 		return fmt.Errorf("%w: invalid yaml: %v", ErrConflict, err)
 	}
-
-	for _, g := range cfg.Groups {
-		if err := s.UpsertGroup(domain.Group{
-			ID:          g.ID,
-			Name:        g.Name,
-			Order:       g.Order,
-			Color:       g.Color,
-			Description: g.Description,
-		}); err != nil {
-			return err
-		}
-	}
-
-	curSettings, err := s.getSettingsExact()
+	fallbackGroup, err := validateAndNormalizeConfigYAML(&cfg)
 	if err != nil {
 		return err
 	}
-	if cfg.ScheduleHours > 0 {
-		mins := int(math.Round(cfg.ScheduleHours * 60))
-		if mins < domain.MinSyncIntervalMinutes {
-			mins = domain.MinSyncIntervalMinutes
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	// 1. Reconcile Groups: upsert declared groups, reassign omitted groups' repos/settings, then delete omitted groups.
+	declaredGroups := make(map[string]struct{}, len(cfg.Groups))
+	for _, g := range cfg.Groups {
+		declaredGroups[g.ID] = struct{}{}
+		if _, err := tx.Exec(`
+			INSERT INTO groups (id, name, sort_order, color, description)
+			VALUES (?, ?, ?, ?, ?)
+			ON CONFLICT(id) DO UPDATE SET
+				name = excluded.name,
+				sort_order = excluded.sort_order,
+				color = excluded.color,
+				description = excluded.description
+		`, g.ID, g.Name, g.Order, g.Color, g.Description); err != nil {
+			return err
 		}
-		curSettings.SyncIntervalMinutes = mins
 	}
-	if cfg.Stars.DefaultGroup != "" {
-		curSettings.StarsDefaultGroup = cfg.Stars.DefaultGroup
+
+	var existingGroupIDs []string
+	gRows, err := tx.Query(`SELECT id FROM groups`)
+	if err != nil {
+		return err
 	}
-	if cfg.Stars.DefaultPriority >= 1 && cfg.Stars.DefaultPriority <= 3 {
-		curSettings.StarsDefaultPrio = cfg.Stars.DefaultPriority
+	for gRows.Next() {
+		var gid string
+		if err := gRows.Scan(&gid); err != nil {
+			_ = gRows.Close()
+			return err
+		}
+		if _, keep := declaredGroups[gid]; !keep {
+			existingGroupIDs = append(existingGroupIDs, gid)
+		}
 	}
-	curSettings.StarsEnabled = cfg.Stars.Enabled
-	curSettings.ExcludePrivate = cfg.Stars.ExcludePrivate
-	if _, err := s.UpdateSettings(curSettings); err != nil {
+	_ = gRows.Close()
+	if err := gRows.Err(); err != nil {
+		return err
+	}
+	for _, omittedID := range existingGroupIDs {
+		if _, err := tx.Exec(`UPDATE tracked_repos SET group_id = ? WHERE group_id = ?`, fallbackGroup, omittedID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE settings SET stars_default_group = ? WHERE id = 1 AND stars_default_group = ?`, fallbackGroup, omittedID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM groups WHERE id = ?`, omittedID); err != nil {
+			return err
+		}
+	}
+
+	// 2. Reconcile Settings.
+	var syncMins int
+	if err := tx.QueryRow(`SELECT sync_interval_minutes FROM settings WHERE id = 1`).Scan(&syncMins); err != nil {
+		return err
+	}
+	if cfg.ScheduleHours > 0 {
+		syncMins = max(int(math.Round(cfg.ScheduleHours*60)), domain.MinSyncIntervalMinutes)
+	}
+	if syncMins < domain.MinSyncIntervalMinutes {
+		syncMins = domain.MinSyncIntervalMinutes
+	}
+	if _, err := tx.Exec(`
+		UPDATE settings
+		SET stars_enabled = ?, stars_default_group = ?, stars_default_priority = ?, exclude_private = ?, sync_interval_minutes = ?
+		WHERE id = 1
+	`, boolToInt(cfg.Stars.Enabled), cfg.Stars.DefaultGroup, int(cfg.Stars.DefaultPriority), boolToInt(cfg.Stars.ExcludePrivate), syncMins); err != nil {
 		return err
 	}
 
+	// Build declaredRepos index first so exclusion reconciliation knows whether a repo is also custom-tracked.
+	declaredRepos := make(map[string]domain.ConfigRepoYAML, len(cfg.Repos))
+	for _, r := range cfg.Repos {
+		declaredRepos[strings.ToLower(r.Repo)] = r
+	}
+
+	// 3. Reconcile Excluded Repos: add listed, remove omitted.
+	declaredExcluded := make(map[string]struct{}, len(cfg.Stars.ExcludeRepos))
 	for _, ex := range cfg.Stars.ExcludeRepos {
-		if strings.TrimSpace(ex) == "" {
+		if ex == "" {
 			continue
 		}
-		if err := s.AddExcludedRepo(ex, "imported from config.yaml", now); err != nil {
+		lower := strings.ToLower(ex)
+		declaredExcluded[lower] = struct{}{}
+		if _, err := tx.Exec(`
+			INSERT INTO excluded_repos (full_name, reason, excluded_at)
+			VALUES (?, ?, ?)
+			ON CONFLICT(full_name) DO UPDATE SET excluded_at = excluded.excluded_at
+		`, ex, "imported from config.yaml", formatTime(now)); err != nil {
+			return err
+		}
+		if _, isCustom := declaredRepos[lower]; !isCustom {
+			var tid int64
+			var tOrigin string
+			err := tx.QueryRow(`SELECT id, origin FROM tracked_repos WHERE full_name = ? COLLATE NOCASE`, ex).Scan(&tid, &tOrigin)
+			if err == nil {
+				if tOrigin == string(domain.OriginStarred) {
+					if _, err := tx.Exec(`DELETE FROM tracked_repos WHERE id = ?`, tid); err != nil {
+						return err
+					}
+				} else if tOrigin == string(domain.OriginCustomStarred) {
+					if _, err := tx.Exec(`UPDATE tracked_repos SET origin = 'custom' WHERE id = ?`, tid); err != nil {
+						return err
+					}
+				}
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+		}
+	}
+
+	exRows, err := tx.Query(`SELECT full_name FROM excluded_repos`)
+	if err != nil {
+		return err
+	}
+	var omittedExclusions []string
+	for exRows.Next() {
+		var name string
+		if err := exRows.Scan(&name); err != nil {
+			_ = exRows.Close()
+			return err
+		}
+		if _, keep := declaredExcluded[strings.ToLower(name)]; !keep {
+			omittedExclusions = append(omittedExclusions, name)
+		}
+	}
+	_ = exRows.Close()
+	if err := exRows.Err(); err != nil {
+		return err
+	}
+	for _, exName := range omittedExclusions {
+		if _, err := tx.Exec(`DELETE FROM excluded_repos WHERE full_name = ? COLLATE NOCASE`, exName); err != nil {
 			return err
 		}
 	}
 
+	// 4. Reconcile Custom Tracked Repos: upsert declared, delete omitted custom, downgrade omitted custom+starred.
 	for _, r := range cfg.Repos {
-		if _, err := s.UpsertCustomRepo(CreateRepoInput{
-			FullName:           r.Repo,
-			GroupID:            r.Group,
-			Priority:           r.Priority,
-			TrackMode:          r.TrackMode,
-			IncludePrereleases: r.IncludePrereleases,
-			BranchOverride:     r.Branch,
-			UpdateCmd:          r.UpdateCmd,
-			Note:               r.Note,
-		}); err != nil {
+		var tid int64
+		var existingOrigin string
+		err := tx.QueryRow(`SELECT id, origin FROM tracked_repos WHERE full_name = ? COLLATE NOCASE`, r.Repo).Scan(&tid, &existingOrigin)
+		if errors.Is(err, sql.ErrNoRows) {
+			if _, err := tx.Exec(`
+				INSERT INTO tracked_repos (
+					full_name, html_url, group_id, priority, origin, track_mode,
+					include_prereleases, branch_override, update_cmd, note, status
+				) VALUES (?, ?, ?, ?, 'custom', ?, ?, ?, ?, ?, 'pending')
+			`, r.Repo, "https://github.com/"+r.Repo, r.Group, int(r.Priority), string(r.TrackMode),
+				boolToInt(r.IncludePrereleases), r.Branch, r.UpdateCmd, r.Note); err != nil {
+				return err
+			}
+		} else if err != nil {
 			return err
+		} else {
+			newOrigin := string(domain.OriginCustom)
+			if existingOrigin == string(domain.OriginStarred) || existingOrigin == string(domain.OriginCustomStarred) {
+				newOrigin = string(domain.OriginCustomStarred)
+			}
+			if _, err := tx.Exec(`
+				UPDATE tracked_repos
+				SET group_id = ?, priority = ?, origin = ?, track_mode = ?,
+					include_prereleases = ?, branch_override = ?, update_cmd = ?, note = ?
+				WHERE id = ?
+			`, r.Group, int(r.Priority), newOrigin, string(r.TrackMode),
+				boolToInt(r.IncludePrereleases), r.Branch, r.UpdateCmd, r.Note, tid); err != nil {
+				return err
+			}
 		}
 	}
 
-	return nil
+	type customRow struct {
+		id       int64
+		fullName string
+		origin   string
+	}
+	cRows, err := tx.Query(`SELECT id, full_name, origin FROM tracked_repos WHERE origin IN ('custom', 'custom+starred')`)
+	if err != nil {
+		return err
+	}
+	var toReconcile []customRow
+	for cRows.Next() {
+		var cr customRow
+		if err := cRows.Scan(&cr.id, &cr.fullName, &cr.origin); err != nil {
+			_ = cRows.Close()
+			return err
+		}
+		if _, keep := declaredRepos[strings.ToLower(cr.fullName)]; !keep {
+			toReconcile = append(toReconcile, cr)
+		}
+	}
+	_ = cRows.Close()
+	if err := cRows.Err(); err != nil {
+		return err
+	}
+	for _, cr := range toReconcile {
+		switch domain.RepoOrigin(cr.origin) {
+		case domain.OriginCustom:
+			if _, err := tx.Exec(`DELETE FROM tracked_repos WHERE id = ?`, cr.id); err != nil {
+				return err
+			}
+		case domain.OriginCustomStarred:
+			if _, err := tx.Exec(`
+				UPDATE tracked_repos
+				SET origin = 'starred', group_id = ?, priority = ?, track_mode = 'auto',
+					include_prereleases = 0, branch_override = '', update_cmd = '', note = ''
+				WHERE id = ?
+			`, cfg.Stars.DefaultGroup, int(cfg.Stars.DefaultPriority), cr.id); err != nil {
+				return err
+			}
+		}
+	}
+
+	return tx.Commit()
 }
 
 // ExportConfigYAML serializes Groups, custom Tracked Repos, Excluded Repos, and star settings as YAML without any secrets.
@@ -312,6 +579,7 @@ func (s *Store) ExportConfigYAML() ([]byte, error) {
 	for i, e := range excluded {
 		exNames[i] = e.FullName
 	}
+	sort.Strings(exNames)
 
 	cfgGroups := make([]domain.ConfigGroupYAML, len(groups))
 	for i, g := range groups {

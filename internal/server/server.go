@@ -18,9 +18,10 @@ import (
 
 // Config configures HTTP server behavior from environment variables.
 type Config struct {
-	Addr        string
-	AuthToken   string
-	CORSOrigins []string
+	Addr            string
+	AuthToken       string
+	CORSOrigins     []string
+	OnConfigMutated func()
 }
 
 // Server serves the JSON API and embedded Web Dashboard.
@@ -204,6 +205,12 @@ func mapStoreError(w http.ResponseWriter, err error) {
 	}
 }
 
+func (s *Server) notifyConfigMutated() {
+	if s.cfg.OnConfigMutated != nil {
+		s.cfg.OnConfigMutated()
+	}
+}
+
 func (s *Server) handleExcludeRepo(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
@@ -218,6 +225,7 @@ func (s *Server) handleExcludeRepo(w http.ResponseWriter, r *http.Request) {
 		mapStoreError(w, err)
 		return
 	}
+	s.notifyConfigMutated()
 	writeJSON(w, http.StatusOK, map[string]string{"status": "excluded"})
 }
 
@@ -243,6 +251,7 @@ func (s *Server) handleAddExcluded(w http.ResponseWriter, r *http.Request) {
 		mapStoreError(w, err)
 		return
 	}
+	s.notifyConfigMutated()
 	writeJSON(w, http.StatusCreated, map[string]string{"status": "excluded", "full_name": body.FullName})
 }
 
@@ -256,6 +265,7 @@ func (s *Server) handleDeleteExcluded(w http.ResponseWriter, r *http.Request) {
 		mapStoreError(w, err)
 		return
 	}
+	s.notifyConfigMutated()
 	writeJSON(w, http.StatusOK, map[string]string{"status": "removed"})
 }
 
@@ -306,6 +316,7 @@ func (s *Server) handlePatchSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.syncer.NotifyScheduleChanged()
+	s.notifyConfigMutated()
 	writeJSON(w, http.StatusOK, updated)
 }
 
@@ -371,6 +382,7 @@ func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 		mapStoreError(w, err)
 		return
 	}
+	s.notifyConfigMutated()
 	writeJSON(w, http.StatusCreated, created)
 }
 
@@ -391,6 +403,7 @@ func (s *Server) handlePatchGroup(w http.ResponseWriter, r *http.Request) {
 		mapStoreError(w, err)
 		return
 	}
+	s.notifyConfigMutated()
 	writeJSON(w, http.StatusOK, updated)
 }
 
@@ -401,6 +414,7 @@ func (s *Server) handleDeleteGroup(w http.ResponseWriter, r *http.Request) {
 		mapStoreError(w, err)
 		return
 	}
+	s.notifyConfigMutated()
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 
@@ -433,6 +447,7 @@ func (s *Server) handleCreateRepo(w http.ResponseWriter, r *http.Request) {
 		mapStoreError(w, err)
 		return
 	}
+	s.notifyConfigMutated()
 	writeJSON(w, http.StatusCreated, created)
 }
 
@@ -452,6 +467,7 @@ func (s *Server) handlePatchRepo(w http.ResponseWriter, r *http.Request) {
 		mapStoreError(w, err)
 		return
 	}
+	s.notifyConfigMutated()
 	writeJSON(w, http.StatusOK, updated)
 }
 
@@ -465,6 +481,7 @@ func (s *Server) handleDeleteRepo(w http.ResponseWriter, r *http.Request) {
 		mapStoreError(w, err)
 		return
 	}
+	s.notifyConfigMutated()
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 
@@ -493,6 +510,7 @@ func (s *Server) handleConfigImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.syncer.NotifyScheduleChanged()
+	s.notifyConfigMutated()
 	writeJSON(w, http.StatusOK, map[string]string{"status": "imported"})
 }
 
