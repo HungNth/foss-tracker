@@ -1,4 +1,4 @@
-# DESIGN.md — GitHub FOSS Release & Update Tracker
+# DESIGN.md — FOSS Tracker
 
 Design specification for the shared TypeScript UI used by both the embedded Web Dashboard and the Manifest V3 New Tab Browser Extension, built with the `dashboard-design` methodology.
 

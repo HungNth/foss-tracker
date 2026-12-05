@@ -1,4 +1,4 @@
-# GitHub FOSS Release & Update Tracker
+# FOSS Tracker
 
 A single-binary, self-hosted tracker for monitoring updates across selected and starred GitHub repositories—organizing them by **Group**, **Priority** (`P1`–`P3`), and **Track Mode** (`auto`, `release`, `tag`, `commit`) with unified **Seen Marker** state across devices and an embedded **MCP Server (`/mcp`)** for AI agent curation and Q&A.
 
@@ -89,7 +89,7 @@ pnpm build:extension
 
 ## AI Agent Integration (MCP Server)
 
-GitHub FOSS Tracker embeds a Streamable HTTP [Model Context Protocol](https://modelcontextprotocol.io/) endpoint at `/mcp` (protected by the same `AUTH_TOKEN` Bearer auth when enabled), backed by SQLite FTS5 (`full_name`, `description`, GitHub `topics`, `note`) and exposed alongside REST endpoints `GET /api/repos/query`, `POST /api/repos/bulk`, and `GET /api/repos/{id}/readme`.
+FOSS Tracker embeds a Streamable HTTP [Model Context Protocol](https://modelcontextprotocol.io/) endpoint at `/mcp` (protected by the same `AUTH_TOKEN` Bearer auth when enabled), backed by SQLite FTS5 (`full_name`, `description`, GitHub `topics`, `note`) and exposed alongside REST endpoints `GET /api/repos/query`, `POST /api/repos/bulk`, and `GET /api/repos/{id}/readme`.
 
 ### Client Setup
 
@@ -100,7 +100,7 @@ Open **Settings → MCP Server (AI Agents)** in the Web UI or Browser Extension 
 ```json
 {
   "mcpServers": {
-    "github-foss-tracker": {
+    "foss-tracker": {
       "url": "http://localhost:8080/mcp"
     }
   }
@@ -112,7 +112,7 @@ If `AUTH_TOKEN` is configured, include the header:
 ```json
 {
   "mcpServers": {
-    "github-foss-tracker": {
+    "foss-tracker": {
       "url": "http://localhost:8080/mcp",
       "headers": {
         "Authorization": "Bearer <YOUR_AUTH_TOKEN>"
@@ -125,9 +125,9 @@ If `AUTH_TOKEN` is configured, include the header:
 **Claude Code CLI:**
 
 ```bash
-claude mcp add --transport http github-foss-tracker http://localhost:8080/mcp
+claude mcp add --transport http foss-tracker http://localhost:8080/mcp
 # Or with AUTH_TOKEN:
-# claude mcp add --transport http github-foss-tracker http://localhost:8080/mcp --header "Authorization: Bearer <YOUR_AUTH_TOKEN>"
+# claude mcp add --transport http foss-tracker http://localhost:8080/mcp --header "Authorization: Bearer <YOUR_AUTH_TOKEN>"
 ```
 
 ### Available MCP Tools

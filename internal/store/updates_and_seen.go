@@ -5,7 +5,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/nth/github-foss-tracker/internal/domain"
+	"github.com/HungNth/foss-tracker/internal/domain"
 )
 
 // BulkSeenInput selects which Tracked Repos to mark as Seen in one transaction.

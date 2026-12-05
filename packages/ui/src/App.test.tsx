@@ -669,12 +669,16 @@ describe("Ticket 08: Detail Drawer XSS Sanitization, Inline Editing, Settings & 
 
     const extSnippet = screen.getByLabelText("MCP client configuration JSON").textContent ?? "";
     expect(extSnippet).toContain("https://tracker.tailnet.ts.net/mcp");
+    expect(extSnippet).toContain('"foss-tracker"');
+    expect(extSnippet).not.toContain("github-foss-tracker");
     expect(extSnippet).toContain("Bearer <YOUR_AUTH_TOKEN>");
     expect(extSnippet).not.toContain("super-secret-live-token");
 
     // Prompt tabs include Global vs Local (Project) with placeholder when auth is enabled
     const promptPanel = screen.getByRole("tabpanel", { name: "AI agent MCP setup prompt" });
     expect(promptPanel).toHaveTextContent(/globally/i);
+    expect(promptPanel).toHaveTextContent("Server name: foss-tracker");
+    expect(promptPanel).not.toHaveTextContent("github-foss-tracker");
     expect(promptPanel).toHaveTextContent("Bearer <YOUR_AUTH_TOKEN>");
     expect(promptPanel).not.toHaveTextContent("super-secret-live-token");
 

@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nth/github-foss-tracker/internal/collector"
-	"github.com/nth/github-foss-tracker/internal/domain"
-	"github.com/nth/github-foss-tracker/internal/store"
-	"github.com/nth/github-foss-tracker/web"
+	"github.com/HungNth/foss-tracker/internal/collector"
+	"github.com/HungNth/foss-tracker/internal/domain"
+	"github.com/HungNth/foss-tracker/internal/store"
+	"github.com/HungNth/foss-tracker/web"
 )
 
 // Config configures HTTP server behavior from environment variables.

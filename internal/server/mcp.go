@@ -10,8 +10,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/nth/github-foss-tracker/internal/domain"
-	"github.com/nth/github-foss-tracker/internal/store"
+	"github.com/HungNth/foss-tracker/internal/domain"
+	"github.com/HungNth/foss-tracker/internal/store"
 )
 
 const (
@@ -33,10 +33,10 @@ func jsonToolResult(v any) (*mcp.CallToolResult, any, error) {
 
 func (s *Server) mcpHandler() http.Handler {
 	mcpServer := mcp.NewServer(&mcp.Implementation{
-		Name:    "github-foss-tracker",
+		Name:    "foss-tracker",
 		Version: "1.0.0",
 	}, &mcp.ServerOptions{
-		Instructions: "Query, inspect, and batch-curate Tracked Repos and Groups in GitHub FOSS Tracker.",
+		Instructions: "Query, inspect, and batch-curate Tracked Repos and Groups in FOSS Tracker.",
 	})
 
 	type emptyArgs struct{}

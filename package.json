@@ -1,5 +1,5 @@
 {
-  "name": "github-foss-tracker",
+  "name": "foss-tracker",
   "private": true,
   "type": "module",
   "scripts": {

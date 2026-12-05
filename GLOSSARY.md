@@ -1,4 +1,4 @@
-# GitHub FOSS Tracker
+# FOSS Tracker
 
 A personal tracker that monitors updates across selected and starred GitHub repositories, organizing them by purpose and urgency so important updates stand out immediately.
 

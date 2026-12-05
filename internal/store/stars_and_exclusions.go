@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nth/github-foss-tracker/internal/domain"
+	"github.com/HungNth/foss-tracker/internal/domain"
 )
 
 // StarredRepoInput represents one repository returned by GitHub Stars pagination.

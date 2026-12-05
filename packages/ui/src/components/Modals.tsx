@@ -399,7 +399,7 @@ export function SettingsModal({
   const mcpConfigSnippet = JSON.stringify(
     {
       mcpServers: {
-        "github-foss-tracker": {
+        "foss-tracker": {
           url: effectiveMcpUrl,
           ...(authEnabled ? { headers: { Authorization: "Bearer <YOUR_AUTH_TOKEN>" } } : {}),
         },
@@ -412,8 +412,8 @@ export function SettingsModal({
     ? "\n- Header: Authorization: Bearer <YOUR_AUTH_TOKEN> (ask me for my AUTH_TOKEN or keep the placeholder for me to fill in)"
     : "";
   const mcpAgentPrompts: Record<"global" | "local", string> = {
-    global: `Configure the Streamable HTTP MCP server "github-foss-tracker" globally (user-level, available across all projects) in my AI client/CLI configuration:\n- Server name: github-foss-tracker\n- Transport: Streamable HTTP (http)\n- URL: ${effectiveMcpUrl}${authPromptLine}\n\nMerge this entry into my global MCP config without removing existing MCP servers, then verify the connection by calling list_groups or stats.`,
-    local: `Configure the Streamable HTTP MCP server "github-foss-tracker" locally for the current project only (project-scoped MCP config, not global):\n- Server name: github-foss-tracker\n- Transport: Streamable HTTP (http)\n- URL: ${effectiveMcpUrl}${authPromptLine}\n\nWrite or merge this entry into this project's local MCP config file (for example .mcp.json or the client's project-level MCP config) without touching my global MCP settings, keep any auth tokens out of Git, and verify the connection by calling list_groups or stats.`,
+    global: `Configure the Streamable HTTP MCP server "foss-tracker" globally (user-level, available across all projects) in my AI client/CLI configuration:\n- Server name: foss-tracker\n- Transport: Streamable HTTP (http)\n- URL: ${effectiveMcpUrl}${authPromptLine}\n\nMerge this entry into my global MCP config without removing existing MCP servers, then verify the connection by calling list_groups or stats.`,
+    local: `Configure the Streamable HTTP MCP server "foss-tracker" locally for the current project only (project-scoped MCP config, not global):\n- Server name: foss-tracker\n- Transport: Streamable HTTP (http)\n- URL: ${effectiveMcpUrl}${authPromptLine}\n\nWrite or merge this entry into this project's local MCP config file (for example .mcp.json or the client's project-level MCP config) without touching my global MCP settings, keep any auth tokens out of Git, and verify the connection by calling list_groups or stats.`,
   };
   const activeAgentPrompt = mcpAgentPrompts[promptScope];
 

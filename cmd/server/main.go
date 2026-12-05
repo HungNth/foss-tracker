@@ -12,10 +12,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/nth/github-foss-tracker/internal/collector"
-	"github.com/nth/github-foss-tracker/internal/configsync"
-	"github.com/nth/github-foss-tracker/internal/server"
-	"github.com/nth/github-foss-tracker/internal/store"
+	"github.com/HungNth/foss-tracker/internal/collector"
+	"github.com/HungNth/foss-tracker/internal/configsync"
+	"github.com/HungNth/foss-tracker/internal/server"
+	"github.com/HungNth/foss-tracker/internal/store"
 )
 
 func main() {
@@ -75,7 +75,7 @@ func main() {
 		_ = httpServer.Shutdown(shutdownCtx)
 	}()
 
-	log.Printf("github-foss-tracker listening on %s", addr)
+	log.Printf("foss-tracker listening on %s", addr)
 	if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("http server: %v", err)
 	}

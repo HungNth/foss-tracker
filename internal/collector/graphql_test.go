@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/nth/github-foss-tracker/internal/domain"
+	"github.com/HungNth/foss-tracker/internal/domain"
 )
 
 var testAliasRe = regexp.MustCompile(`(r\d+):\s*repository\(owner:\s*"([^"]+)",\s*name:\s*"([^"]+)"\)`)

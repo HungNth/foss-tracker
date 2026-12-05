@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nth/github-foss-tracker/internal/store"
+	"github.com/HungNth/foss-tracker/internal/store"
 )
 
 const (

@@ -1,4 +1,4 @@
-module github.com/nth/github-foss-tracker
+module github.com/HungNth/foss-tracker
 
 go 1.27.4
 

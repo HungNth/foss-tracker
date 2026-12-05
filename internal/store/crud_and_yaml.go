@@ -11,7 +11,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/nth/github-foss-tracker/internal/domain"
+	"github.com/HungNth/foss-tracker/internal/domain"
 )
 
 // RepoPatchInput represents partial inline edits on a Tracked Repo.

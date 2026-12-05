@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nth/github-foss-tracker/internal/collector"
-	"github.com/nth/github-foss-tracker/internal/configsync"
-	"github.com/nth/github-foss-tracker/internal/domain"
-	"github.com/nth/github-foss-tracker/internal/server"
-	"github.com/nth/github-foss-tracker/internal/store"
+	"github.com/HungNth/foss-tracker/internal/collector"
+	"github.com/HungNth/foss-tracker/internal/configsync"
+	"github.com/HungNth/foss-tracker/internal/domain"
+	"github.com/HungNth/foss-tracker/internal/server"
+	"github.com/HungNth/foss-tracker/internal/store"
 )
 
 func setupLiveConfigEnv(t *testing.T, gh *fakeGitHubHandler, configPath string) (*store.Store, *collector.Syncer, *configsync.Manager, *httptest.Server, *atomic.Int32) {
