@@ -20,6 +20,9 @@ export function useOverlayPresence(
   const [phase, setPhase] = useState<OverlayPhase>(() =>
     open ? (prefersReducedMotion() ? "open" : "entering") : "closed"
   );
+  const phaseRef = useRef<OverlayPhase>(phase);
+  phaseRef.current = phase;
+
   const exitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const raf1Ref = useRef<number | null>(null);
   const raf2Ref = useRef<number | null>(null);
@@ -42,33 +45,45 @@ export function useOverlayPresence(
 
     clearScheduled();
     const reduced = prefersReducedMotion();
+    const current = phaseRef.current;
 
     if (open) {
       if (reduced) {
+        phaseRef.current = "open";
         setPhase("open");
         return clearScheduled;
       }
-      setPhase((prev) => (prev === "open" ? "open" : prev === "closing" ? "open" : "entering"));
+      if (current === "open" || current === "closing") {
+        phaseRef.current = "open";
+        setPhase("open");
+        return clearScheduled;
+      }
+      phaseRef.current = "entering";
+      setPhase("entering");
       raf1Ref.current = requestAnimationFrame(() => {
         raf1Ref.current = null;
         raf2Ref.current = requestAnimationFrame(() => {
           raf2Ref.current = null;
+          phaseRef.current = "open";
           setPhase("open");
         });
       });
     } else {
+      if (current === "closed") {
+        return clearScheduled;
+      }
       if (reduced) {
+        phaseRef.current = "closed";
         setPhase("closed");
         return clearScheduled;
       }
-      setPhase((prev) => {
-        if (prev === "closed") return "closed";
-        exitTimerRef.current = setTimeout(() => {
-          exitTimerRef.current = null;
-          setPhase("closed");
-        }, exitMs);
-        return "closing";
-      });
+      phaseRef.current = "closing";
+      setPhase("closing");
+      exitTimerRef.current = setTimeout(() => {
+        exitTimerRef.current = null;
+        phaseRef.current = "closed";
+        setPhase("closed");
+      }, exitMs);
     }
 
     return clearScheduled;

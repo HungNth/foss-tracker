@@ -587,6 +587,7 @@ repos:
 
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.screenshot({ path: path.join(QA_DIR, "compact-1280-dark.png") });
+    const headerWidthBeforeOverlay = await page.locator("header").evaluate((el) => el.getBoundingClientRect().width);
 
     await page.getByTestId("repo-row-4").getByRole("button", { name: "owner/stale-cli" }).click();
     await expect(page.getByTestId("repo-row-4")).toHaveAttribute("data-selected", "true");
@@ -594,22 +595,30 @@ repos:
     await expect(staleDrawer).toBeVisible();
     await expect(staleDrawer.locator("..")).toHaveAttribute("data-state", "open");
     await page.waitForTimeout(280);
+    // Opening DetailDrawer causes zero horizontal layout shift on desktop
+    expect(await page.locator("header").evaluate((el) => el.getBoundingClientRect().width)).toBe(headerWidthBeforeOverlay);
     await page.screenshot({ path: path.join(QA_DIR, "compact-1280-drawer-dark.png") });
     await page.getByRole("button", { name: "Close drawer" }).click();
     await expect(staleDrawer).toBeHidden();
     await expect(page.getByTestId("repo-row-4")).not.toHaveAttribute("data-selected", "true");
 
-    // 2b. Verify Settings modal open/close smooth transition and reduced-motion behavior
+    // 2b. Verify Settings modal open/close smooth transition, zero horizontal shift, and reduced-motion behavior
     await page.getByRole("button", { name: "Settings" }).click();
     const settingsDialog = page.getByRole("dialog", { name: "Settings" });
     await expect(settingsDialog.locator("..")).toHaveAttribute("data-state", "open");
     await page.waitForTimeout(220);
+    expect(await page.locator("header").evaluate((el) => el.getBoundingClientRect().width)).toBe(headerWidthBeforeOverlay);
     await page.screenshot({ path: path.join(QA_DIR, "settings-1280-dark.png") });
     await settingsDialog.getByRole("button", { name: "Close" }).click();
     await expect(settingsDialog).toBeHidden();
 
-    // Verify reduced motion opens/closes Settings immediately
+    // Verify reduced motion opens/closes both DetailDrawer and Settings immediately
     await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.getByTestId("repo-row-4").getByRole("button", { name: "owner/stale-cli" }).click();
+    await expect(staleDrawer).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(staleDrawer).toBeHidden();
+
     await page.getByRole("button", { name: "Settings" }).click();
     await expect(settingsDialog).toBeVisible();
     await page.keyboard.press("Escape");

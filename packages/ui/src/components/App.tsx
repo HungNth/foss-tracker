@@ -446,7 +446,7 @@ export function App({ adapter, now }: AppProps) {
             <button
               type="button"
               onClick={() => void loadFeed(filter.showArchivedStars)}
-              className="rounded-md border border-down/40 px-2.5 py-1 text-[12px] font-medium text-down hover:bg-down/15"
+              className="rounded-md border border-down/40 px-2.5 py-1 text-[12px] font-medium text-down transition-all duration-150 ease-out hover:bg-down/15 active:scale-[0.98]"
             >
               Retry
             </button>
@@ -462,7 +462,7 @@ export function App({ adapter, now }: AppProps) {
                 setFeed(queuedFeed);
                 setQueuedFeed(null);
               }}
-              className="rounded-md bg-accent px-2.5 py-1 text-[12px] font-medium text-on-accent"
+              className="rounded-md bg-accent px-2.5 py-1 text-[12px] font-medium text-on-accent transition-all duration-150 ease-out hover:opacity-90 active:scale-[0.98]"
             >
               Apply update
             </button>

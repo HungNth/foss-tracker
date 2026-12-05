@@ -27,6 +27,9 @@ func TestFetchRepos_TwoPassTagsSkipsTagsForReleaseRepos(t *testing.T) {
 	var queries []string
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if ua := r.Header.Get("User-Agent"); ua != "foss-tracker/1.0" {
+			t.Errorf("expected User-Agent foss-tracker/1.0, got %q", ua)
+		}
 		var req graphQLRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -184,6 +187,9 @@ func TestFetchRepos_SplitsBatchOn502AndIsolatesSlowRepo(t *testing.T) {
 	var transientHits atomic.Int32
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if ua := r.Header.Get("User-Agent"); ua != "foss-tracker/1.0" {
+			t.Errorf("expected User-Agent foss-tracker/1.0, got %q", ua)
+		}
 		var req graphQLRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)

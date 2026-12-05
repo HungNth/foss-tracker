@@ -152,14 +152,14 @@ export const RepoList = memo(function RepoList({
           <button
             type="button"
             onClick={onOpenAddRepo}
-            className="rounded-lg bg-accent px-3 py-1.5 text-[13px] font-medium text-on-accent hover:opacity-90"
+            className="rounded-lg bg-accent px-3 py-1.5 text-[13px] font-medium text-on-accent transition-all duration-150 ease-out hover:opacity-90 active:scale-[0.98]"
           >
             Add repo
           </button>
           <button
             type="button"
             onClick={onOpenSettings}
-            className="rounded-lg border border-line bg-page px-3 py-1.5 text-[13px] font-medium text-ink-2 hover:bg-soft hover:text-ink"
+            className="rounded-lg border border-line bg-page px-3 py-1.5 text-[13px] font-medium text-ink-2 transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft hover:text-ink active:scale-[0.98]"
           >
             Open Settings
           </button>
@@ -175,7 +175,7 @@ export const RepoList = memo(function RepoList({
         <button
           type="button"
           onClick={onResetFilters}
-          className="rounded-lg border border-line bg-page px-3 py-1.5 text-[12px] font-medium text-ink-2 hover:bg-soft hover:text-ink"
+          className="rounded-lg border border-line bg-page px-3 py-1.5 text-[12px] font-medium text-ink-2 transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft hover:text-ink active:scale-[0.98]"
         >
           Reset filters (Esc)
         </button>

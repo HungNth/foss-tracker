@@ -104,7 +104,7 @@ export function ConfirmDeleteRepoModal({
             aria-label="Cancel delete"
             disabled={busy}
             onClick={onCancel}
-            className="rounded-lg p-1 text-muted transition-all duration-150 ease-out hover:bg-soft hover:text-ink active:scale-[0.95] disabled:opacity-50"
+            className="rounded-lg p-1 text-muted transition-all duration-150 ease-out hover:bg-soft hover:text-ink active:scale-[0.95] disabled:opacity-50 disabled:active:scale-100"
           >
             <X size={17} />
           </button>

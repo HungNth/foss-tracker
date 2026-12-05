@@ -22,7 +22,8 @@ export function useBodyScrollLock(active = true): void {
       prevBodyOverflow = body.style.overflow;
       prevBodyPaddingRight = body.style.paddingRight;
 
-      const scrollbarWidth = Math.max(0, window.innerWidth - html.clientWidth);
+      const gutter = getComputedStyle(html).scrollbarGutter ?? "";
+      const scrollbarWidth = gutter.includes("stable") ? 0 : Math.max(0, window.innerWidth - html.clientWidth);
       if (scrollbarWidth > 0) {
         const currentPadding = Number.parseFloat(getComputedStyle(body).paddingRight) || 0;
         body.style.paddingRight = `${currentPadding + scrollbarWidth}px`;

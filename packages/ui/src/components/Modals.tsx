@@ -203,10 +203,18 @@ export function AddRepoModal({
           </label>
 
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={onClose} className="rounded-lg border border-line px-3 py-1.5 text-[13px] text-ink-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg border border-line px-3 py-1.5 text-[13px] text-ink-2 transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft hover:text-ink active:scale-[0.98]"
+            >
               Cancel
             </button>
-            <button type="submit" disabled={busy} className="rounded-lg bg-accent px-3 py-1.5 text-[13px] font-medium text-on-accent disabled:opacity-50">
+            <button
+              type="submit"
+              disabled={busy}
+              className="rounded-lg bg-accent px-3 py-1.5 text-[13px] font-medium text-on-accent transition-all duration-150 ease-out hover:opacity-90 active:scale-[0.98] disabled:opacity-50 disabled:active:scale-100"
+            >
               Add repository
             </button>
           </div>
@@ -342,7 +350,7 @@ export function GroupManagerModal({
                               setError(err instanceof Error ? err.message : "Update failed");
                             }
                           }}
-                          className="rounded bg-accent px-2 py-0.5 text-[11px] font-medium text-on-accent"
+                          className="rounded bg-accent px-2 py-0.5 text-[11px] font-medium text-on-accent transition-all duration-150 ease-out hover:opacity-90 active:scale-[0.97]"
                         >
                           Save
                         </button>
@@ -353,7 +361,7 @@ export function GroupManagerModal({
                           await adapter.patchGroup(g.id, { order: Math.max(0, g.order - 1) });
                           await onUpdated();
                         }}
-                        className="rounded border border-line px-2 py-0.5 text-[11px] text-ink-2 hover:bg-soft"
+                        className="rounded border border-line px-2 py-0.5 text-[11px] text-ink-2 transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft hover:text-ink active:scale-[0.97]"
                       >
                         Up
                       </button>
@@ -363,7 +371,7 @@ export function GroupManagerModal({
                           await adapter.patchGroup(g.id, { order: g.order + 1 });
                           await onUpdated();
                         }}
-                        className="rounded border border-line px-2 py-0.5 text-[11px] text-ink-2 hover:bg-soft"
+                        className="rounded border border-line px-2 py-0.5 text-[11px] text-ink-2 transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft hover:text-ink active:scale-[0.97]"
                       >
                         Down
                       </button>
@@ -379,7 +387,7 @@ export function GroupManagerModal({
                               setError(err instanceof Error ? err.message : "Delete failed");
                             }
                           }}
-                          className="rounded p-1 text-down hover:bg-down/10"
+                          className="rounded p-1 text-down transition-all duration-150 ease-out hover:bg-down/10 active:scale-[0.95]"
                         >
                           <Trash2 size={14} />
                         </button>
@@ -416,7 +424,7 @@ export function GroupManagerModal({
             />
             <div className="flex items-center gap-2">
               <input type="color" value={newColor} onChange={(e) => setNewColor(e.target.value)} className="h-8 w-10 rounded border border-line bg-card" />
-              <button type="submit" className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-accent px-2.5 py-1.5 text-[12px] font-medium text-on-accent">
+              <button type="submit" className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-accent px-2.5 py-1.5 text-[12px] font-medium text-on-accent transition-all duration-150 ease-out hover:opacity-90 active:scale-[0.98]">
                 <Plus size={14} />
                 <span>Add group</span>
               </button>
@@ -623,7 +631,7 @@ export function SettingsModal({
             <form onSubmit={handleSaveExtension} className="space-y-2.5 rounded-xl border border-line bg-page p-3.5">
               <div className="flex items-center justify-between">
                 <h3 className="text-[13px] font-semibold text-ink">Extension Connection</h3>
-                <button type="submit" className="rounded-lg bg-accent px-2.5 py-1 text-[12px] font-medium text-on-accent">
+                <button type="submit" className="rounded-lg bg-accent px-2.5 py-1 text-[12px] font-medium text-on-accent transition-all duration-150 ease-out hover:opacity-90 active:scale-[0.98]">
                   Save connection
                 </button>
               </div>
@@ -876,7 +884,7 @@ export function SettingsModal({
             <div className="flex items-center justify-between">
               <h3 className="text-[13px] font-semibold text-ink">config.yaml Portability</h3>
               <div className="flex items-center gap-2">
-                <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-line bg-card px-2.5 py-1 text-[12px] text-ink hover:bg-soft">
+                <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-line bg-card px-2.5 py-1 text-[12px] text-ink transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft active:scale-[0.98]">
                   <span>Load file</span>
                   <input
                     type="file"

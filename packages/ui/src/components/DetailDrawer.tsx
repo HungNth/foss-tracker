@@ -63,6 +63,11 @@ export function DetailDrawer({ open, repo, groups, adapter, now, onClose, onRepo
     setSaved(false);
   }, []);
 
+  const handleCancelDelete = useCallback(() => {
+    setConfirmDeleteOpen(false);
+    setDeleteError(null);
+  }, []);
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -567,10 +572,7 @@ export function DetailDrawer({ open, repo, groups, adapter, now, onClose, onRepo
         isStarred={displayRepo.origin === "starred" || displayRepo.origin === "custom+starred"}
         busy={busy}
         errorMsg={deleteError}
-        onCancel={() => {
-          setConfirmDeleteOpen(false);
-          setDeleteError(null);
-        }}
+        onCancel={handleCancelDelete}
         onConfirm={() => void handleConfirmDelete()}
       />
     </div>
