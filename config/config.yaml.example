@@ -1,8 +1,9 @@
 # Starter configuration for GitHub FOSS Release & Update Tracker.
-# Copy to config/config.yaml (gitignored) to seed an empty database on startup:
-#   1. cp config/config.yaml.example config/config.yaml
-#   2. Uncomment CONFIG_SEED_PATH and the ./config/config.yaml mount in docker-compose.yml
-# Or import this file at any time from Settings -> Import YAML (POST /api/config/import).
+# Live 2-way external config is enabled by default via ./config:/config in docker-compose.yml:
+#   - On first start, if config/config.yaml is missing, the server exports your current DB to it automatically.
+#   - Or copy this starter file before/during startup: cp config/config.yaml.example config/config.yaml
+#   - Any edits saved to config/config.yaml (gitignored) take effect immediately without restarting Docker,
+#     and changes made in the Web UI or via MCP sync back to config/config.yaml automatically.
 
 # Background Sync Run interval in hours (minimum 0.5h = 30m).
 schedule_hours: 3

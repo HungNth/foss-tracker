@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -338,5 +339,49 @@ repos: []
 	}
 	if got := reloads.Load(); got != reloadsBeforeAPI {
 		t.Fatalf("expected zero self-reload ticks after server write-back, got +%d reloads", got-reloadsBeforeAPI)
+	}
+}
+
+func TestComposeAndEnvExampleParity(t *testing.T) {
+	composeRaw, err := os.ReadFile(filepath.Join("..", "..", "docker-compose.yml"))
+	if err != nil {
+		t.Fatalf("read docker-compose.yml: %v", err)
+	}
+	envRaw, err := os.ReadFile(filepath.Join("..", "..", ".env.example"))
+	if err != nil {
+		t.Fatalf("read .env.example: %v", err)
+	}
+	composeStr := string(composeRaw)
+	envStr := string(envRaw)
+
+	for _, legacy := range []string{"CONFIG_SEED_PATH", "SYNC_INTERVAL"} {
+		if strings.Contains(composeStr, legacy) {
+			t.Fatalf("docker-compose.yml still references removed variable %s", legacy)
+		}
+		if strings.Contains(envStr, legacy) {
+			t.Fatalf(".env.example still references removed variable %s", legacy)
+		}
+	}
+
+	if !strings.Contains(composeStr, "./config:/config") {
+		t.Fatal("docker-compose.yml must mount ./config:/config read-write")
+	}
+
+	varRe := regexp.MustCompile(`\$\{([A-Z0-9_]+)[^}]*\}`)
+	matches := varRe.FindAllStringSubmatch(composeStr, -1)
+	if len(matches) == 0 {
+		t.Fatal("no template variables found in docker-compose.yml")
+	}
+	seen := make(map[string]struct{})
+	for _, m := range matches {
+		name := m[1]
+		if _, ok := seen[name]; ok {
+			continue
+		}
+		seen[name] = struct{}{}
+		entryRe := regexp.MustCompile(`(?m)^#?\s*` + regexp.QuoteMeta(name) + `=`)
+		if !entryRe.MatchString(envStr) {
+			t.Fatalf(".env.example is missing Compose variable %s", name)
+		}
 	}
 }
