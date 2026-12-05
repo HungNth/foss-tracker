@@ -1,5 +1,8 @@
 import {
+  applyRepoCreateToFeed,
+  applyRepoRestoreToFeed,
   applyRepoUpdateToFeed,
+  excludeRepoFromFeed,
   removeRepoFromFeed,
   type AuthStatus,
   type BulkSeenInput,
@@ -184,8 +187,10 @@ export function createExtensionAdapter(deps: ExtensionAdapterDeps = {}): Runtime
         }
       );
     },
-    createRepo(input: CreateRepoInput) {
-      return request<TrackedRepo>("/api/repos", { method: "POST", body: JSON.stringify(input) });
+    async createRepo(input: CreateRepoInput) {
+      const created = await request<TrackedRepo>("/api/repos", { method: "POST", body: JSON.stringify(input) });
+      await syncCachedFeed((feed) => applyRepoCreateToFeed(feed, created, false));
+      return created;
     },
     async patchRepo(repoId: number, patch: PatchRepoInput) {
       const updated = await request<TrackedRepo>(`/api/repos/${repoId}`, {
@@ -204,14 +209,19 @@ export function createExtensionAdapter(deps: ExtensionAdapterDeps = {}): Runtime
         method: "POST",
         body: JSON.stringify({ reason: reason ?? "" }),
       });
-      await syncCachedFeed((feed) => removeRepoFromFeed(feed, repoId, false));
+      await syncCachedFeed((feed) => excludeRepoFromFeed(feed, repoId, false));
     },
     async fetchExcluded() {
       const res = await request<{ excluded: ExcludedRepo[] }>("/api/excluded");
       return res.excluded;
     },
-    async removeExcluded(fullName: string) {
-      await request(`/api/excluded?full_name=${encodeURIComponent(fullName)}`, { method: "DELETE" });
+    async restoreExcluded(fullName: string) {
+      const restored = await request<TrackedRepo>("/api/excluded/restore", {
+        method: "POST",
+        body: JSON.stringify({ full_name: fullName }),
+      });
+      await syncCachedFeed((feed) => applyRepoRestoreToFeed(feed, restored, false));
+      return restored;
     },
     createGroup(group) {
       return request<Group>("/api/groups", { method: "POST", body: JSON.stringify(group) });

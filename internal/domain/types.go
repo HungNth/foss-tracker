@@ -136,6 +136,7 @@ type FeedStats struct {
 	TotalRepos     int            `json:"total_repos"`
 	VisibleRepos   int            `json:"visible_repos"`
 	ArchivedHidden int            `json:"archived_hidden"`
+	ExcludedCount  int            `json:"excluded_count"`
 	UnreadTotal    int            `json:"unread_total"`
 	P1Total        int            `json:"p1_total"`
 	P1Unread       int            `json:"p1_unread"`

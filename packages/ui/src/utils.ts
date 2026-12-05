@@ -55,7 +55,7 @@ export function safeHttpsUrl(raw: string | undefined): string | null {
 }
 
 export interface ClientFilterState {
-  sidebarView: "all" | "unread" | "p1" | "stale" | "errors" | string; // group id when not smart view
+  sidebarView: "all" | "unread" | "p1" | "stale" | "errors" | "excluded" | string; // group id when not smart view
   priority: 0 | 1 | 2 | 3;
   kind: "" | UpdateKind;
   unreadOnly: boolean;
@@ -81,7 +81,7 @@ export function filterAndSortRepos(
   filter: ClientFilterState,
   now: Date = new Date()
 ): TrackedRepo[] {
-  if (!feed) return [];
+  if (!feed || filter.sidebarView === "excluded") return [];
   const q = filter.query.trim().toLowerCase();
 
   let cutoffMs = 0;
@@ -239,23 +239,42 @@ function cloneFeedCounters(feed: FeedResponse): { stats: FeedStats; groups: Grou
   };
 }
 
-/** Update a single Tracked Repo inside FeedResponse and recompute stats & Group counts in place. */
-export function applyRepoUpdateToFeed(
+function upsertRepoInFeed(
   feed: FeedResponse,
-  updated: TrackedRepo,
-  includeArchivedStars: boolean
+  repo: TrackedRepo,
+  includeArchivedStars: boolean,
+  options: { requireExisting?: boolean; excludedDelta?: number } = {}
 ): FeedResponse {
-  const existingIdx = feed.repos.findIndex((r) => r.id === updated.id);
-  if (existingIdx === -1) return feed;
+  const existingIdx = feed.repos.findIndex((r) => r.id === repo.id);
+  if (options.requireExisting && existingIdx === -1) {
+    return feed;
+  }
 
-  const oldRepo = feed.repos[existingIdx];
   const { stats, groups } = cloneFeedCounters(feed);
-  applyRepoDelta(stats, groups, oldRepo, -1, includeArchivedStars);
-  applyRepoDelta(stats, groups, updated, 1, includeArchivedStars);
+  if (options.excludedDelta) {
+    stats.excluded_count = Math.max(0, (stats.excluded_count ?? 0) + options.excludedDelta);
+  }
 
-  const nextRepos = isCountedVisible(updated, includeArchivedStars)
-    ? feed.repos.map((r, i) => (i === existingIdx ? { ...updated } : r))
-    : feed.repos.filter((_, i) => i !== existingIdx);
+  if (existingIdx !== -1) {
+    const oldRepo = feed.repos[existingIdx];
+    applyRepoDelta(stats, groups, oldRepo, -1, includeArchivedStars);
+    applyRepoDelta(stats, groups, repo, 1, includeArchivedStars);
+    const nextRepos = isCountedVisible(repo, includeArchivedStars)
+      ? feed.repos.map((r, i) => (i === existingIdx ? { ...repo } : r))
+      : feed.repos.filter((_, i) => i !== existingIdx);
+    return {
+      ...feed,
+      stats,
+      groups,
+      repos: nextRepos,
+    };
+  }
+
+  stats.total_repos += 1;
+  applyRepoDelta(stats, groups, repo, 1, includeArchivedStars);
+  const nextRepos = isCountedVisible(repo, includeArchivedStars)
+    ? [...feed.repos, { ...repo }]
+    : feed.repos;
 
   return {
     ...feed,
@@ -263,6 +282,24 @@ export function applyRepoUpdateToFeed(
     groups,
     repos: nextRepos,
   };
+}
+
+/** Update a single Tracked Repo inside FeedResponse and recompute stats & Group counts in place. */
+export function applyRepoUpdateToFeed(
+  feed: FeedResponse,
+  updated: TrackedRepo,
+  includeArchivedStars: boolean
+): FeedResponse {
+  return upsertRepoInFeed(feed, updated, includeArchivedStars, { requireExisting: true });
+}
+
+/** Insert or replace a manually added Tracked Repo in FeedResponse and recompute stats & Group counts. */
+export function applyRepoCreateToFeed(
+  feed: FeedResponse,
+  created: TrackedRepo,
+  includeArchivedStars: boolean
+): FeedResponse {
+  return upsertRepoInFeed(feed, created, includeArchivedStars);
 }
 
 export function channelRuleMatchesRepo(
@@ -293,6 +330,15 @@ export function channelRuleMatchesRepo(
   return groupPrio || explicit;
 }
 
+/** Insert or replace a restored Tracked Repo in FeedResponse and decrement excluded_count. */
+export function applyRepoRestoreToFeed(
+  feed: FeedResponse,
+  restored: TrackedRepo,
+  includeArchivedStars: boolean
+): FeedResponse {
+  return upsertRepoInFeed(feed, restored, includeArchivedStars, { excludedDelta: -1 });
+}
+
 /** Remove a Tracked Repo by ID from FeedResponse and recompute stats & Group counts in place. */
 export function removeRepoFromFeed(
   feed: FeedResponse,
@@ -311,5 +357,22 @@ export function removeRepoFromFeed(
     stats,
     groups,
     repos: feed.repos.filter((r) => r.id !== repoId),
+  };
+}
+
+/** Exclude a starred Tracked Repo by ID from FeedResponse and increment excluded_count. */
+export function excludeRepoFromFeed(
+  feed: FeedResponse,
+  repoId: number,
+  includeArchivedStars: boolean
+): FeedResponse {
+  const next = removeRepoFromFeed(feed, repoId, includeArchivedStars);
+  if (next === feed) return feed;
+  return {
+    ...next,
+    stats: {
+      ...next.stats,
+      excluded_count: (next.stats.excluded_count ?? 0) + 1,
+    },
   };
 }

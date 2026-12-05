@@ -38,7 +38,7 @@ interface DetailDrawerProps {
   now?: Date;
   onClose: () => void;
   onRepoUpdated: (updated: TrackedRepo) => void;
-  onRepoRemoved: (repoId: number) => void;
+  onRepoRemoved: (repoId: number, reason: "deleted" | "excluded") => void;
   onOpenNotifications: () => void;
   onChannelsChanged: () => Promise<void>;
 }
@@ -288,7 +288,7 @@ export function DetailDrawer({
     try {
       await adapter.excludeRepo(targetRepoId, "Muted from detail drawer");
       if (!isCurrentMounted(targetRepoId)) return;
-      onRepoRemoved(targetRepoId);
+      onRepoRemoved(targetRepoId, "excluded");
       onClose();
     } catch (err) {
       if (isCurrentMounted(targetRepoId)) {
@@ -314,7 +314,7 @@ export function DetailDrawer({
       await adapter.deleteRepo(targetRepoId);
       if (!isCurrentMounted(targetRepoId)) return;
       setConfirmDeleteOpen(false);
-      onRepoRemoved(targetRepoId);
+      onRepoRemoved(targetRepoId, "deleted");
       onClose();
     } catch (err) {
       if (isCurrentMounted(targetRepoId)) {
@@ -419,15 +419,17 @@ export function DetailDrawer({
                 <span>Switch to commit</span>
               </button>
             )}
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void handleExclude()}
-              className="inline-flex items-center gap-1 rounded-lg border border-line bg-page px-2.5 py-1.5 text-[12px] text-ink-2 transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft hover:text-ink active:scale-[0.98] disabled:opacity-50 disabled:active:scale-100"
-            >
-              <Ban size={13} />
-              <span>Exclude</span>
-            </button>
+            {displayRepo.origin !== "custom" && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleExclude()}
+                className="inline-flex items-center gap-1 rounded-lg border border-line bg-page px-2.5 py-1.5 text-[12px] text-ink-2 transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft hover:text-ink active:scale-[0.98] disabled:opacity-50 disabled:active:scale-100"
+              >
+                <Ban size={13} />
+                <span>Exclude</span>
+              </button>
+            )}
             <button
               type="button"
               disabled={busy}

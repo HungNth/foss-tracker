@@ -997,4 +997,83 @@ repos:
 
     await context.close();
   });
+
+  test("4. Excluded Repos view, instant 1-click Restore, domain guards & mobile responsiveness", async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await context.newPage();
+    await page.goto(baseUrl);
+    await page.getByPlaceholder("Enter AUTH_TOKEN").fill("e2e-secret");
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.getByRole("region", { name: "Key metrics" })).toBeVisible();
+
+    const sidebar = page.getByRole("complementary", { name: "Feed navigation" });
+    await expect(sidebar.getByRole("button", { name: /Excluded/i })).toBeVisible();
+
+    // 1. Pure custom repo (jdx/mise) must NOT display Exclude button in DetailDrawer
+    await page.getByTestId("repo-card-2").getByRole("button", { name: "Details" }).click();
+    const customDrawer = page.getByRole("dialog", { name: "jdx/mise details" });
+    await expect(customDrawer).toBeVisible();
+    await expect(customDrawer.getByText("custom", { exact: true })).toBeVisible();
+    await expect(customDrawer.getByRole("button", { name: "Exclude" })).toHaveCount(0);
+    await expect(customDrawer.getByRole("button", { name: "Delete" })).toBeVisible();
+    await customDrawer.getByRole("button", { name: "Close drawer" }).click();
+    await expect(customDrawer).toBeHidden();
+
+    // 2. Exclude starred repo (owner/fresh-star, id=9) -> removed from feed & Sidebar Excluded count increments to 1
+    await page.getByTestId("repo-card-9").getByRole("button", { name: "Details" }).click();
+    const starDrawer = page.getByRole("dialog", { name: "owner/fresh-star details" });
+    await expect(starDrawer).toBeVisible();
+    await starDrawer.getByRole("button", { name: "Exclude" }).click();
+    await expect(starDrawer).toBeHidden();
+    await expect(page.getByTestId("repo-card-9")).toHaveCount(0);
+    await expect(sidebar.getByRole("button", { name: /Excluded/i })).toContainText("1");
+
+    // 3. Switch to Excluded view, verify row & reason, filter search, and clear search
+    await sidebar.getByRole("button", { name: /Excluded/i }).click();
+    const excludedView = page.getByRole("region", { name: "Excluded Repos" });
+    await expect(excludedView).toBeVisible();
+    await expect(excludedView.getByText("owner/fresh-star")).toBeVisible();
+    await expect(excludedView.getByText("Muted from detail drawer")).toBeVisible();
+
+    const searchInput = excludedView.getByLabel("Search excluded repositories");
+    await searchInput.fill("does-not-match");
+    await expect(excludedView.getByText("No excluded repositories match filters")).toBeVisible();
+    await excludedView.getByRole("button", { name: "Clear search" }).click();
+    await expect(excludedView.getByText("owner/fresh-star")).toBeVisible();
+
+    // 4. 1-click Restore immediately fetches v1.0.2 from fake GitHub, returns count to 0, and opens DetailDrawer via Open
+    await excludedView.getByRole("button", { name: "Restore owner/fresh-star" }).click();
+    const statusBanner = excludedView.getByRole("status");
+    await expect(statusBanner).toContainText("Restored owner/fresh-star");
+    await expect(statusBanner).toContainText("v1.0.2");
+    await expect(sidebar.getByRole("button", { name: /Excluded/i })).toContainText("0");
+
+    await statusBanner.getByRole("button", { name: "Open" }).click();
+    const restoredDrawer = page.getByRole("dialog", { name: "owner/fresh-star details" });
+    await expect(restoredDrawer).toBeVisible();
+    await expect(restoredDrawer.getByText("starred", { exact: true })).toBeVisible();
+    await expect(restoredDrawer.getByText("v1.0.2").first()).toBeVisible();
+    await restoredDrawer.getByRole("button", { name: "Close drawer" }).click();
+    await expect(restoredDrawer).toBeHidden();
+
+    // Return to All view and confirm owner/fresh-star is back in active feed
+    await sidebar.getByRole("button", { name: /^All/i }).click();
+    await expect(page.getByText("owner/fresh-star").first()).toBeVisible();
+
+    // 5. Responsive check at 375x812 phone viewport: mobile Menu + Excluded view have zero horizontal overflow
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.getByRole("button", { name: "Menu" }).click();
+    const mobileMenu = page.getByRole("dialog", { name: "Navigation menu" });
+    await expect(mobileMenu.getByRole("button", { name: /Excluded/i })).toBeVisible();
+    await mobileMenu.getByRole("button", { name: /Excluded/i }).click();
+    await expect(excludedView).toBeVisible();
+
+    const phoneOverflow = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+    }));
+    expect(phoneOverflow.scrollWidth).toBe(phoneOverflow.innerWidth);
+
+    await context.close();
+  });
 });
