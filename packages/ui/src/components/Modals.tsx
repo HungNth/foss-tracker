@@ -10,6 +10,7 @@ import type {
   TrackMode,
 } from "../types";
 import { useBackdropDismiss } from "./useBackdropDismiss";
+import { copyTextToClipboard } from "../utils";
 
 export function AddRepoModal({
   groups,
@@ -377,7 +378,8 @@ export function SettingsModal({
   const [yamlText, setYamlText] = useState("");
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [copiedMCP, setCopiedMCP] = useState<"url" | "config" | null>(null);
+  const [copiedMCP, setCopiedMCP] = useState<"url" | "config" | "prompt" | null>(null);
+  const [promptScope, setPromptScope] = useState<"global" | "local">("global");
   const backdropHandlers = useBackdropDismiss(onClose);
 
   const resolvedOrigin =
@@ -385,11 +387,12 @@ export function SettingsModal({
       ? (extCfg?.serverUrl ?? "").trim().replace(/\/+$/, "")
       : (typeof window !== "undefined" ? window.location.origin : "").replace(/\/+$/, "");
   const mcpUrl = resolvedOrigin ? `${resolvedOrigin}/mcp` : "";
+  const effectiveMcpUrl = mcpUrl || "http://localhost:8080/mcp";
   const mcpConfigSnippet = JSON.stringify(
     {
       mcpServers: {
         "github-foss-tracker": {
-          url: mcpUrl || "http://localhost:8080/mcp",
+          url: effectiveMcpUrl,
           ...(authEnabled ? { headers: { Authorization: "Bearer <YOUR_AUTH_TOKEN>" } } : {}),
         },
       },
@@ -397,16 +400,25 @@ export function SettingsModal({
     null,
     2
   );
+  const authPromptLine = authEnabled
+    ? "\n- Header: Authorization: Bearer <YOUR_AUTH_TOKEN> (ask me for my AUTH_TOKEN or keep the placeholder for me to fill in)"
+    : "";
+  const mcpAgentPrompts: Record<"global" | "local", string> = {
+    global: `Configure the Streamable HTTP MCP server "github-foss-tracker" globally (user-level, available across all projects) in my AI client/CLI configuration:\n- Server name: github-foss-tracker\n- Transport: Streamable HTTP (http)\n- URL: ${effectiveMcpUrl}${authPromptLine}\n\nMerge this entry into my global MCP config without removing existing MCP servers, then verify the connection by calling list_groups or stats.`,
+    local: `Configure the Streamable HTTP MCP server "github-foss-tracker" locally for the current project only (project-scoped MCP config, not global):\n- Server name: github-foss-tracker\n- Transport: Streamable HTTP (http)\n- URL: ${effectiveMcpUrl}${authPromptLine}\n\nWrite or merge this entry into this project's local MCP config file (for example .mcp.json or the client's project-level MCP config) without touching my global MCP settings, keep any auth tokens out of Git, and verify the connection by calling list_groups or stats.`,
+  };
+  const activeAgentPrompt = mcpAgentPrompts[promptScope];
 
-  const handleCopyMCP = async (kind: "url" | "config", value: string) => {
+  const handleCopyMCP = async (kind: "url" | "config" | "prompt", value: string) => {
     if (!value) return;
-    try {
-      await navigator.clipboard?.writeText(value);
-      setCopiedMCP(kind);
-      setTimeout(() => setCopiedMCP((cur) => (cur === kind ? null : cur)), 1600);
-    } catch {
-      // Clipboard API unavailable
+    const ok = await copyTextToClipboard(value);
+    if (!ok) {
+      setErrorMsg("Clipboard copy was blocked by the browser — select and copy manually.");
+      return;
     }
+    setErrorMsg(null);
+    setCopiedMCP(kind);
+    setTimeout(() => setCopiedMCP((cur) => (cur === kind ? null : cur)), 1600);
   };
 
   useEffect(() => {
@@ -698,6 +710,67 @@ export function SettingsModal({
                 Authentication is enabled: replace <code>&lt;YOUR_AUTH_TOKEN&gt;</code> with your server <code>AUTH_TOKEN</code>.
               </p>
             )}
+            <div className="space-y-2 border-t border-line pt-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-[12px] font-medium text-ink">Agent Setup Prompt</span>
+                  <div
+                    role="tablist"
+                    aria-label="MCP setup scope"
+                    className="inline-flex rounded-lg border border-line bg-card p-0.5 text-[11px]"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={promptScope === "global"}
+                      onClick={() => {
+                        setPromptScope("global");
+                        setCopiedMCP((cur) => (cur === "prompt" ? null : cur));
+                      }}
+                      className={`rounded-md px-2 py-0.5 font-medium transition-colors ${
+                        promptScope === "global" ? "bg-accent text-on-accent" : "text-ink-2 hover:text-ink"
+                      }`}
+                    >
+                      Global
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={promptScope === "local"}
+                      onClick={() => {
+                        setPromptScope("local");
+                        setCopiedMCP((cur) => (cur === "prompt" ? null : cur));
+                      }}
+                      className={`rounded-md px-2 py-0.5 font-medium transition-colors ${
+                        promptScope === "local" ? "bg-accent text-on-accent" : "text-ink-2 hover:text-ink"
+                      }`}
+                    >
+                      Local (Project)
+                    </button>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyMCP("prompt", activeAgentPrompt)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-line bg-card px-2.5 py-1 text-[12px] text-ink hover:bg-soft"
+                >
+                  {copiedMCP === "prompt" ? <Check size={13} className="text-up" /> : <Copy size={13} />}
+                  <span>{copiedMCP === "prompt" ? "Copied Prompt" : "Copy Prompt"}</span>
+                </button>
+              </div>
+              <p className="text-[11px] text-muted">
+                {promptScope === "global"
+                  ? "Adds the MCP server globally across all workspaces."
+                  : "Configures the MCP server only for the current project directory."}
+              </p>
+              <pre
+                role="tabpanel"
+                aria-label="AI agent MCP setup prompt"
+                className="overflow-x-auto whitespace-pre-wrap rounded-lg border border-line bg-card p-2.5 font-mono text-[11px] leading-relaxed text-ink-2"
+              >
+                {activeAgentPrompt}
+              </pre>
+            </div>
           </div>
 
           {/* config.yaml Import / Export */}

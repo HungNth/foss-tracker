@@ -13,7 +13,7 @@ import {
   TagIcon,
 } from "lucide-react";
 import type { Group, TrackedRepo, ViewMode } from "../types";
-import { formatCompactStars, formatLocalDateTime, formatRelativeTime, safeHttpsUrl } from "../utils";
+import { copyTextToClipboard, formatCompactStars, formatLocalDateTime, formatRelativeTime, safeHttpsUrl } from "../utils";
 
 interface RepoListProps {
   repos: TrackedRepo[];
@@ -70,12 +70,10 @@ function CopyCmdButton({ cmd }: { cmd: string }) {
 
   const handleCopy = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    try {
-      await navigator.clipboard?.writeText(cmd);
+    const ok = await copyTextToClipboard(cmd);
+    if (ok) {
       setCopied(true);
       setTimeout(() => setCopied(false), 1600);
-    } catch {
-      // Fallback ignored in environments without clipboard permissions
     }
   };
 

@@ -670,5 +670,81 @@ describe("Ticket 08: Detail Drawer XSS Sanitization, Inline Editing, Settings & 
     expect(extSnippet).toContain("https://tracker.tailnet.ts.net/mcp");
     expect(extSnippet).toContain("Bearer <YOUR_AUTH_TOKEN>");
     expect(extSnippet).not.toContain("super-secret-live-token");
+
+    // Prompt tabs include Global vs Local (Project) with placeholder when auth is enabled
+    const promptPanel = screen.getByRole("tabpanel", { name: "AI agent MCP setup prompt" });
+    expect(promptPanel).toHaveTextContent(/globally/i);
+    expect(promptPanel).toHaveTextContent("Bearer <YOUR_AUTH_TOKEN>");
+    expect(promptPanel).not.toHaveTextContent("super-secret-live-token");
+
+    await user.click(screen.getByRole("tab", { name: "Local (Project)" }));
+    expect(screen.getByRole("tabpanel", { name: "AI agent MCP setup prompt" })).toHaveTextContent(/current project only/i);
+    expect(screen.getByRole("tabpanel", { name: "AI agent MCP setup prompt" })).toHaveTextContent(/\.mcp\.json/);
+  });
+
+  it("falls back to execCommand on non-HTTPS HTTP origins, suppresses Copied when copy fails, and copies Global/Local setup prompts", async () => {
+    const user = userEvent.setup();
+    const origClipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    const origIsSecureDescriptor = Object.getOwnPropertyDescriptor(window, "isSecureContext");
+    const origExecCommandDescriptor = Object.getOwnPropertyDescriptor(document, "execCommand");
+
+    const copiedTexts: string[] = [];
+    let execResult = true;
+
+    try {
+      Object.defineProperty(window, "isSecureContext", { value: false, configurable: true });
+      Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+      Object.defineProperty(document, "execCommand", {
+        value: vi.fn((cmd: string) => {
+          if (cmd !== "copy") return false;
+          const active = document.activeElement as HTMLTextAreaElement | null;
+          if (execResult && active?.tagName === "TEXTAREA") {
+            copiedTexts.push(active.value);
+          }
+          return execResult;
+        }),
+        configurable: true,
+      });
+
+      const { adapter } = createTestAdapter();
+      render(<App adapter={adapter} now={FIXTURE_NOW} />);
+      await screen.findByTestId("repo-card-1");
+      await user.click(screen.getByRole("button", { name: "Settings" }));
+      await screen.findByLabelText("MCP Server URL");
+
+      // 1. Copy URL, Config, Global Prompt, Local Prompt via execCommand fallback
+      await user.click(screen.getByRole("button", { name: "Copy URL" }));
+      expect(await screen.findByRole("button", { name: "Copied URL" })).toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Copy Config" }));
+      expect(await screen.findByRole("button", { name: "Copied Config" })).toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Copy Prompt" }));
+      expect(await screen.findByRole("button", { name: "Copied Prompt" })).toBeInTheDocument();
+
+      await user.click(screen.getByRole("tab", { name: "Local (Project)" }));
+      await user.click(screen.getByRole("button", { name: "Copy Prompt" }));
+
+      expect(copiedTexts).toHaveLength(4);
+      expect(copiedTexts[0]).toMatch(/\/mcp$/);
+      expect(copiedTexts[1]).toContain('"mcpServers"');
+      expect(copiedTexts[2]).toContain("globally");
+      expect(copiedTexts[3]).toContain("current project only");
+
+      // 2. When copy fails, button must NOT switch to Copied URL and an error alert is shown
+      execResult = false;
+      await user.click(screen.getByRole("button", { name: "Copy URL" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent(/Clipboard copy was blocked/i);
+      expect(screen.queryByRole("button", { name: "Copied URL" })).not.toBeInTheDocument();
+    } finally {
+      if (origClipboardDescriptor) Object.defineProperty(navigator, "clipboard", origClipboardDescriptor);
+      else Reflect.deleteProperty(navigator, "clipboard");
+
+      if (origIsSecureDescriptor) Object.defineProperty(window, "isSecureContext", origIsSecureDescriptor);
+      else Reflect.deleteProperty(window, "isSecureContext");
+
+      if (origExecCommandDescriptor) Object.defineProperty(document, "execCommand", origExecCommandDescriptor);
+      else Reflect.deleteProperty(document, "execCommand");
+    }
   });
 });
