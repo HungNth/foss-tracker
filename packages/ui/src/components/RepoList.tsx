@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import {
   AlertTriangle,
   Archive,
@@ -110,7 +110,7 @@ function RepoExternalLink({ repo }: { repo: TrackedRepo }) {
   );
 }
 
-export function RepoList({
+export const RepoList = memo(function RepoList({
   repos,
   groupsById,
   viewMode,
@@ -498,4 +498,4 @@ export function RepoList({
       })}
     </div>
   );
-}
+});

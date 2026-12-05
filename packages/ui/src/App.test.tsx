@@ -1000,3 +1000,58 @@ describe("Shared Overlay Background Scroll Lock (Ticket 03)", () => {
     document.body.style.overflow = "";
   });
 });
+
+describe("Overlay Enter/Exit Presence & Reduced Motion (Ticket 02)", () => {
+  it("transitions DetailDrawer and SettingsModal cleanly through open and closing phases and unmounts after exit", async () => {
+    const user = userEvent.setup();
+    const { adapter } = createTestAdapter();
+    render(<App adapter={adapter} now={FIXTURE_NOW} />);
+
+    await user.click(within(await screen.findByTestId("repo-card-1")).getByRole("button", { name: "Details" }));
+    const drawerDialog = await screen.findByRole("dialog", { name: "Devolutions/UniGetUI details" });
+    const drawerBackdrop = drawerDialog.parentElement as HTMLElement;
+    await waitFor(() => expect(drawerBackdrop).toHaveAttribute("data-state", "open"));
+
+    await user.click(within(drawerDialog).getByRole("button", { name: "Close drawer" }));
+    expect(drawerBackdrop).toHaveAttribute("data-state", "closing");
+    expect(drawerBackdrop).toHaveClass("pointer-events-none");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Devolutions/UniGetUI details" })).not.toBeInTheDocument());
+
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    const settingsDialog = await screen.findByRole("dialog", { name: "Settings" });
+    const settingsBackdrop = settingsDialog.parentElement as HTMLElement;
+    await waitFor(() => expect(settingsBackdrop).toHaveAttribute("data-state", "open"));
+
+    await user.click(within(settingsDialog).getByRole("button", { name: "Close" }));
+    expect(settingsBackdrop).toHaveAttribute("data-state", "closing");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).not.toBeInTheDocument());
+  });
+
+  it("mounts and unmounts overlays immediately when prefers-reduced-motion: reduce is active", async () => {
+    const user = userEvent.setup();
+    const origMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === "(prefers-reduced-motion: reduce)",
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    try {
+      const { adapter } = createTestAdapter();
+      render(<App adapter={adapter} now={FIXTURE_NOW} />);
+      await user.click(within(await screen.findByTestId("repo-card-1")).getByRole("button", { name: "Details" }));
+      const drawerDialog = await screen.findByRole("dialog", { name: "Devolutions/UniGetUI details" });
+      expect(drawerDialog.parentElement).toHaveAttribute("data-state", "open");
+
+      await user.click(within(drawerDialog).getByRole("button", { name: "Close drawer" }));
+      expect(screen.queryByRole("dialog", { name: "Devolutions/UniGetUI details" })).not.toBeInTheDocument();
+    } finally {
+      window.matchMedia = origMatchMedia;
+    }
+  });
+});

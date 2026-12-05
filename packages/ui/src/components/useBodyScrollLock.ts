@@ -9,9 +9,9 @@ let prevBodyPaddingRight = "";
  * Reference-counted background scroll lock for drawers and modals.
  * Locks root scrolling with scrollbar-width compensation and restores prior inline styles when all overlays close.
  */
-export function useBodyScrollLock(): void {
+export function useBodyScrollLock(active = true): void {
   useEffect(() => {
-    if (typeof document === "undefined" || typeof window === "undefined") {
+    if (!active || typeof document === "undefined" || typeof window === "undefined") {
       return;
     }
     const html = document.documentElement;
@@ -40,5 +40,5 @@ export function useBodyScrollLock(): void {
         body.style.paddingRight = prevBodyPaddingRight;
       }
     };
-  }, []);
+  }, [active]);
 }

@@ -11,14 +11,19 @@ import type {
 } from "../types";
 import { useBackdropDismiss } from "./useBackdropDismiss";
 import { useBodyScrollLock } from "./useBodyScrollLock";
+import { useOverlayPresence } from "./useOverlayPresence";
 import { copyTextToClipboard } from "../utils";
 
+const MODAL_EXIT_MS = 150;
+
 export function AddRepoModal({
+  open,
   groups,
   adapter,
   onClose,
   onSaved,
 }: {
+  open: boolean;
   groups: Group[];
   adapter: RuntimeAdapter;
   onClose: () => void;
@@ -35,8 +40,29 @@ export function AddRepoModal({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const { mounted, phase } = useOverlayPresence(open, MODAL_EXIT_MS);
   const backdropHandlers = useBackdropDismiss(onClose);
-  useBodyScrollLock();
+  useBodyScrollLock(open);
+
+  useEffect(() => {
+    if (!open) return;
+    setRepo("");
+    setGroup(groups[0]?.id ?? "stars");
+    setPriority(2);
+    setTrackMode("auto");
+    setIncludePre(false);
+    setBranchOverride("");
+    setUpdateCmd("");
+    setNote("");
+    setError(null);
+  }, [open, groups]);
+
+  if (!mounted) {
+    return null;
+  }
+
+  const isOpenVisual = phase === "open";
+  const isClosing = phase === "closing";
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -64,11 +90,21 @@ export function AddRepoModal({
   };
 
   return (
-    <div {...backdropHandlers} className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden overscroll-none bg-black/50 p-4">
+    <div
+      {...backdropHandlers}
+      data-state={phase}
+      className={`fixed inset-0 z-50 flex items-center justify-center overflow-hidden overscroll-none bg-black/50 p-4 transition-opacity ${
+        isOpenVisual ? "opacity-100 duration-200 ease-out" : "opacity-0 duration-150 ease-in"
+      } ${isClosing ? "pointer-events-none" : ""}`}
+    >
       <div
         role="dialog"
         aria-label="Add Tracked Repo"
-        className="pop-surface max-h-[90vh] w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl border border-line bg-card p-5"
+        className={`pop-surface max-h-[90vh] w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl border border-line bg-card p-5 will-change-transform transition-[opacity,transform] ${
+          isOpenVisual
+            ? "translate-y-0 scale-100 opacity-100 duration-200 ease-out"
+            : "translate-y-2 scale-[0.985] opacity-0 duration-150 ease-in"
+        }`}
       >
         <div className="flex items-center justify-between border-b border-line pb-3">
           <h2 className="text-[16px] font-semibold text-ink">Add Tracked Repo</h2>
@@ -181,11 +217,13 @@ export function AddRepoModal({
 }
 
 export function GroupManagerModal({
+  open,
   groups,
   adapter,
   onClose,
   onUpdated,
 }: {
+  open: boolean;
   groups: Group[];
   adapter: RuntimeAdapter;
   onClose: () => void;
@@ -199,12 +237,22 @@ export function GroupManagerModal({
     Object.fromEntries(groups.map((g) => [g.id, { name: g.name, color: g.color || "#6b7280" }]))
   );
   const [error, setError] = useState<string | null>(null);
+  const { mounted, phase } = useOverlayPresence(open, MODAL_EXIT_MS);
   const backdropHandlers = useBackdropDismiss(onClose);
-  useBodyScrollLock();
+  useBodyScrollLock(open);
 
   useEffect(() => {
+    if (!open) return;
     setEdits(Object.fromEntries(groups.map((g) => [g.id, { name: g.name, color: g.color || "#6b7280" }])));
-  }, [groups]);
+    setError(null);
+  }, [open, groups]);
+
+  if (!mounted) {
+    return null;
+  }
+
+  const isOpenVisual = phase === "open";
+  const isClosing = phase === "closing";
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -225,8 +273,22 @@ export function GroupManagerModal({
   };
 
   return (
-    <div {...backdropHandlers} className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden overscroll-none bg-black/50 p-4">
-      <div role="dialog" aria-label="Manage Groups" className="pop-surface flex max-h-[85vh] w-full max-w-xl flex-col rounded-2xl border border-line bg-card p-5">
+    <div
+      {...backdropHandlers}
+      data-state={phase}
+      className={`fixed inset-0 z-50 flex items-center justify-center overflow-hidden overscroll-none bg-black/50 p-4 transition-opacity ${
+        isOpenVisual ? "opacity-100 duration-200 ease-out" : "opacity-0 duration-150 ease-in"
+      } ${isClosing ? "pointer-events-none" : ""}`}
+    >
+      <div
+        role="dialog"
+        aria-label="Manage Groups"
+        className={`pop-surface flex max-h-[85vh] w-full max-w-xl flex-col rounded-2xl border border-line bg-card p-5 will-change-transform transition-[opacity,transform] ${
+          isOpenVisual
+            ? "translate-y-0 scale-100 opacity-100 duration-200 ease-out"
+            : "translate-y-2 scale-[0.985] opacity-0 duration-150 ease-in"
+        }`}
+      >
         <div className="flex items-center justify-between border-b border-line pb-3">
           <h2 className="text-[16px] font-semibold text-ink">Manage Groups</h2>
           <button type="button" aria-label="Close" onClick={onClose} className="rounded-lg p-1 text-muted hover:bg-soft">
@@ -367,12 +429,14 @@ export function GroupManagerModal({
 }
 
 export function SettingsModal({
+  open,
   groups,
   adapter,
   authEnabled = false,
   onClose,
   onUpdated,
 }: {
+  open: boolean;
   groups: Group[];
   adapter: RuntimeAdapter;
   authEnabled?: boolean;
@@ -387,8 +451,9 @@ export function SettingsModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedMCP, setCopiedMCP] = useState<"url" | "config" | "prompt" | null>(null);
   const [promptScope, setPromptScope] = useState<"global" | "local">("global");
+  const { mounted, phase } = useOverlayPresence(open, MODAL_EXIT_MS);
   const backdropHandlers = useBackdropDismiss(onClose);
-  useBodyScrollLock();
+  useBodyScrollLock(open);
 
   const resolvedOrigin =
     adapter.kind === "extension"
@@ -430,7 +495,11 @@ export function SettingsModal({
   };
 
   useEffect(() => {
+    if (!open) return;
     let active = true;
+    setErrorMsg(null);
+    setStatusMsg(null);
+    setCopiedMCP(null);
     // Load Extension connection settings independently so offline/unconfigured servers never hide them.
     if (adapter.getExtensionSettings) {
       adapter
@@ -452,7 +521,14 @@ export function SettingsModal({
     return () => {
       active = false;
     };
-  }, [adapter]);
+  }, [adapter, open]);
+
+  if (!mounted) {
+    return null;
+  }
+
+  const isOpenVisual = phase === "open";
+  const isClosing = phase === "closing";
 
   const handleSaveExtension = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -516,8 +592,22 @@ export function SettingsModal({
   };
 
   return (
-    <div {...backdropHandlers} className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden overscroll-none bg-black/50 p-4">
-      <div role="dialog" aria-label="Settings" className="pop-surface flex max-h-[90vh] w-full max-w-2xl flex-col rounded-2xl border border-line bg-card p-5">
+    <div
+      {...backdropHandlers}
+      data-state={phase}
+      className={`fixed inset-0 z-50 flex items-center justify-center overflow-hidden overscroll-none bg-black/50 p-4 transition-opacity ${
+        isOpenVisual ? "opacity-100 duration-200 ease-out" : "opacity-0 duration-150 ease-in"
+      } ${isClosing ? "pointer-events-none" : ""}`}
+    >
+      <div
+        role="dialog"
+        aria-label="Settings"
+        className={`pop-surface flex max-h-[90vh] w-full max-w-2xl flex-col rounded-2xl border border-line bg-card p-5 will-change-transform transition-[opacity,transform] ${
+          isOpenVisual
+            ? "translate-y-0 scale-100 opacity-100 duration-200 ease-out"
+            : "translate-y-2 scale-[0.985] opacity-0 duration-150 ease-in"
+        }`}
+      >
         <div className="flex items-center justify-between border-b border-line pb-3">
           <h2 className="text-[16px] font-semibold text-ink">Settings</h2>
           <button type="button" aria-label="Close" onClick={onClose} className="rounded-lg p-1 text-muted hover:bg-soft">
