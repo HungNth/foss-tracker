@@ -466,6 +466,7 @@ repos:
 
     // 1. Login gate
     await page.goto(baseUrl);
+    await expect(page).toHaveTitle("FOSS Tracker");
     await expect(page.getByText("FOSS Tracker Sign In")).toBeVisible();
     await page.getByLabel(/Access token/i).fill("e2e-secret");
     await page.getByRole("button", { name: "Sign in" }).click();
@@ -509,6 +510,8 @@ repos:
       "href",
       "https://github.com/Devolutions/UniGetUI/releases/tag/v2026.3.6"
     );
+    await expect(drawer.locator("..")).toHaveAttribute("data-state", "open");
+    await page.waitForTimeout(280);
     await page.screenshot({ path: path.join(QA_DIR, "desktop-1440-drawer.png") });
     await page.getByRole("button", { name: "Close drawer" }).click();
 
@@ -554,6 +557,7 @@ repos:
     const page = await context.newPage();
 
     await page.goto(baseUrl);
+    await expect(page).toHaveTitle("FOSS Tracker");
     await expect(page.getByText("FOSS Tracker Sign In")).toBeVisible();
     await page.getByLabel(/Access token/i).fill("e2e-secret");
     await page.getByRole("button", { name: "Sign in" }).click();
@@ -586,10 +590,31 @@ repos:
 
     await page.getByTestId("repo-row-4").getByRole("button", { name: "owner/stale-cli" }).click();
     await expect(page.getByTestId("repo-row-4")).toHaveAttribute("data-selected", "true");
-    await expect(page.getByRole("dialog", { name: "owner/stale-cli details" })).toBeVisible();
+    const staleDrawer = page.getByRole("dialog", { name: "owner/stale-cli details" });
+    await expect(staleDrawer).toBeVisible();
+    await expect(staleDrawer.locator("..")).toHaveAttribute("data-state", "open");
+    await page.waitForTimeout(280);
     await page.screenshot({ path: path.join(QA_DIR, "compact-1280-drawer-dark.png") });
     await page.getByRole("button", { name: "Close drawer" }).click();
+    await expect(staleDrawer).toBeHidden();
     await expect(page.getByTestId("repo-row-4")).not.toHaveAttribute("data-selected", "true");
+
+    // 2b. Verify Settings modal open/close smooth transition and reduced-motion behavior
+    await page.getByRole("button", { name: "Settings" }).click();
+    const settingsDialog = page.getByRole("dialog", { name: "Settings" });
+    await expect(settingsDialog.locator("..")).toHaveAttribute("data-state", "open");
+    await page.waitForTimeout(220);
+    await page.screenshot({ path: path.join(QA_DIR, "settings-1280-dark.png") });
+    await settingsDialog.getByRole("button", { name: "Close" }).click();
+    await expect(settingsDialog).toBeHidden();
+
+    // Verify reduced motion opens/closes Settings immediately
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.getByRole("button", { name: "Settings" }).click();
+    await expect(settingsDialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(settingsDialog).toBeHidden();
+    await page.emulateMedia({ reducedMotion: "no-preference" });
 
     await page.setViewportSize({ width: 375, height: 812 });
     const phoneOverflow = await page.evaluate(() => ({
@@ -605,7 +630,7 @@ repos:
     const scrollYBefore = await page.evaluate(() => window.scrollY);
     expect(scrollYBefore).toBeGreaterThan(100);
 
-    await page.getByTestId("repo-row-9").getByRole("button", { name: "owner/fresh-star" }).click();
+    await page.getByRole("button", { name: "owner/fresh-star", exact: true }).click();
     const drawer = page.getByRole("dialog", { name: "owner/fresh-star details" });
     await expect(drawer).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.style.overflow)).toBe("hidden");
@@ -640,10 +665,52 @@ repos:
 
     // Closing drawer unlocks root scroll and still preserves window.scrollY (no jump to top)
     await drawer.getByRole("button", { name: "Close drawer" }).click();
-    await page.waitForTimeout(150);
+    await expect(drawer).toBeHidden();
+    await page.waitForTimeout(100);
     expect(await page.evaluate(() => document.documentElement.style.overflow)).toBe("");
     const scrollYAfterClose = await page.evaluate(() => window.scrollY);
     expect(Math.abs(scrollYAfterClose - scrollYBefore)).toBeLessThanOrEqual(2);
+
+    // 4. End-to-end Delete Repo confirmation popup (Cancel/Escape preserves repo; Confirm deletes & persists across reload)
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const archivedRepoBtn = page.getByRole("button", { name: "owner/archived-custom", exact: true });
+    await archivedRepoBtn.click();
+    const deleteDrawer = page.getByRole("dialog", { name: "owner/archived-custom details" });
+    await expect(deleteDrawer.locator("..")).toHaveAttribute("data-state", "open");
+    await page.waitForTimeout(280);
+
+    await deleteDrawer.getByRole("button", { name: "Delete" }).click();
+    const confirmDialog = page.getByRole("dialog", { name: "Confirm delete repository" });
+    await expect(confirmDialog).toBeVisible();
+    await expect(confirmDialog).toContainText("owner/archived-custom");
+    await expect(confirmDialog.locator("..")).toHaveAttribute("data-state", "open");
+    await page.waitForTimeout(220);
+    await page.screenshot({ path: path.join(QA_DIR, "delete-confirm-1440-dark.png") });
+
+    // Escape closes ONLY confirmation modal while keeping DetailDrawer & repo intact
+    await page.keyboard.press("Escape");
+    await expect(confirmDialog).toBeHidden();
+    await expect(deleteDrawer).toBeVisible();
+    await expect(archivedRepoBtn).toBeVisible();
+
+    // Cancel closes ONLY confirmation modal
+    await deleteDrawer.getByRole("button", { name: "Delete" }).click();
+    await expect(confirmDialog).toBeVisible();
+    await confirmDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(confirmDialog).toBeHidden();
+    await expect(deleteDrawer).toBeVisible();
+
+    // Confirm Delete repo deletes in place and persists across full page reload
+    await deleteDrawer.getByRole("button", { name: "Delete" }).click();
+    await confirmDialog.getByRole("button", { name: "Delete repo" }).click();
+    await expect(confirmDialog).toBeHidden();
+    await expect(deleteDrawer).toBeHidden();
+    await expect(page.getByTestId("filtered-count")).toContainText("8 shown");
+    await expect(archivedRepoBtn).toBeHidden();
+
+    await page.reload();
+    await expect(page.getByTestId("filtered-count")).toContainText("8 shown");
+    await expect(archivedRepoBtn).toBeHidden();
 
     await context.close();
   });

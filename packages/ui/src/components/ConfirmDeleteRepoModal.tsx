@@ -138,7 +138,7 @@ export function ConfirmDeleteRepoModal({
             type="button"
             disabled={busy}
             onClick={onConfirm}
-            className="rounded-lg bg-down px-3 py-1.5 text-[12px] font-medium text-white transition-all duration-150 ease-out hover:opacity-90 active:scale-[0.98] disabled:opacity-50 disabled:active:scale-100"
+            className="rounded-lg bg-down px-3 py-1.5 text-[12px] font-medium text-on-accent transition-all duration-150 ease-out hover:opacity-90 active:scale-[0.98] disabled:opacity-50 disabled:active:scale-100"
           >
             {busy ? "Deleting…" : "Delete repo"}
           </button>
