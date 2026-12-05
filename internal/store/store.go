@@ -247,7 +247,7 @@ func (s *Store) queryRepos(whereAndOrder string, args ...any) ([]domain.TrackedR
 			r.latest_kind, r.latest_label, r.latest_title, r.latest_summary, r.latest_body,
 			r.latest_published_at, r.latest_url, r.latest_is_prerelease,
 			r.branch_sha, r.branch_message, r.branch_committed_at, r.branch_url,
-			r.stale_release, r.seen_label, r.bootstrapped, r.status, r.error_message, r.last_fetched_at
+			r.stale_release, r.seen_label, r.bootstrapped, r.notifications_muted, r.status, r.error_message, r.last_fetched_at
 		FROM tracked_repos r
 	` + whereAndOrder
 
@@ -260,7 +260,7 @@ func (s *Store) queryRepos(whereAndOrder string, args ...any) ([]domain.TrackedR
 	var out []domain.TrackedRepo
 	for rows.Next() {
 		var r domain.TrackedRepo
-		var archived, isPriv, incPre, latestPre, stale, bootstrapped int
+		var archived, isPriv, incPre, latestPre, stale, bootstrapped, notificationsMuted int
 		var topicsRaw, origin, mode string
 		var lKind, lLabel, lTitle, lSum, lBody, lPub, lURL string
 		var bSHA, bMsg, bComm, bURL string
@@ -272,7 +272,7 @@ func (s *Store) queryRepos(whereAndOrder string, args ...any) ([]domain.TrackedR
 			&incPre, &r.BranchOverride, &r.UpdateCmd, &r.Note,
 			&lKind, &lLabel, &lTitle, &lSum, &lBody, &lPub, &lURL, &latestPre,
 			&bSHA, &bMsg, &bComm, &bURL,
-			&stale, &r.SeenLabel, &bootstrapped, &r.Status, &r.Error, &lastFetched,
+			&stale, &r.SeenLabel, &bootstrapped, &notificationsMuted, &r.Status, &r.Error, &lastFetched,
 		); err != nil {
 			return nil, err
 		}
@@ -285,6 +285,7 @@ func (s *Store) queryRepos(whereAndOrder string, args ...any) ([]domain.TrackedR
 		r.IncludePrereleases = incPre == 1
 		r.StaleRelease = stale == 1
 		r.Bootstrapped = bootstrapped == 1
+		r.NotificationsMuted = notificationsMuted == 1
 		if lastFetched != "" {
 			t := parseTime(lastFetched)
 			r.LastFetchedAt = &t
@@ -334,18 +335,19 @@ type RepoSnapshotUpdate struct {
 }
 
 // ApplyRepoSnapshot persists a successful fetch for a Tracked Repo, including bootstrap Seen Marker and Update history.
-func (s *Store) ApplyRepoSnapshot(up RepoSnapshotUpdate) error {
+// It returns true when a genuinely new Latest Update was recorded on an already-bootstrapped, non-archived repo.
+func (s *Store) ApplyRepoSnapshot(up RepoSnapshotUpdate) (bool, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var currentFullName, seenLabel string
+	var currentFullName, seenLabel, prevKind, prevLabel string
 	var bootstrapped int
-	if err := tx.QueryRow(`SELECT full_name, seen_label, bootstrapped FROM tracked_repos WHERE id = ?`, up.RepoID).
-		Scan(&currentFullName, &seenLabel, &bootstrapped); err != nil {
-		return err
+	if err := tx.QueryRow(`SELECT full_name, seen_label, bootstrapped, latest_kind, latest_label FROM tracked_repos WHERE id = ?`, up.RepoID).
+		Scan(&currentFullName, &seenLabel, &bootstrapped, &prevKind, &prevLabel); err != nil {
+		return false, err
 	}
 
 	targetName := strings.TrimSpace(up.CanonicalName)
@@ -365,22 +367,28 @@ func (s *Store) ApplyRepoSnapshot(up RepoSnapshotUpdate) error {
 			_ = tx.QueryRow(`SELECT origin FROM tracked_repos WHERE id = ?`, existingID).Scan(&existOrigin)
 			if curOrigin == string(domain.OriginStarred) && existOrigin != string(domain.OriginStarred) {
 				// Current starred row duplicated an already-tracked custom row; remove current.
-				if _, err := tx.Exec(`DELETE FROM tracked_repos WHERE id = ?`, up.RepoID); err != nil {
-					return err
+				if _, err := deleteTrackedRepoTx(tx, up.RepoID); err != nil {
+					return false, err
 				}
-				return tx.Commit()
+				return false, tx.Commit()
 			}
 			// Otherwise remove the stale duplicate so current row assumes canonical name.
-			if _, err := tx.Exec(`DELETE FROM tracked_repos WHERE id = ?`, existingID); err != nil {
-				return err
+			if _, err := deleteTrackedRepoTx(tx, existingID); err != nil {
+				return false, err
 			}
 			if curOrigin != existOrigin && (curOrigin == string(domain.OriginCustom) || existOrigin == string(domain.OriginCustom)) {
 				_, _ = tx.Exec(`UPDATE tracked_repos SET origin = 'custom+starred' WHERE id = ?`, up.RepoID)
 			}
 		} else if !errors.Is(err, sql.ErrNoRows) {
-			return err
+			return false, err
 		}
 	}
+
+	isNewUpdate := bootstrapped == 1 &&
+		!up.Archived &&
+		up.Latest != nil &&
+		up.Latest.Label != "" &&
+		(string(up.Latest.Kind) != prevKind || up.Latest.Label != prevLabel)
 
 	if bootstrapped == 0 {
 		seenLabel = domain.BootstrapSeenLabel(up.Latest, up.FetchedAt)
@@ -425,7 +433,7 @@ func (s *Store) ApplyRepoSnapshot(up RepoSnapshotUpdate) error {
 		boolToInt(up.StaleRelease), seenLabel, bootstrapped, formatTime(up.FetchedAt),
 		up.RepoID)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	for _, h := range up.History {
@@ -444,7 +452,7 @@ func (s *Store) ApplyRepoSnapshot(up RepoSnapshotUpdate) error {
 				is_prerelease = excluded.is_prerelease
 		`, up.RepoID, string(h.Kind), h.Label, h.Title, h.Summary, h.Body, formatTime(h.PublishedAt), h.URL, boolToInt(h.IsPrerelease))
 		if err != nil {
-			return err
+			return false, err
 		}
 	}
 
@@ -458,10 +466,13 @@ func (s *Store) ApplyRepoSnapshot(up RepoSnapshotUpdate) error {
 			LIMIT ?
 		  )
 	`, up.RepoID, up.RepoID, domain.MaxRepoUpdates); err != nil {
-		return err
+		return false, err
 	}
 
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return isNewUpdate, nil
 }
 
 // MarkRepoError records an isolated fetch error on a Tracked Repo without clearing its previous snapshot.
@@ -675,15 +686,20 @@ func (s *Store) GetFeed(filter domain.FeedFilter, now time.Time) (domain.FeedRes
 	if filtered == nil {
 		filtered = []domain.TrackedRepo{}
 	}
+	notifSummary, err := s.GetNotificationsSummary()
+	if err != nil {
+		return domain.FeedResponse{}, "", err
+	}
 
 	resp := domain.FeedResponse{
-		SchemaVersion: 1,
-		GeneratedAt:   generatedAt,
-		ScheduleHours: float64(settings.SyncIntervalMinutes) / 60.0,
-		SyncStatus:    syncRun,
-		Stats:         stats,
-		Groups:        groups,
-		Repos:         filtered,
+		SchemaVersion:        1,
+		GeneratedAt:          generatedAt,
+		ScheduleHours:        float64(settings.SyncIntervalMinutes) / 60.0,
+		SyncStatus:           syncRun,
+		Stats:                stats,
+		NotificationsSummary: notifSummary,
+		Groups:               groups,
+		Repos:                filtered,
 	}
 
 	payload, err := json.Marshal(resp)

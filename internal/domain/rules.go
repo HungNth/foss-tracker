@@ -22,6 +22,15 @@ const (
 
 	// MaxRepoUpdates limits how many historical Updates are retained per Tracked Repo.
 	MaxRepoUpdates = 5
+
+	// MaxNotificationDeliveries limits how many Notification Delivery rows are kept per channel.
+	MaxNotificationDeliveries = 50
+
+	// AutoDigestThreshold collapses an Instant Notification Channel batch into a Digest when exceeded.
+	AutoDigestThreshold = 5
+
+	// TelegramMaxMessageRunes is Telegram Bot API's per-message length limit.
+	TelegramMaxMessageRunes = 4096
 )
 
 var (

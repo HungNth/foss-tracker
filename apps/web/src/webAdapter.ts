@@ -5,6 +5,12 @@ import type {
   ExcludedRepo,
   FeedResponse,
   Group,
+  NotificationChannel,
+  NotificationChannelInput,
+  NotificationChannelPatch,
+  NotificationDelivery,
+  NotificationTestInput,
+  NotificationTestResult,
   PatchRepoInput,
   RuntimeAdapter,
   Settings,
@@ -139,6 +145,35 @@ export function createWebAdapter(): RuntimeAdapter {
     },
     exportConfigYAML() {
       return apiFetch<string>("/api/config/export");
+    },
+    async fetchNotificationChannels() {
+      const res = await apiFetch<{ channels: NotificationChannel[] }>("/api/notifications/channels");
+      return res.channels;
+    },
+    createNotificationChannel(input: NotificationChannelInput) {
+      return apiFetch<NotificationChannel>("/api/notifications/channels", {
+        method: "POST",
+        body: JSON.stringify(input),
+      });
+    },
+    updateNotificationChannel(id: number, patch: NotificationChannelPatch) {
+      return apiFetch<NotificationChannel>(`/api/notifications/channels/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      });
+    },
+    async deleteNotificationChannel(id: number) {
+      await apiFetch(`/api/notifications/channels/${id}`, { method: "DELETE" });
+    },
+    testNotificationChannel(input: NotificationTestInput) {
+      return apiFetch<NotificationTestResult>("/api/notifications/test", {
+        method: "POST",
+        body: JSON.stringify(input),
+      });
+    },
+    async fetchNotificationDeliveries(channelId: number) {
+      const res = await apiFetch<{ deliveries: NotificationDelivery[] }>(`/api/notifications/channels/${channelId}/deliveries`);
+      return res.deliveries;
     },
     getAuthStatus() {
       return apiFetch<AuthStatus>("/api/auth/status");

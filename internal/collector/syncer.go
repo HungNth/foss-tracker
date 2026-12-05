@@ -18,9 +18,10 @@ type inflightSync struct {
 
 // Syncer orchestrates single-flight scheduled and manual Sync Runs.
 type Syncer struct {
-	store  *store.Store
-	client *Client
-	now    func() time.Time
+	store     *store.Store
+	client    *Client
+	now       func() time.Time
+	onUpdates func([]domain.UpdateNotice)
 
 	mu       sync.Mutex
 	inflight *inflightSync
@@ -36,6 +37,13 @@ func NewSyncer(st *store.Store, client *Client) *Syncer {
 		now:     func() time.Time { return time.Now().UTC() },
 		resetCh: make(chan struct{}, 1),
 	}
+}
+
+// SetOnUpdates registers a callback invoked asynchronously after post-bootstrap Latest Updates change.
+func (s *Syncer) SetOnUpdates(fn func([]domain.UpdateNotice)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onUpdates = fn
 }
 
 // NotifyScheduleChanged wakes the periodic scheduler so updated intervals take effect immediately.
@@ -157,6 +165,7 @@ func (s *Syncer) executeFullSync(ctx context.Context, trigger string) (*domain.S
 	results := s.client.FetchRepos(ctx, targets)
 	checked := len(results)
 	errCount := 0
+	var newRepoIDs []int64
 	for _, res := range results {
 		repo := repoByID[res.Target.RepoID]
 		if res.Err != nil {
@@ -164,9 +173,14 @@ func (s *Syncer) executeFullSync(ctx context.Context, trigger string) (*domain.S
 			_ = s.store.MarkRepoError(repo.ID, res.Err.Error(), s.now())
 			continue
 		}
-		if err := s.persistFetchedRepo(repo, res.Repo, s.now()); err != nil {
+		isNew, err := s.persistFetchedRepo(repo, res.Repo, s.now())
+		if err != nil {
 			errCount++
 			_ = s.store.MarkRepoError(repo.ID, fmt.Sprintf("save snapshot: %v", err), s.now())
+			continue
+		}
+		if isNew {
+			newRepoIDs = append(newRepoIDs, repo.ID)
 		}
 	}
 
@@ -191,6 +205,7 @@ func (s *Syncer) executeFullSync(ctx context.Context, trigger string) (*domain.S
 	if err := s.store.FinishSyncRun(runID, status, checked, errCount, errMsg, finished); err != nil {
 		return nil, err
 	}
+	s.emitNewUpdates(newRepoIDs)
 	return s.store.LatestSyncRun()
 }
 
@@ -215,11 +230,47 @@ func (s *Syncer) RefreshRepo(ctx context.Context, repoID int64) (domain.TrackedR
 		_ = s.store.MarkRepoError(repo.ID, res.Err.Error(), s.now())
 		return s.store.GetTrackedRepo(repo.ID)
 	}
-	if err := s.persistFetchedRepo(repo, res.Repo, s.now()); err != nil {
+	isNew, err := s.persistFetchedRepo(repo, res.Repo, s.now())
+	if err != nil {
 		_ = s.store.MarkRepoError(repo.ID, err.Error(), s.now())
 		return s.store.GetTrackedRepo(repo.ID)
 	}
+	if isNew {
+		s.emitNewUpdates([]int64{repo.ID})
+	}
 	return s.store.GetTrackedRepo(repo.ID)
+}
+
+func (s *Syncer) emitNewUpdates(repoIDs []int64) {
+	if len(repoIDs) == 0 {
+		return
+	}
+	s.mu.Lock()
+	cb := s.onUpdates
+	s.mu.Unlock()
+	if cb == nil {
+		return
+	}
+	groups, _ := s.store.ListGroups()
+	groupNames := make(map[string]string, len(groups))
+	for _, g := range groups {
+		groupNames[g.ID] = g.Name
+	}
+	notices := make([]domain.UpdateNotice, 0, len(repoIDs))
+	for _, id := range repoIDs {
+		r, err := s.store.GetTrackedRepo(id)
+		if err != nil || r.Latest == nil {
+			continue
+		}
+		notices = append(notices, domain.UpdateNotice{
+			Repo:      r,
+			GroupName: groupNames[r.GroupID],
+			Update:    *r.Latest,
+		})
+	}
+	if len(notices) > 0 {
+		cb(notices)
+	}
 }
 
 // FetchRepoReadme resolves a Tracked Repo by ID or owner/name and fetches its README on demand without storing it.
@@ -231,7 +282,7 @@ func (s *Syncer) FetchRepoReadme(ctx context.Context, ref string, maxBytes int) 
 	return s.client.FetchRepoReadme(ctx, repo.FullName, maxBytes)
 }
 
-func (s *Syncer) persistFetchedRepo(repo domain.TrackedRepo, fetched *domain.FetchedRepo, fetchedAt time.Time) error {
+func (s *Syncer) persistFetchedRepo(repo domain.TrackedRepo, fetched *domain.FetchedRepo, fetchedAt time.Time) (bool, error) {
 	commit := fetched.DefaultCommit
 	if repo.BranchOverride != "" && fetched.BranchCommit != nil {
 		commit = fetched.BranchCommit

@@ -1,4 +1,14 @@
-import type { FeedResponse, FeedStats, Group, SortMode, Timeframe, TrackedRepo, UpdateKind } from "./types";
+import type {
+  FeedResponse,
+  FeedStats,
+  Group,
+  NotificationScopeMode,
+  Priority,
+  SortMode,
+  Timeframe,
+  TrackedRepo,
+  UpdateKind,
+} from "./types";
 
 export function formatRelativeTime(iso: string | undefined, now: Date = new Date()): string {
   if (!iso) return "—";
@@ -253,6 +263,34 @@ export function applyRepoUpdateToFeed(
     groups,
     repos: nextRepos,
   };
+}
+
+export function channelRuleMatchesRepo(
+  rule: {
+    scope_mode: NotificationScopeMode;
+    rule_groups: string[];
+    rule_priorities: Priority[];
+    rule_repo_ids: number[];
+  },
+  repo: Pick<TrackedRepo, "id" | "group" | "priority" | "archived" | "notifications_muted">
+): boolean {
+  if (repo.notifications_muted || repo.archived) {
+    return false;
+  }
+  if (rule.scope_mode === "all") {
+    return true;
+  }
+  if (rule.scope_mode !== "filtered") {
+    return false;
+  }
+  const explicit = rule.rule_repo_ids.includes(repo.id);
+  let groupPrio = false;
+  if (rule.rule_groups.length > 0 || rule.rule_priorities.length > 0) {
+    const groupOK = rule.rule_groups.length === 0 || rule.rule_groups.includes(repo.group);
+    const prioOK = rule.rule_priorities.length === 0 || rule.rule_priorities.includes(repo.priority);
+    groupPrio = groupOK && prioOK;
+  }
+  return groupPrio || explicit;
 }
 
 /** Remove a Tracked Repo by ID from FeedResponse and recompute stats & Group counts in place. */

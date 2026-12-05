@@ -17,6 +17,8 @@ import type {
   ExcludedRepo,
   FeedResponse,
   Group,
+  NotificationChannel,
+  NotificationDelivery,
   PatchRepoInput,
   RuntimeAdapter,
   Settings,
@@ -24,6 +26,7 @@ import type {
   TrackedRepo,
   Update,
 } from "./types";
+import { channelRuleMatchesRepo } from "./utils";
 
 function cloneFeed(feed: FeedResponse): FeedResponse {
   return JSON.parse(JSON.stringify(feed)) as FeedResponse;
@@ -79,12 +82,19 @@ function recomputeStats(feed: FeedResponse): FeedResponse {
 
 export function createTestAdapter(initial: FeedResponse = KNOWN_TOTALS_FEED): {
   adapter: RuntimeAdapter;
-  state: { feed: FeedResponse; syncCount: number };
+  state: {
+    feed: FeedResponse;
+    syncCount: number;
+    channels: NotificationChannel[];
+    deliveries: Record<number, NotificationDelivery[]>;
+  };
 } {
   const state = {
     feed: cloneFeed(initial),
     updates: JSON.parse(JSON.stringify(KNOWN_TOTALS_UPDATES)) as Record<number, Update[]>,
     excluded: [] as ExcludedRepo[],
+    channels: [] as NotificationChannel[],
+    deliveries: {} as Record<number, NotificationDelivery[]>,
     settings: {
       stars_enabled: true,
       stars_default_group: "stars",
@@ -95,6 +105,28 @@ export function createTestAdapter(initial: FeedResponse = KNOWN_TOTALS_FEED): {
     auth: { enabled: false, authenticated: true } as AuthStatus,
     syncCount: 0,
   };
+
+  function recomputeChannelCounts(ch: NotificationChannel): NotificationChannel {
+    const matched = state.feed.repos.filter((r) => channelRuleMatchesRepo(ch, r)).length;
+    const latest = (state.deliveries[ch.id] ?? [])[0];
+    return {
+      ...ch,
+      matched_repo_count: matched,
+      last_status: latest?.status ?? "",
+      last_sent_at: latest?.created_at,
+      last_error: latest?.error_message,
+    };
+  }
+
+  function refreshFeedNotifSummary() {
+    const enabled = state.channels.filter((c) => c.enabled);
+    const failing = enabled.filter((c) => recomputeChannelCounts(c).last_status === "failed").length;
+    state.feed.notifications_summary = {
+      total_channels: state.channels.length,
+      enabled_channels: enabled.length,
+      failing_channels: failing,
+    };
+  }
 
   const adapter: RuntimeAdapter = {
     kind: "web",
@@ -178,8 +210,26 @@ export function createTestAdapter(initial: FeedResponse = KNOWN_TOTALS_FEED): {
     async patchRepo(repoId, patch: PatchRepoInput) {
       const repo = state.feed.repos.find((r) => r.id === repoId);
       if (!repo) throw new Error("Not found");
-      Object.assign(repo, patch);
-      if (repo.origin === "starred") repo.origin = "custom+starred";
+      if (patch.notification_channel_ids) {
+        const pins = new Set(patch.notification_channel_ids);
+        state.channels = state.channels.map((ch) => ({
+          ...ch,
+          rule_repo_ids: pins.has(ch.id)
+            ? Array.from(new Set([...ch.rule_repo_ids, repoId]))
+            : ch.rule_repo_ids.filter((id) => id !== repoId),
+        }));
+      }
+      const { notification_channel_ids: _ignored, ...rest } = patch;
+      Object.assign(repo, rest);
+      const hasConfigField =
+        patch.group !== undefined ||
+        patch.priority !== undefined ||
+        patch.track_mode !== undefined ||
+        patch.include_prereleases !== undefined ||
+        patch.branch_override !== undefined ||
+        patch.update_cmd !== undefined ||
+        patch.note !== undefined;
+      if (hasConfigField && repo.origin === "starred") repo.origin = "custom+starred";
       return repo;
     },
     async deleteRepo(repoId) {
@@ -232,6 +282,115 @@ export function createTestAdapter(initial: FeedResponse = KNOWN_TOTALS_FEED): {
     },
     async logout() {
       state.auth = { ...state.auth, authenticated: false };
+    },
+    async fetchNotificationChannels() {
+      return state.channels.map(recomputeChannelCounts);
+    },
+    async createNotificationChannel(input) {
+      const nextId = Math.max(0, ...state.channels.map((c) => c.id)) + 1;
+      const token = input.config.bot_token ?? "";
+      const masked = token.startsWith("env:")
+        ? token
+        : token.length <= 8
+          ? "••••"
+          : `${token.slice(0, 4)}…${token.slice(-4)}`;
+      const created: NotificationChannel = {
+        id: nextId,
+        name: input.name,
+        provider: input.provider,
+        enabled: input.enabled ?? true,
+        config: {
+          bot_token_masked: masked,
+          has_bot_token: Boolean(token),
+          chat_id: input.config.chat_id,
+          message_thread_id: input.config.message_thread_id ?? null,
+          silent: input.config.silent,
+          disable_link_preview: input.config.disable_link_preview,
+        },
+        delivery_mode: input.delivery_mode,
+        scope_mode: input.scope_mode,
+        rule_groups: [...input.rule_groups],
+        rule_priorities: [...input.rule_priorities],
+        rule_repo_ids: [...input.rule_repo_ids],
+        matched_repo_count: 0,
+        created_at: FIXTURE_NOW.toISOString(),
+        updated_at: FIXTURE_NOW.toISOString(),
+      };
+      state.channels.push(created);
+      refreshFeedNotifSummary();
+      return recomputeChannelCounts(created);
+    },
+    async updateNotificationChannel(id, patch) {
+      const idx = state.channels.findIndex((c) => c.id === id);
+      if (idx === -1) throw new Error("Not found");
+      const cur = state.channels[idx];
+      const nextToken = patch.config?.bot_token;
+      const updated: NotificationChannel = {
+        ...cur,
+        name: patch.name ?? cur.name,
+        enabled: patch.enabled ?? cur.enabled,
+        delivery_mode: patch.delivery_mode ?? cur.delivery_mode,
+        scope_mode: patch.scope_mode ?? cur.scope_mode,
+        rule_groups: patch.rule_groups ? [...patch.rule_groups] : cur.rule_groups,
+        rule_priorities: patch.rule_priorities ? [...patch.rule_priorities] : cur.rule_priorities,
+        rule_repo_ids: patch.rule_repo_ids ? [...patch.rule_repo_ids] : cur.rule_repo_ids,
+        config: patch.config
+          ? {
+              ...cur.config,
+              bot_token_masked: nextToken ? `${nextToken.slice(0, 4)}…${nextToken.slice(-4)}` : cur.config.bot_token_masked,
+              has_bot_token: nextToken ? true : cur.config.has_bot_token,
+              chat_id: patch.config.chat_id,
+              message_thread_id: patch.config.message_thread_id ?? null,
+              silent: patch.config.silent,
+              disable_link_preview: patch.config.disable_link_preview,
+            }
+          : cur.config,
+        updated_at: FIXTURE_NOW.toISOString(),
+      };
+      state.channels[idx] = updated;
+      refreshFeedNotifSummary();
+      return recomputeChannelCounts(updated);
+    },
+    async deleteNotificationChannel(id) {
+      state.channels = state.channels.filter((c) => c.id !== id);
+      delete state.deliveries[id];
+      refreshFeedNotifSummary();
+    },
+    async testNotificationChannel(input) {
+      if (input.config?.chat_id === "invalid-chat") {
+        if (input.channel_id) {
+          state.deliveries[input.channel_id] = [
+            {
+              id: Date.now(),
+              channel_id: input.channel_id,
+              delivery_kind: "test",
+              status: "failed",
+              error_message: "Telegram API 400: chat not found",
+              created_at: FIXTURE_NOW.toISOString(),
+            },
+            ...(state.deliveries[input.channel_id] ?? []),
+          ];
+          refreshFeedNotifSummary();
+        }
+        return { ok: false, error: "Telegram API 400: chat not found" };
+      }
+      if (input.channel_id) {
+        state.deliveries[input.channel_id] = [
+          {
+            id: Date.now(),
+            channel_id: input.channel_id,
+            delivery_kind: "test",
+            status: "sent",
+            created_at: FIXTURE_NOW.toISOString(),
+          },
+          ...(state.deliveries[input.channel_id] ?? []),
+        ];
+        refreshFeedNotifSummary();
+      }
+      return { ok: true, message: "Test notification sent" };
+    },
+    async fetchNotificationDeliveries(channelId) {
+      return state.deliveries[channelId] ?? [];
     },
   };
 
@@ -1253,5 +1412,208 @@ describe("BrandLogo & Collapsible DetailDrawer Update History", () => {
       "href",
       "https://github.com/owner/stale-cli/tags"
     );
+  });
+});
+
+describe("Notifications Workspace (List and detail) & Header Indicator", () => {
+  it("shows calm Header button when healthy, shows red failure dot when failing, and supports multi-channel CRUD, pre-save Send test, rule matching, and deliveries", async () => {
+    const user = userEvent.setup();
+    const { adapter, state } = createTestAdapter();
+    state.channels.push({
+      id: 1,
+      name: "Broken Channel",
+      provider: "telegram",
+      enabled: true,
+      config: {
+        bot_token_masked: "1111…9999",
+        has_bot_token: true,
+        chat_id: "12345",
+        silent: false,
+        disable_link_preview: true,
+      },
+      delivery_mode: "instant",
+      scope_mode: "all",
+      rule_groups: [],
+      rule_priorities: [],
+      rule_repo_ids: [],
+      matched_repo_count: 9,
+      last_status: "failed",
+      last_error: "Telegram API 401: Unauthorized",
+      created_at: FIXTURE_NOW.toISOString(),
+      updated_at: FIXTURE_NOW.toISOString(),
+    });
+    state.deliveries[1] = [
+      {
+        id: 1,
+        channel_id: 1,
+        repo_full_name: "Devolutions/UniGetUI",
+        update_kind: "release",
+        update_label: "v2026.3.6",
+        delivery_kind: "instant",
+        status: "failed",
+        error_message: "Telegram API 401: Unauthorized",
+        created_at: FIXTURE_NOW.toISOString(),
+      },
+    ];
+    state.feed.notifications_summary = { total_channels: 1, enabled_channels: 1, failing_channels: 1 };
+
+    const testSpy = vi.spyOn(adapter, "testNotificationChannel");
+
+    render(<App adapter={adapter} now={FIXTURE_NOW} />);
+
+    // 1. Header Notifications button shows failure dot because failing_channels > 0
+    const headerBtn = await screen.findByRole("button", { name: "Notifications" });
+    expect(screen.getByTestId("notifications-failure-dot")).toBeInTheDocument();
+
+    // 2. Open Notifications modal -> see saved channel and its failed delivery log
+    await user.click(headerBtn);
+    const dialog = await screen.findByRole("dialog", { name: "Notifications" });
+    expect(within(dialog).getByText("Telegram API 401: Unauthorized")).toBeInTheDocument();
+
+    // 3. Create a second Telegram channel targeting a Forum Topic and run pre-save Send test (first failing chat_id, then valid)
+    await user.click(within(dialog).getByRole("button", { name: "Add channel" }));
+    await user.type(within(dialog).getByLabelText("Channel Name"), "AI Forum Topic");
+    await user.type(within(dialog).getByLabelText(/Bot Token/i), "99998888:TEST_SECRET_ABC");
+    const chatInput = within(dialog).getByLabelText(/Chat ID/i);
+    await user.type(chatInput, "invalid-chat");
+    await user.type(within(dialog).getByLabelText(/Topic \/ Thread ID/i), "42");
+
+    // Pre-save Send test with invalid chat returns specific error before saving
+    await user.click(within(dialog).getByRole("button", { name: "Send test" }));
+    expect(await within(dialog).findByText("Telegram API 400: chat not found")).toBeInTheDocument();
+    expect(testSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        channel_id: undefined,
+        name: "AI Forum Topic",
+        provider: "telegram",
+      })
+    );
+
+    // Fix chat_id, toggle P1 rule, watch live match count update, test again, then create
+    await user.clear(chatInput);
+    await user.type(chatInput, "-100999888777");
+    await user.click(within(dialog).getByRole("button", { name: "P1" }));
+    expect(within(dialog).getByText(/Matches 3 repos/i)).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: "Send test" }));
+    expect(await within(dialog).findByText("Test notification sent")).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: "Create channel" }));
+    expect(await within(dialog).findByText("Channel created")).toBeInTheDocument();
+    expect(state.channels).toHaveLength(2);
+
+    // 3b. Edit saved channel Chat ID and run Send test -> unsaved edit stays intact in the form
+    const savedChatInput = within(dialog).getByLabelText(/Chat ID/i) as HTMLInputElement;
+    await user.clear(savedChatInput);
+    await user.type(savedChatInput, "-100111222333");
+    await user.click(within(dialog).getByRole("button", { name: "Send test" }));
+    expect(await within(dialog).findByText("Test notification sent")).toBeInTheDocument();
+    expect(savedChatInput.value).toBe("-100111222333");
+
+    // 4. Delete the broken channel -> Header failure dot disappears
+    await user.click(within(dialog).getByText("Broken Channel"));
+    await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await user.click(within(dialog).getByRole("button", { name: "Confirm delete" }));
+    expect(await within(dialog).findByText("Channel deleted")).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Notifications" })).not.toBeInTheDocument());
+    expect(screen.queryByTestId("notifications-failure-dot")).not.toBeInTheDocument();
+  });
+
+  it("DetailDrawer shows Configure notifications CTA when no channels exist, displays matched chips, and saves mute & channel pins", async () => {
+    const user = userEvent.setup();
+    const { adapter, state } = createTestAdapter();
+    const patchSpy = vi.spyOn(adapter, "patchRepo");
+
+    // 1. No channels configured -> CTA opens Notifications workspace directly
+    const { unmount } = render(<App adapter={adapter} now={FIXTURE_NOW} />);
+    await user.click(within(await screen.findByTestId("repo-card-1")).getByRole("button", { name: "Details" }));
+    let drawer = await screen.findByRole("dialog", { name: "Devolutions/UniGetUI details" });
+    await user.click(within(drawer).getByRole("button", { name: "Configure notifications" }));
+    expect(await screen.findByRole("dialog", { name: "Notifications" })).toBeInTheDocument();
+    unmount();
+
+    // 2. With channels configured -> matched chips, pin toggle, Mute notifications & reset on repo switch
+    state.channels.push(
+      {
+        id: 1,
+        name: "P1 Alerts",
+        provider: "telegram",
+        enabled: true,
+        config: {
+          bot_token_masked: "1111…2222",
+          has_bot_token: true,
+          chat_id: "11111",
+          silent: false,
+          disable_link_preview: true,
+        },
+        delivery_mode: "instant",
+        scope_mode: "filtered",
+        rule_groups: [],
+        rule_priorities: [1],
+        rule_repo_ids: [],
+        matched_repo_count: 3,
+        created_at: FIXTURE_NOW.toISOString(),
+        updated_at: FIXTURE_NOW.toISOString(),
+      },
+      {
+        id: 2,
+        name: "AI Topic",
+        provider: "telegram",
+        enabled: true,
+        config: {
+          bot_token_masked: "3333…4444",
+          has_bot_token: true,
+          chat_id: "-100222",
+          message_thread_id: 9,
+          silent: false,
+          disable_link_preview: true,
+        },
+        delivery_mode: "instant",
+        scope_mode: "filtered",
+        rule_groups: ["ai"],
+        rule_priorities: [],
+        rule_repo_ids: [],
+        matched_repo_count: 2,
+        created_at: FIXTURE_NOW.toISOString(),
+        updated_at: FIXTURE_NOW.toISOString(),
+      }
+    );
+
+    render(<App adapter={adapter} now={FIXTURE_NOW} />);
+    await user.click(within(await screen.findByTestId("repo-card-1")).getByRole("button", { name: "Details" }));
+    drawer = await screen.findByRole("dialog", { name: "Devolutions/UniGetUI details" });
+
+    // Repo 1 is P1 core -> matches "P1 Alerts", does not match "AI Topic"
+    const matchedArea = within(drawer).getByLabelText("Matched notification channels");
+    expect(within(matchedArea).getByText("P1 Alerts")).toBeInTheDocument();
+    expect(within(matchedArea).queryByText("AI Topic")).not.toBeInTheDocument();
+
+    // Pin "AI Topic" -> appears in matched preview & persists via Save changes
+    await user.click(within(drawer).getByRole("button", { name: "+ AI Topic" }));
+    expect(within(matchedArea).getByText("AI Topic")).toBeInTheDocument();
+
+    // Toggle Mute notifications -> matched preview turns to Muted
+    const muteCheckbox = within(drawer).getByLabelText("Mute notifications");
+    await user.click(muteCheckbox);
+    expect(within(matchedArea).getByText("Muted")).toBeInTheDocument();
+
+    await user.click(within(drawer).getByRole("button", { name: "Save changes" }));
+    expect(patchSpy).toHaveBeenCalledWith(
+      1,
+      expect.objectContaining({
+        notifications_muted: true,
+        notification_channel_ids: [2],
+      })
+    );
+
+    // Switch to repo 5 (not muted, ai P2) -> drawer notification controls reset cleanly to repo 5 state
+    await user.click(within(drawer).getByRole("button", { name: "Close drawer" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Devolutions/UniGetUI details" })).not.toBeInTheDocument());
+    await user.click(within(screen.getByTestId("repo-card-5")).getByRole("button", { name: "Details" }));
+    drawer = await screen.findByRole("dialog", { name: "owner/commit-agent details" });
+    expect(within(drawer).getByLabelText("Mute notifications")).not.toBeChecked();
+    expect(within(within(drawer).getByLabelText("Matched notification channels")).getByText("AI Topic")).toBeInTheDocument();
   });
 });

@@ -16,13 +16,22 @@ import (
 
 // RepoPatchInput represents partial inline edits on a Tracked Repo.
 type RepoPatchInput struct {
-	GroupID            *string           `json:"group"`
-	Priority           *domain.Priority  `json:"priority"`
-	TrackMode          *domain.TrackMode `json:"track_mode"`
-	IncludePrereleases *bool             `json:"include_prereleases"`
-	BranchOverride     *string           `json:"branch_override"`
-	UpdateCmd          *string           `json:"update_cmd"`
-	Note               *string           `json:"note"`
+	GroupID                *string           `json:"group"`
+	Priority               *domain.Priority  `json:"priority"`
+	TrackMode              *domain.TrackMode `json:"track_mode"`
+	IncludePrereleases     *bool             `json:"include_prereleases"`
+	BranchOverride         *string           `json:"branch_override"`
+	UpdateCmd              *string           `json:"update_cmd"`
+	Note                   *string           `json:"note"`
+	NotificationsMuted     *bool             `json:"notifications_muted"`
+	NotificationChannelIDs *[]int64          `json:"notification_channel_ids"`
+}
+
+// HasConfigFields reports whether the patch alters config.yaml-synced Tracked Repo fields.
+func (p RepoPatchInput) HasConfigFields() bool {
+	return p.GroupID != nil || p.Priority != nil || p.TrackMode != nil ||
+		p.IncludePrereleases != nil || p.BranchOverride != nil ||
+		p.UpdateCmd != nil || p.Note != nil
 }
 
 // CreateGroup creates a new Group; returns ErrConflict if ID already exists.
@@ -140,20 +149,29 @@ func (s *Store) DeleteGroup(id string, reassignTo string) error {
 	if _, err := tx.Exec(`DELETE FROM groups WHERE id = ?`, id); err != nil {
 		return err
 	}
+	if err := removeGroupFromNotificationRulesTx(tx, id); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
-// PatchRepo edits user-controlled fields on a Tracked Repo and upgrades starred -> custom+starred.
+// PatchRepo edits user-controlled fields on a Tracked Repo and optionally updates notification mute/pins atomically.
 func (s *Store) PatchRepo(id int64, patch RepoPatchInput) (domain.TrackedRepo, error) {
 	cur, err := s.GetTrackedRepo(id)
 	if err != nil {
 		return domain.TrackedRepo{}, err
 	}
 
+	tx, err := s.db.Begin()
+	if err != nil {
+		return domain.TrackedRepo{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
 	if patch.GroupID != nil {
 		gid := strings.TrimSpace(*patch.GroupID)
 		var gExists int
-		if err := s.db.QueryRow(`SELECT COUNT(*) FROM groups WHERE id = ?`, gid).Scan(&gExists); err != nil {
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM groups WHERE id = ?`, gid).Scan(&gExists); err != nil {
 			return domain.TrackedRepo{}, err
 		}
 		if gExists == 0 {
@@ -187,38 +205,54 @@ func (s *Store) PatchRepo(id int64, patch RepoPatchInput) (domain.TrackedRepo, e
 	if patch.Note != nil {
 		cur.Note = strings.TrimSpace(*patch.Note)
 	}
+	if patch.NotificationsMuted != nil {
+		cur.NotificationsMuted = *patch.NotificationsMuted
+	}
 
 	newOrigin := cur.Origin
-	if newOrigin == domain.OriginStarred {
+	if patch.HasConfigFields() && newOrigin == domain.OriginStarred {
 		newOrigin = domain.OriginCustomStarred
 	}
 
-	if _, err := s.db.Exec(`
+	if _, err := tx.Exec(`
 		UPDATE tracked_repos
 		SET group_id = ?, priority = ?, origin = ?, track_mode = ?,
-			include_prereleases = ?, branch_override = ?, update_cmd = ?, note = ?
+			include_prereleases = ?, branch_override = ?, update_cmd = ?, note = ?, notifications_muted = ?
 		WHERE id = ?
 	`, cur.GroupID, int(cur.Priority), string(newOrigin), string(cur.TrackMode),
-		boolToInt(cur.IncludePrereleases), cur.BranchOverride, cur.UpdateCmd, cur.Note, id); err != nil {
+		boolToInt(cur.IncludePrereleases), cur.BranchOverride, cur.UpdateCmd, cur.Note,
+		boolToInt(cur.NotificationsMuted), id); err != nil {
+		return domain.TrackedRepo{}, err
+	}
+
+	if patch.NotificationChannelIDs != nil {
+		if err := setRepoChannelPinsTx(tx, id, *patch.NotificationChannelIDs, time.Now().UTC()); err != nil {
+			return domain.TrackedRepo{}, err
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
 		return domain.TrackedRepo{}, err
 	}
 	return s.GetTrackedRepo(id)
 }
 
-// DeleteRepo removes a Tracked Repo by ID.
+// DeleteRepo removes a Tracked Repo by ID and strips its pins from notification rules.
 func (s *Store) DeleteRepo(id int64) error {
-	res, err := s.db.Exec(`DELETE FROM tracked_repos WHERE id = ?`, id)
+	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
-	n, err := res.RowsAffected()
+	defer func() { _ = tx.Rollback() }()
+
+	n, err := deleteTrackedRepoTx(tx, id)
 	if err != nil {
 		return err
 	}
 	if n == 0 {
 		return ErrNotFound
 	}
-	return nil
+	return tx.Commit()
 }
 
 func isValidRepoSlug(s string) bool {
@@ -379,6 +413,9 @@ func (s *Store) ImportConfigYAML(raw []byte, now time.Time) error {
 		if _, err := tx.Exec(`DELETE FROM groups WHERE id = ?`, omittedID); err != nil {
 			return err
 		}
+		if err := removeGroupFromNotificationRulesTx(tx, omittedID); err != nil {
+			return err
+		}
 	}
 
 	// 2. Reconcile Settings.
@@ -427,7 +464,7 @@ func (s *Store) ImportConfigYAML(raw []byte, now time.Time) error {
 			err := tx.QueryRow(`SELECT id, origin FROM tracked_repos WHERE full_name = ? COLLATE NOCASE`, ex).Scan(&tid, &tOrigin)
 			if err == nil {
 				if tOrigin == string(domain.OriginStarred) {
-					if _, err := tx.Exec(`DELETE FROM tracked_repos WHERE id = ?`, tid); err != nil {
+					if _, err := deleteTrackedRepoTx(tx, tid); err != nil {
 						return err
 					}
 				} else if tOrigin == string(domain.OriginCustomStarred) {
@@ -527,7 +564,7 @@ func (s *Store) ImportConfigYAML(raw []byte, now time.Time) error {
 	for _, cr := range toReconcile {
 		switch domain.RepoOrigin(cr.origin) {
 		case domain.OriginCustom:
-			if _, err := tx.Exec(`DELETE FROM tracked_repos WHERE id = ?`, cr.id); err != nil {
+			if _, err := deleteTrackedRepoTx(tx, cr.id); err != nil {
 				return err
 			}
 		case domain.OriginCustomStarred:

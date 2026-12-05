@@ -63,3 +63,17 @@ _Avoid_: New (as a domain state), dirty, pending
 **Sync Run**:
 A scheduled or manually triggered pass that reconciles GitHub Stars and fetches fresh repository metadata and Updates from GitHub.
 _Avoid_: Crawl, scrape, poll, build
+
+### Notifications
+
+**Notification Channel**:
+A configured external delivery destination for a specific provider (such as a Telegram bot targeting a private chat, group, forum topic, or channel), of which multiple instances can coexist independently.
+_Avoid_: Service, bot, integration, target
+
+**Notification Rule**:
+The routing criteria attached to a Notification Channel—matching by Group, Priority, explicit Tracked Repos, or all Tracked Repos—that determine which repository Updates trigger alerts on that channel, subject to per-repo muting.
+_Avoid_: Filter, subscription, alert policy
+
+**Notification Delivery**:
+A recorded attempt to dispatch one or more Update alerts to a Notification Channel, capturing delivery status, timestamp, and any failure details for deduplication and health visibility.
+_Avoid_: Notification log, message job, push event

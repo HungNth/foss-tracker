@@ -312,7 +312,7 @@ func (s *Store) BulkUpdateRepos(req domain.BulkUpdateRequest, now time.Time) (do
 			`, fullName, reason, formatTime(now)); err != nil {
 				return domain.BulkUpdateResponse{}, err
 			}
-			if _, err := tx.Exec(`DELETE FROM tracked_repos WHERE id = ?`, id); err != nil {
+			if _, err := deleteTrackedRepoTx(tx, id); err != nil {
 				return domain.BulkUpdateResponse{}, err
 			}
 			resp.Updated = append(resp.Updated, fullName)

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, Ban, Check, ChevronDown, Clock, ExternalLink, RefreshCw, Trash2, X } from "lucide-react";
+import { AlertTriangle, Ban, Bell, BellOff, Check, ChevronDown, Clock, ExternalLink, RefreshCw, Trash2, X } from "lucide-react";
 import { renderSafeMarkdown } from "../markdown";
-import type { Group, Priority, RuntimeAdapter, TrackMode, TrackedRepo, Update } from "../types";
-import { formatLocalDateTime, formatRelativeTime, safeHttpsUrl } from "../utils";
+import type { Group, NotificationChannel, Priority, RuntimeAdapter, TrackMode, TrackedRepo, Update } from "../types";
+import { channelRuleMatchesRepo, formatLocalDateTime, formatRelativeTime, safeHttpsUrl } from "../utils";
 import { ConfirmDeleteRepoModal } from "./ConfirmDeleteRepoModal";
 import { useBackdropDismiss } from "./useBackdropDismiss";
 import { useBodyScrollLock } from "./useBodyScrollLock";
@@ -33,14 +33,29 @@ interface DetailDrawerProps {
   open: boolean;
   repo: TrackedRepo | null;
   groups: Group[];
+  notificationChannels: NotificationChannel[];
   adapter: RuntimeAdapter;
   now?: Date;
   onClose: () => void;
   onRepoUpdated: (updated: TrackedRepo) => void;
   onRepoRemoved: (repoId: number) => void;
+  onOpenNotifications: () => void;
+  onChannelsChanged: () => Promise<void>;
 }
 
-export function DetailDrawer({ open, repo, groups, adapter, now, onClose, onRepoUpdated, onRepoRemoved }: DetailDrawerProps) {
+export function DetailDrawer({
+  open,
+  repo,
+  groups,
+  notificationChannels,
+  adapter,
+  now,
+  onClose,
+  onRepoUpdated,
+  onRepoRemoved,
+  onOpenNotifications,
+  onChannelsChanged,
+}: DetailDrawerProps) {
   const lastRepoRef = useRef<TrackedRepo | null>(repo);
   if (repo) {
     lastRepoRef.current = repo;
@@ -62,6 +77,9 @@ export function DetailDrawer({ open, repo, groups, adapter, now, onClose, onRepo
   const [branchOverride, setBranchOverride] = useState(displayRepo?.branch_override ?? "");
   const [updateCmd, setUpdateCmd] = useState(displayRepo?.update_cmd ?? "");
   const [note, setNote] = useState(displayRepo?.note ?? "");
+  const [notificationsMuted, setNotificationsMuted] = useState(displayRepo?.notifications_muted ?? false);
+  const [pinnedChannelIds, setPinnedChannelIds] = useState<number[]>([]);
+  const pinsDirtyRef = useRef(false);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
@@ -105,6 +123,7 @@ export function DetailDrawer({ open, repo, groups, adapter, now, onClose, onRepo
     setConfirmDeleteOpen(false);
     setDeleteError(null);
     setExpandedUpdates({});
+    pinsDirtyRef.current = false;
   }, [clearSaved, open, activeRepoId]);
 
   useEffect(() => {
@@ -116,7 +135,14 @@ export function DetailDrawer({ open, repo, groups, adapter, now, onClose, onRepo
     setBranchOverride(displayRepo.branch_override ?? "");
     setUpdateCmd(displayRepo.update_cmd ?? "");
     setNote(displayRepo.note ?? "");
+    setNotificationsMuted(displayRepo.notifications_muted ?? false);
   }, [open, displayRepo]);
+
+  useEffect(() => {
+    if (!open || !displayRepo || pinsDirtyRef.current) return;
+    const repoId = displayRepo.id;
+    setPinnedChannelIds(notificationChannels.filter((c) => c.rule_repo_ids.includes(repoId)).map((c) => c.id));
+  }, [open, displayRepo, notificationChannels]);
 
   useEffect(() => {
     if (!open || !activeRepoId) return;
@@ -167,9 +193,15 @@ export function DetailDrawer({ open, repo, groups, adapter, now, onClose, onRepo
         branch_override: branchOverride,
         update_cmd: updateCmd,
         note,
+        notifications_muted: notificationsMuted,
+        ...(notificationChannels.length > 0 ? { notification_channel_ids: pinnedChannelIds } : {}),
       });
       if (!isCurrentMounted(targetRepoId)) return;
+      pinsDirtyRef.current = false;
       onRepoUpdated(updated);
+      if (notificationChannels.length > 0) {
+        void onChannelsChanged();
+      }
       setSaved(true);
       savedTimerRef.current = setTimeout(() => {
         savedTimerRef.current = null;
@@ -515,6 +547,116 @@ export function DetailDrawer({ open, repo, groups, adapter, now, onClose, onRepo
                 className="rounded-lg border border-line bg-card px-2 py-1.5 text-[13px] text-ink"
               />
             </label>
+
+            {/* Notifications routing & mute */}
+            <div className="space-y-2 border-t border-line pt-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-ink-2">
+                  <Bell size={13} />
+                  <span>Notifications</span>
+                </span>
+                {notificationChannels.length === 0 ? (
+                  <button
+                    type="button"
+                    onClick={onOpenNotifications}
+                    className="text-[12px] font-medium text-accent hover:underline"
+                  >
+                    Configure notifications
+                  </button>
+                ) : (
+                  <label className="inline-flex items-center gap-1.5 text-[12px] text-ink-2">
+                    <input
+                      type="checkbox"
+                      checked={notificationsMuted}
+                      onChange={(e) => {
+                        clearSaved();
+                        setNotificationsMuted(e.target.checked);
+                      }}
+                    />
+                    <span>Mute notifications</span>
+                  </label>
+                )}
+              </div>
+
+              {notificationChannels.length === 0 ? (
+                <p className="text-[12px] text-muted">No notification channels configured yet.</p>
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-center gap-1.5" aria-label="Matched notification channels">
+                    {notificationsMuted ? (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-line bg-soft px-2 py-0.5 text-[11px] text-muted">
+                        <BellOff size={11} />
+                        <span>Muted</span>
+                      </span>
+                    ) : (
+                      (() => {
+                        const matched = notificationChannels.filter((ch) => {
+                          if (!ch.enabled) return false;
+                          const nextPins = pinnedChannelIds.includes(ch.id) ? [displayRepo.id] : [];
+                          return channelRuleMatchesRepo(
+                            {
+                              scope_mode: ch.scope_mode,
+                              rule_groups: ch.rule_groups,
+                              rule_priorities: ch.rule_priorities,
+                              rule_repo_ids: nextPins,
+                            },
+                            {
+                              id: displayRepo.id,
+                              group: groupId,
+                              priority,
+                              archived: displayRepo.archived,
+                              notifications_muted: notificationsMuted,
+                            }
+                          );
+                        });
+                        if (matched.length === 0) {
+                          return <span className="text-[12px] text-muted">No channels match</span>;
+                        }
+                        return matched.map((ch) => (
+                          <span
+                            key={ch.id}
+                            className="inline-flex items-center gap-1 rounded-full border border-accent/30 bg-accent/[.08] px-2 py-0.5 text-[11px] font-medium text-ink"
+                          >
+                            {ch.name}
+                          </span>
+                        ));
+                      })()
+                    )}
+                  </div>
+
+                  <div className="space-y-1">
+                    <span className="text-[11px] text-muted">Pin to channels</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {notificationChannels.map((ch) => {
+                        const pinned = pinnedChannelIds.includes(ch.id);
+                        return (
+                          <button
+                            key={ch.id}
+                            type="button"
+                            aria-pressed={pinned}
+                            disabled={notificationsMuted}
+                            onClick={() => {
+                              clearSaved();
+                              pinsDirtyRef.current = true;
+                              setPinnedChannelIds((prev) =>
+                                prev.includes(ch.id) ? prev.filter((id) => id !== ch.id) : [...prev, ch.id]
+                              );
+                            }}
+                            className={`rounded-md border px-2 py-0.5 text-[11px] transition-all duration-150 ease-out disabled:opacity-45 ${
+                              pinned
+                                ? "border-accent/50 bg-accent/15 font-medium text-ink"
+                                : "border-line bg-card text-muted hover:border-line-strong hover:text-ink"
+                            }`}
+                          >
+                            {pinned ? `✓ ${ch.name}` : `+ ${ch.name}`}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
 
             <div className="flex justify-end">
               <button

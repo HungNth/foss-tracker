@@ -1,5 +1,5 @@
-import { Bookmark, ExternalLink, LayoutGrid, List, LogOut, Moon, RefreshCw, Settings as SettingsIcon, Sun, Monitor } from "lucide-react";
-import type { SyncRun, ThemeMode, ViewMode } from "../types";
+import { Bell, Bookmark, ExternalLink, LayoutGrid, List, LogOut, Moon, RefreshCw, Settings as SettingsIcon, Sun, Monitor } from "lucide-react";
+import type { NotificationsSummary, SyncRun, ThemeMode, ViewMode } from "../types";
 import { formatLocalDateTime, formatRelativeTime } from "../utils";
 import { BrandLogo } from "./BrandLogo";
 
@@ -12,9 +12,11 @@ interface HeaderProps {
   now?: Date;
   authEnabled?: boolean;
   isExtension: boolean;
+  notificationsSummary?: NotificationsSummary;
   onSync: () => void;
   onViewModeChange: (mode: ViewMode) => void;
   onThemeChange: (theme: ThemeMode) => void;
+  onOpenNotifications: () => void;
   onOpenSettings: () => void;
   onLogout?: () => void;
   onOpenNewTab?: () => void;
@@ -30,9 +32,11 @@ export function Header({
   now,
   authEnabled,
   isExtension,
+  notificationsSummary,
   onSync,
   onViewModeChange,
   onThemeChange,
+  onOpenNotifications,
   onOpenSettings,
   onLogout,
   onOpenNewTab,
@@ -152,6 +156,30 @@ export function Header({
             </button>
           ))}
         </div>
+
+        <button
+          type="button"
+          onClick={onOpenNotifications}
+          title={
+            (notificationsSummary?.failing_channels ?? 0) > 0
+              ? `Notifications (${notificationsSummary?.failing_channels} channel failing)`
+              : "Notifications"
+          }
+          aria-label="Notifications"
+          className="relative inline-flex items-center gap-1.5 rounded-lg border border-line bg-card px-2.5 py-1.5 text-[13px] font-medium text-ink-2 transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft hover:text-ink active:scale-[0.98]"
+        >
+          <span className="relative inline-flex">
+            <Bell size={15} strokeWidth={1.3} />
+            {(notificationsSummary?.failing_channels ?? 0) > 0 && (
+              <span
+                data-testid="notifications-failure-dot"
+                aria-label="Notification delivery failing"
+                className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-down ring-2 ring-card"
+              />
+            )}
+          </span>
+          <span className="hidden sm:inline">Notifications</span>
+        </button>
 
         <button
           type="button"
