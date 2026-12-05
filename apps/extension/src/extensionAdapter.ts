@@ -1,17 +1,19 @@
-import type {
-  AuthStatus,
-  BulkSeenInput,
-  CreateRepoInput,
-  ExcludedRepo,
-  ExtensionConnectionSettings,
-  FeedResponse,
-  Group,
-  PatchRepoInput,
-  RuntimeAdapter,
-  Settings,
-  SyncRun,
-  TrackedRepo,
-  Update,
+import {
+  applyRepoUpdateToFeed,
+  removeRepoFromFeed,
+  type AuthStatus,
+  type BulkSeenInput,
+  type CreateRepoInput,
+  type ExcludedRepo,
+  type ExtensionConnectionSettings,
+  type FeedResponse,
+  type Group,
+  type PatchRepoInput,
+  type RuntimeAdapter,
+  type Settings,
+  type SyncRun,
+  type TrackedRepo,
+  type Update,
 } from "@foss-tracker/ui";
 import { ensureRefreshAlarm, refreshCachedFeed } from "./background";
 import {
@@ -67,6 +69,17 @@ export function createExtensionAdapter(deps: ExtensionAdapterDeps = {}): Runtime
     return (await resp.text()) as unknown as T;
   }
 
+  async function syncCachedFeed(mutator: (feed: FeedResponse) => FeedResponse): Promise<void> {
+    try {
+      const snap = await readLocalSnapshot(storage);
+      if (snap.cached_feed) {
+        await writeLocalSnapshot(storage, { cached_feed: mutator(snap.cached_feed) });
+      }
+    } catch {
+      // Non-blocking: cached snapshot will reconcile on next background alarm
+    }
+  }
+
   async function withOptimisticFeedUpdate<T>(
     mutator: (feed: FeedResponse) => FeedResponse,
     action: () => Promise<T>
@@ -117,32 +130,45 @@ export function createExtensionAdapter(deps: ExtensionAdapterDeps = {}): Runtime
     triggerSync() {
       return request<SyncRun>("/api/sync", { method: "POST" });
     },
-    refreshRepo(repoId) {
-      return request<TrackedRepo>(`/api/repos/${repoId}/refresh`, { method: "POST" });
+    async refreshRepo(repoId) {
+      const updated = await request<TrackedRepo>(`/api/repos/${repoId}/refresh`, { method: "POST" });
+      await syncCachedFeed((feed) => applyRepoUpdateToFeed(feed, updated, false));
+      return updated;
     },
     markSeen(repoId) {
       return withOptimisticFeedUpdate(
-        (feed) => ({
-          ...feed,
-          repos: feed.repos.map((r) =>
-            r.id === repoId ? { ...r, unread: false, seen_label: r.latest?.label ?? r.seen_label } : r
-          ),
-        }),
+        (feed) => {
+          const target = feed.repos.find((r) => r.id === repoId);
+          return target
+            ? applyRepoUpdateToFeed(
+                feed,
+                { ...target, unread: false, seen_label: target.latest?.label ?? target.seen_label },
+                false
+              )
+            : feed;
+        },
         () => request<TrackedRepo>(`/api/repos/${repoId}/seen`, { method: "POST" })
       );
     },
     async bulkMarkSeen(input: BulkSeenInput) {
       return withOptimisticFeedUpdate(
-        (feed) => ({
-          ...feed,
-          repos: feed.repos.map((r) => {
+        (feed) => {
+          let nextFeed = feed;
+          for (const r of feed.repos) {
             const match =
               input.all ||
               (input.group && r.group === input.group) ||
               (input.repo_ids && input.repo_ids.includes(r.id));
-            return match ? { ...r, unread: false, seen_label: r.latest?.label ?? r.seen_label } : r;
-          }),
-        }),
+            if (match && r.unread) {
+              nextFeed = applyRepoUpdateToFeed(
+                nextFeed,
+                { ...r, unread: false, seen_label: r.latest?.label ?? r.seen_label },
+                false
+              );
+            }
+          }
+          return nextFeed;
+        },
         async () => {
           const res = await request<{ marked_count: number }>("/api/seen/bulk", {
             method: "POST",
@@ -155,17 +181,24 @@ export function createExtensionAdapter(deps: ExtensionAdapterDeps = {}): Runtime
     createRepo(input: CreateRepoInput) {
       return request<TrackedRepo>("/api/repos", { method: "POST", body: JSON.stringify(input) });
     },
-    patchRepo(repoId: number, patch: PatchRepoInput) {
-      return request<TrackedRepo>(`/api/repos/${repoId}`, { method: "PATCH", body: JSON.stringify(patch) });
+    async patchRepo(repoId: number, patch: PatchRepoInput) {
+      const updated = await request<TrackedRepo>(`/api/repos/${repoId}`, {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      });
+      await syncCachedFeed((feed) => applyRepoUpdateToFeed(feed, updated, false));
+      return updated;
     },
     async deleteRepo(repoId: number) {
       await request(`/api/repos/${repoId}`, { method: "DELETE" });
+      await syncCachedFeed((feed) => removeRepoFromFeed(feed, repoId, false));
     },
     async excludeRepo(repoId: number, reason?: string) {
       await request(`/api/repos/${repoId}/exclude`, {
         method: "POST",
         body: JSON.stringify({ reason: reason ?? "" }),
       });
+      await syncCachedFeed((feed) => removeRepoFromFeed(feed, repoId, false));
     },
     async fetchExcluded() {
       const res = await request<{ excluded: ExcludedRepo[] }>("/api/excluded");

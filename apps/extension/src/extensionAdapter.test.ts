@@ -113,6 +113,10 @@ describe("Ticket 09: Manifest V3 Extension Adapter & Background Cache", () => {
     );
     const onlineAdapter = createExtensionAdapter({ storage: mem.storage, fetchFn: onlineFetch });
     await onlineAdapter.markSeen(1);
+    const seenSnap = await onlineAdapter.readCachedFeed!();
+    expect(seenSnap.feed?.stats.unread_total).toBe(KNOWN_TOTALS_FEED.stats.unread_total - 1);
+    expect(seenSnap.feed?.stats.p1_unread).toBe(KNOWN_TOTALS_FEED.stats.p1_unread - 1);
+    expect(seenSnap.feed?.groups.find((g) => g.id === "core")?.unread_count).toBe(0);
     expect(onlineFetch).toHaveBeenCalledWith(
       "https://tracker.local/api/repos/1/seen",
       expect.objectContaining({
@@ -127,5 +131,68 @@ describe("Ticket 09: Manifest V3 Extension Adapter & Background Cache", () => {
     expect(Object.keys(mem.syncData).sort()).toEqual(["apiToken", "refreshMinutes", "serverUrl", "theme", "viewMode"]);
     expect(mem.syncData).not.toHaveProperty("repos");
     expect(mem.syncData).not.toHaveProperty("seen_map");
+  });
+
+  it("updates cached_feed and derived counts in place on patchRepo, excludeRepo, and deleteRepo", async () => {
+    const mem = createMemoryStorage();
+    mem.localData.cached_feed = JSON.parse(JSON.stringify(KNOWN_TOTALS_FEED));
+    mem.syncData.serverUrl = "https://tracker.local";
+
+    const patchedRepo = {
+      ...KNOWN_TOTALS_FEED.repos.find((r) => r.id === 9)!,
+      group: "dev",
+      priority: 1 as const,
+      origin: "custom+starred" as const,
+      note: "Updated via drawer",
+    };
+
+    const fetchFn = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/api/repos/7/refresh")) {
+        return new Response(
+          JSON.stringify({
+            ...KNOWN_TOTALS_FEED.repos.find((r) => r.id === 7)!,
+            status: "ok",
+            error: undefined,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.endsWith("/api/repos/9")) {
+        return new Response(JSON.stringify(patchedRepo), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ status: "ok" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    const adapter = createExtensionAdapter({ storage: mem.storage, fetchFn });
+
+    await adapter.refreshRepo(7);
+    let snap = await adapter.readCachedFeed!();
+    expect(snap.feed?.repos.find((r) => r.id === 7)?.status).toBe("ok");
+    expect(snap.feed?.stats.errors).toBe(0);
+
+    await adapter.patchRepo(9, { group: "dev", priority: 1, note: "Updated via drawer" });
+    snap = await adapter.readCachedFeed!();
+    expect(snap.feed?.repos.find((r) => r.id === 9)?.note).toBe("Updated via drawer");
+    expect(snap.feed?.stats.p1_unread).toBe(3);
+    expect(snap.feed?.groups.find((g) => g.id === "dev")?.unread_count).toBe(2);
+    expect(snap.feed?.groups.find((g) => g.id === "stars")?.unread_count).toBe(0);
+
+    await adapter.excludeRepo(9, "No longer needed");
+    snap = await adapter.readCachedFeed!();
+    expect(snap.feed?.repos.find((r) => r.id === 9)).toBeUndefined();
+    expect(snap.feed?.stats.visible_repos).toBe(8);
+    expect(snap.feed?.stats.p1_unread).toBe(2);
+
+    await adapter.deleteRepo(8);
+    snap = await adapter.readCachedFeed!();
+    expect(snap.feed?.repos.find((r) => r.id === 8)).toBeUndefined();
+    expect(snap.feed?.stats.visible_repos).toBe(7);
   });
 });

@@ -1,4 +1,4 @@
-import type { FeedResponse, SortMode, Timeframe, TrackedRepo, UpdateKind } from "./types";
+import type { FeedResponse, FeedStats, Group, SortMode, Timeframe, TrackedRepo, UpdateKind } from "./types";
 
 export function formatRelativeTime(iso: string | undefined, now: Date = new Date()): string {
   if (!iso) return "—";
@@ -173,4 +173,105 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
       active.focus();
     }
   }
+}
+
+function isCountedVisible(repo: TrackedRepo, includeArchivedStars: boolean): boolean {
+  return !(repo.archived && repo.origin === "starred" && !includeArchivedStars);
+}
+
+function applyRepoDelta(
+  stats: FeedStats,
+  groups: Group[],
+  repo: TrackedRepo,
+  sign: 1 | -1,
+  includeArchivedStars: boolean
+): void {
+  if (!isCountedVisible(repo, includeArchivedStars)) {
+    stats.archived_hidden = Math.max(0, stats.archived_hidden + sign);
+    return;
+  }
+  stats.visible_repos = Math.max(0, stats.visible_repos + sign);
+  if (repo.unread) {
+    stats.unread_total = Math.max(0, stats.unread_total + sign);
+  }
+  if (repo.priority === 1) {
+    stats.p1_total = Math.max(0, stats.p1_total + sign);
+    if (repo.unread) {
+      stats.p1_unread = Math.max(0, stats.p1_unread + sign);
+    }
+  }
+  if (repo.stale_release) {
+    stats.stale_releases = Math.max(0, stats.stale_releases + sign);
+  }
+  if (repo.status === "error") {
+    stats.errors = Math.max(0, stats.errors + sign);
+  }
+  if (repo.latest?.kind) {
+    const k = repo.latest.kind;
+    stats.by_kind[k] = Math.max(0, (stats.by_kind[k] ?? 0) + sign);
+  }
+  const grp = groups.find((g) => g.id === repo.group);
+  if (grp) {
+    grp.total_count = Math.max(0, grp.total_count + sign);
+    if (repo.unread) {
+      grp.unread_count = Math.max(0, grp.unread_count + sign);
+    }
+  }
+}
+
+function cloneFeedCounters(feed: FeedResponse): { stats: FeedStats; groups: Group[] } {
+  return {
+    stats: {
+      ...feed.stats,
+      by_kind: { ...feed.stats.by_kind },
+    },
+    groups: feed.groups.map((g) => ({ ...g })),
+  };
+}
+
+/** Update a single Tracked Repo inside FeedResponse and recompute stats & Group counts in place. */
+export function applyRepoUpdateToFeed(
+  feed: FeedResponse,
+  updated: TrackedRepo,
+  includeArchivedStars: boolean
+): FeedResponse {
+  const existingIdx = feed.repos.findIndex((r) => r.id === updated.id);
+  if (existingIdx === -1) return feed;
+
+  const oldRepo = feed.repos[existingIdx];
+  const { stats, groups } = cloneFeedCounters(feed);
+  applyRepoDelta(stats, groups, oldRepo, -1, includeArchivedStars);
+  applyRepoDelta(stats, groups, updated, 1, includeArchivedStars);
+
+  const nextRepos = isCountedVisible(updated, includeArchivedStars)
+    ? feed.repos.map((r, i) => (i === existingIdx ? { ...updated } : r))
+    : feed.repos.filter((_, i) => i !== existingIdx);
+
+  return {
+    ...feed,
+    stats,
+    groups,
+    repos: nextRepos,
+  };
+}
+
+/** Remove a Tracked Repo by ID from FeedResponse and recompute stats & Group counts in place. */
+export function removeRepoFromFeed(
+  feed: FeedResponse,
+  repoId: number,
+  includeArchivedStars: boolean
+): FeedResponse {
+  const existing = feed.repos.find((r) => r.id === repoId);
+  if (!existing) return feed;
+
+  const { stats, groups } = cloneFeedCounters(feed);
+  applyRepoDelta(stats, groups, existing, -1, includeArchivedStars);
+  stats.total_repos = Math.max(0, stats.total_repos - 1);
+
+  return {
+    ...feed,
+    stats,
+    groups,
+    repos: feed.repos.filter((r) => r.id !== repoId),
+  };
 }

@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Ban, Check, Clock, ExternalLink, RefreshCw, Trash2, X } from "lucide-react";
 import { renderSafeMarkdown } from "../markdown";
 import type { Group, Priority, RuntimeAdapter, TrackMode, TrackedRepo, Update } from "../types";
 import { formatLocalDateTime, formatRelativeTime, safeHttpsUrl } from "../utils";
 import { useBackdropDismiss } from "./useBackdropDismiss";
+import { useBodyScrollLock } from "./useBodyScrollLock";
 
 interface DetailDrawerProps {
   repo: TrackedRepo;
@@ -11,10 +12,11 @@ interface DetailDrawerProps {
   adapter: RuntimeAdapter;
   now?: Date;
   onClose: () => void;
-  onUpdated: () => Promise<void>;
+  onRepoUpdated: (updated: TrackedRepo) => void;
+  onRepoRemoved: (repoId: number) => void;
 }
 
-export function DetailDrawer({ repo, groups, adapter, now, onClose, onUpdated }: DetailDrawerProps) {
+export function DetailDrawer({ repo, groups, adapter, now, onClose, onRepoUpdated, onRepoRemoved }: DetailDrawerProps) {
   const [updates, setUpdates] = useState<Update[]>([]);
   const [loadingUpdates, setLoadingUpdates] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -27,6 +29,36 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onUpdated }:
   const [updateCmd, setUpdateCmd] = useState(repo.update_cmd ?? "");
   const [note, setNote] = useState(repo.note ?? "");
   const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+  const activeRepoIdRef = useRef(repo.id);
+  activeRepoIdRef.current = repo.id;
+
+  const isCurrentMounted = (targetRepoId: number) => mountedRef.current && activeRepoIdRef.current === targetRepoId;
+
+  const clearSaved = useCallback(() => {
+    if (savedTimerRef.current) {
+      clearTimeout(savedTimerRef.current);
+      savedTimerRef.current = null;
+    }
+    setSaved(false);
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (savedTimerRef.current) {
+        clearTimeout(savedTimerRef.current);
+        savedTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    clearSaved();
+  }, [clearSaved, repo.id]);
 
   useEffect(() => {
     setGroupId(repo.group);
@@ -62,12 +94,16 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onUpdated }:
 
   const safeRepoUrl = safeHttpsUrl(repo.html_url);
   const backdropHandlers = useBackdropDismiss(onClose);
+  useBodyScrollLock();
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    const targetRepoId = repo.id;
     setBusy(true);
+    setErrorMsg(null);
+    clearSaved();
     try {
-      await adapter.patchRepo(repo.id, {
+      const updated = await adapter.patchRepo(targetRepoId, {
         group: groupId,
         priority,
         track_mode: trackMode,
@@ -76,69 +112,128 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onUpdated }:
         update_cmd: updateCmd,
         note,
       });
-      await onUpdated();
+      if (!isCurrentMounted(targetRepoId)) return;
+      onRepoUpdated(updated);
+      setSaved(true);
+      savedTimerRef.current = setTimeout(() => {
+        savedTimerRef.current = null;
+        if (isCurrentMounted(targetRepoId)) {
+          setSaved(false);
+        }
+      }, 1500);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Save failed");
+      if (isCurrentMounted(targetRepoId)) {
+        setErrorMsg(err instanceof Error ? err.message : "Save failed");
+      }
     } finally {
-      setBusy(false);
+      if (isCurrentMounted(targetRepoId)) {
+        setBusy(false);
+      }
     }
   };
 
   const handleSwitchToCommit = async () => {
+    const targetRepoId = repo.id;
     setBusy(true);
+    setErrorMsg(null);
+    clearSaved();
     try {
-      await adapter.patchRepo(repo.id, { track_mode: "commit" });
-      await adapter.refreshRepo(repo.id);
-      await onUpdated();
+      await adapter.patchRepo(targetRepoId, { track_mode: "commit" });
+      if (!isCurrentMounted(targetRepoId)) return;
+      const refreshed = await adapter.refreshRepo(targetRepoId);
+      if (!isCurrentMounted(targetRepoId)) return;
+      onRepoUpdated(refreshed);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to switch mode");
+      if (isCurrentMounted(targetRepoId)) {
+        setErrorMsg(err instanceof Error ? err.message : "Failed to switch mode");
+      }
     } finally {
-      setBusy(false);
+      if (isCurrentMounted(targetRepoId)) {
+        setBusy(false);
+      }
     }
   };
 
   const handleRefresh = async () => {
+    const targetRepoId = repo.id;
     setBusy(true);
+    setErrorMsg(null);
     try {
-      await adapter.refreshRepo(repo.id);
-      const nextUpdates = await adapter.fetchUpdates(repo.id);
+      const refreshed = await adapter.refreshRepo(targetRepoId);
+      const nextUpdates = await adapter.fetchUpdates(targetRepoId);
+      if (!isCurrentMounted(targetRepoId)) return;
       setUpdates(nextUpdates);
-      await onUpdated();
+      onRepoUpdated(refreshed);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Refresh failed");
+      if (isCurrentMounted(targetRepoId)) {
+        setErrorMsg(err instanceof Error ? err.message : "Refresh failed");
+      }
     } finally {
-      setBusy(false);
+      if (isCurrentMounted(targetRepoId)) {
+        setBusy(false);
+      }
+    }
+  };
+
+  const handleMarkSeenInDrawer = async () => {
+    const targetRepoId = repo.id;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const updated = await adapter.markSeen(targetRepoId);
+      if (!isCurrentMounted(targetRepoId)) return;
+      onRepoUpdated(updated);
+    } catch (err) {
+      if (isCurrentMounted(targetRepoId)) {
+        setErrorMsg(err instanceof Error ? err.message : "Failed to mark seen");
+      }
+    } finally {
+      if (isCurrentMounted(targetRepoId)) {
+        setBusy(false);
+      }
     }
   };
 
   const handleExclude = async () => {
+    const targetRepoId = repo.id;
     setBusy(true);
     try {
-      await adapter.excludeRepo(repo.id, "Muted from detail drawer");
-      await onUpdated();
+      await adapter.excludeRepo(targetRepoId, "Muted from detail drawer");
+      if (!isCurrentMounted(targetRepoId)) return;
+      onRepoRemoved(targetRepoId);
       onClose();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Exclude failed");
+      if (isCurrentMounted(targetRepoId)) {
+        setErrorMsg(err instanceof Error ? err.message : "Exclude failed");
+      }
     } finally {
-      setBusy(false);
+      if (isCurrentMounted(targetRepoId)) {
+        setBusy(false);
+      }
     }
   };
 
   const handleDelete = async () => {
+    const targetRepoId = repo.id;
     setBusy(true);
     try {
-      await adapter.deleteRepo(repo.id);
-      await onUpdated();
+      await adapter.deleteRepo(targetRepoId);
+      if (!isCurrentMounted(targetRepoId)) return;
+      onRepoRemoved(targetRepoId);
       onClose();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Delete failed");
+      if (isCurrentMounted(targetRepoId)) {
+        setErrorMsg(err instanceof Error ? err.message : "Delete failed");
+      }
     } finally {
-      setBusy(false);
+      if (isCurrentMounted(targetRepoId)) {
+        setBusy(false);
+      }
     }
   };
 
   return (
-    <div {...backdropHandlers} className="fixed inset-0 z-50 flex justify-end bg-black/45">
+    <div {...backdropHandlers} className="fixed inset-0 z-50 flex justify-end overflow-hidden overscroll-none bg-black/45">
       <div
         role="dialog"
         aria-label={`${repo.full_name} details`}
@@ -181,7 +276,7 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onUpdated }:
           </button>
         </div>
 
-        <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
+        <div data-testid="drawer-scroll-body" className="flex-1 space-y-5 overflow-y-auto overscroll-contain px-5 py-4">
           {errorMsg && (
             <div role="alert" className="rounded-lg border border-down/30 bg-down/10 px-3 py-2 text-[12px] text-down">
               {errorMsg}
@@ -203,10 +298,7 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onUpdated }:
               <button
                 type="button"
                 disabled={busy}
-                onClick={async () => {
-                  await adapter.markSeen(repo.id);
-                  await onUpdated();
-                }}
+                onClick={() => void handleMarkSeenInDrawer()}
                 className="inline-flex items-center gap-1 rounded-lg border border-line bg-page px-2.5 py-1.5 text-[12px] font-medium text-ink hover:bg-soft"
               >
                 <Check size={13} />
@@ -251,7 +343,10 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onUpdated }:
                 <span>Group</span>
                 <select
                   value={groupId}
-                  onChange={(e) => setGroupId(e.target.value)}
+                  onChange={(e) => {
+                    clearSaved();
+                    setGroupId(e.target.value);
+                  }}
                   className="h-8 rounded-lg border border-line bg-card px-2 text-[13px] text-ink"
                 >
                   {groups.map((g) => (
@@ -266,7 +361,10 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onUpdated }:
                 <span>Priority</span>
                 <select
                   value={priority}
-                  onChange={(e) => setPriority(Number(e.target.value) as Priority)}
+                  onChange={(e) => {
+                    clearSaved();
+                    setPriority(Number(e.target.value) as Priority);
+                  }}
                   className="h-8 rounded-lg border border-line bg-card px-2 text-[13px] text-ink"
                 >
                   <option value={1}>P1 — High</option>
@@ -279,7 +377,10 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onUpdated }:
                 <span>Track Mode</span>
                 <select
                   value={trackMode}
-                  onChange={(e) => setTrackMode(e.target.value as TrackMode)}
+                  onChange={(e) => {
+                    clearSaved();
+                    setTrackMode(e.target.value as TrackMode);
+                  }}
                   className="h-8 rounded-lg border border-line bg-card px-2 text-[13px] text-ink"
                 >
                   <option value="auto">auto (Release → Tag → Commit)</option>
@@ -294,7 +395,10 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onUpdated }:
                 <input
                   type="text"
                   value={branchOverride}
-                  onChange={(e) => setBranchOverride(e.target.value)}
+                  onChange={(e) => {
+                    clearSaved();
+                    setBranchOverride(e.target.value);
+                  }}
                   placeholder="default"
                   className="h-8 rounded-lg border border-line bg-card px-2 text-[13px] text-ink"
                 />
@@ -305,7 +409,10 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onUpdated }:
               <input
                 type="checkbox"
                 checked={includePre}
-                onChange={(e) => setIncludePre(e.target.checked)}
+                onChange={(e) => {
+                  clearSaved();
+                  setIncludePre(e.target.checked);
+                }}
               />
               <span>Include pre-releases</span>
             </label>
@@ -315,7 +422,10 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onUpdated }:
               <input
                 type="text"
                 value={updateCmd}
-                onChange={(e) => setUpdateCmd(e.target.value)}
+                onChange={(e) => {
+                  clearSaved();
+                  setUpdateCmd(e.target.value);
+                }}
                 placeholder="winget upgrade ... / mise up ..."
                 className="h-8 rounded-lg border border-line bg-card px-2 font-mono text-[12px] text-ink"
               />
@@ -326,7 +436,10 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onUpdated }:
               <textarea
                 rows={2}
                 value={note}
-                onChange={(e) => setNote(e.target.value)}
+                onChange={(e) => {
+                  clearSaved();
+                  setNote(e.target.value);
+                }}
                 placeholder="Personal notes..."
                 className="rounded-lg border border-line bg-card px-2 py-1.5 text-[13px] text-ink"
               />
@@ -336,9 +449,12 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onUpdated }:
               <button
                 type="submit"
                 disabled={busy}
-                className="rounded-lg bg-accent px-3 py-1.5 text-[12px] font-medium text-on-accent hover:opacity-90 disabled:opacity-50"
+                className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-[12px] font-medium transition-colors disabled:opacity-50 ${
+                  saved ? "bg-up text-on-accent" : "bg-accent text-on-accent hover:opacity-90"
+                }`}
               >
-                Save changes
+                {saved && <Check size={13} strokeWidth={2} />}
+                <span>{saved ? "Saved" : "Save changes"}</span>
               </button>
             </div>
           </form>

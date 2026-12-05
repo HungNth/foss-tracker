@@ -1,6 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FeedResponse, RuntimeAdapter, ThemeMode, TrackedRepo, ViewMode } from "../types";
-import { DEFAULT_FILTER, filterAndSortRepos, type ClientFilterState } from "../utils";
+import {
+  DEFAULT_FILTER,
+  applyRepoUpdateToFeed,
+  filterAndSortRepos,
+  removeRepoFromFeed,
+  type ClientFilterState,
+} from "../utils";
 import { FeedToolbar } from "./FeedToolbar";
 import { Header } from "./Header";
 import { KpiStrip, type KpiFilterKey } from "./KpiStrip";
@@ -47,6 +53,37 @@ export function App({ adapter, now }: AppProps) {
   const initialSearchSkippedRef = useRef(false);
   const latestFilterRef = useRef(filter);
   latestFilterRef.current = filter;
+  const pendingScrollYRef = useRef<number | null>(null);
+  const closeRafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (closeRafRef.current !== null) {
+        cancelAnimationFrame(closeRafRef.current);
+      }
+    };
+  }, []);
+
+  const restoreScrollPosition = useCallback((targetY: number) => {
+    if (typeof window === "undefined" || typeof window.scrollTo !== "function") return;
+    const docEl = document.documentElement;
+    const maxY = Math.max(0, (docEl?.scrollHeight ?? 0) - window.innerHeight);
+    const clamped = Math.min(targetY, maxY);
+    if (Math.abs(window.scrollY - clamped) > 1) {
+      window.scrollTo({ top: clamped, behavior: "instant" as ScrollBehavior });
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    const targetY = pendingScrollYRef.current;
+    if (targetY === null) return;
+    restoreScrollPosition(targetY);
+    const rafId = requestAnimationFrame(() => {
+      restoreScrollPosition(targetY);
+      pendingScrollYRef.current = null;
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [feed, selectedRepo, restoreScrollPosition]);
 
   // Apply theme attribute to document root
   useEffect(() => {
@@ -176,10 +213,44 @@ export function App({ adapter, now }: AppProps) {
     setFilter((prev) => ({ ...DEFAULT_FILTER, sort: prev.sort }));
   }, []);
 
-  const closeDrawer = useCallback(() => {
-    setSelectedRepo(null);
-    requestAnimationFrame(() => lastFocusRef.current?.focus());
+  const handleRepoUpdatedInPlace = useCallback((updated: TrackedRepo) => {
+    if (typeof window !== "undefined") {
+      pendingScrollYRef.current = window.scrollY;
+    }
+    setFeed((prev) => (prev ? applyRepoUpdateToFeed(prev, updated, latestFilterRef.current.showArchivedStars) : prev));
+    setSelectedRepo((prev) => (prev && prev.id === updated.id ? updated : prev));
+    setErrorBanner(null);
   }, []);
+
+  const handleRepoRemovedInPlace = useCallback((repoId: number) => {
+    if (typeof window !== "undefined") {
+      pendingScrollYRef.current = window.scrollY;
+    }
+    setFeed((prev) => (prev ? removeRepoFromFeed(prev, repoId, latestFilterRef.current.showArchivedStars) : prev));
+    setErrorBanner(null);
+  }, []);
+
+  const closeDrawer = useCallback(() => {
+    const savedScrollY = typeof window !== "undefined" ? window.scrollY : 0;
+    pendingScrollYRef.current = savedScrollY;
+    setSelectedRepo(null);
+    if (closeRafRef.current !== null) {
+      cancelAnimationFrame(closeRafRef.current);
+    }
+    closeRafRef.current = requestAnimationFrame(() => {
+      closeRafRef.current = null;
+      const el = lastFocusRef.current;
+      if (el && el.isConnected && typeof el.focus === "function") {
+        const rect = el.getBoundingClientRect();
+        const inOrNearViewport =
+          typeof window === "undefined" || (rect.bottom >= -120 && rect.top <= window.innerHeight + 120);
+        if (inOrNearViewport) {
+          el.focus({ preventScroll: true });
+        }
+      }
+      restoreScrollPosition(savedScrollY);
+    });
+  }, [restoreScrollPosition]);
 
   // Global keyboard shortcuts: / focus search, r sync, Esc reset/close
   useEffect(() => {
@@ -253,11 +324,8 @@ export function App({ adapter, now }: AppProps) {
 
   const handleMarkSeen = async (repoId: number) => {
     try {
-      await adapter.markSeen(repoId);
-      const fresh = await adapter.fetchFeed(filter.showArchivedStars);
-      setFeed(fresh);
-      setQueuedFeed(null);
-      setErrorBanner(null);
+      const updated = await adapter.markSeen(repoId);
+      handleRepoUpdatedInPlace(updated);
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : "Failed to mark seen");
     }
@@ -267,7 +335,7 @@ export function App({ adapter, now }: AppProps) {
     if (filteredUnreadIds.length === 0) return;
     try {
       await adapter.bulkMarkSeen({ repo_ids: filteredUnreadIds });
-      const fresh = await adapter.fetchFeed(filter.showArchivedStars);
+      const fresh = await adapter.fetchFeed(filter.showArchivedStars, filter.query);
       setFeed(fresh);
       setQueuedFeed(null);
       setErrorBanner(null);
@@ -278,10 +346,8 @@ export function App({ adapter, now }: AppProps) {
 
   const handleRefreshRepo = async (repoId: number) => {
     try {
-      await adapter.refreshRepo(repoId);
-      const fresh = await adapter.fetchFeed(filter.showArchivedStars);
-      setFeed(fresh);
-      setQueuedFeed(null);
+      const updated = await adapter.refreshRepo(repoId);
+      handleRepoUpdatedInPlace(updated);
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : "Failed to refresh repo");
     }
@@ -405,6 +471,7 @@ export function App({ adapter, now }: AppProps) {
               repos={filteredRepos}
               groupsById={groupsById}
               viewMode={viewMode}
+              selectedRepoId={selectedRepo?.id ?? null}
               loading={loading}
               stale={stale}
               hasAnyReposInFeed={(feed?.stats.total_repos ?? 0) > 0}
@@ -433,9 +500,8 @@ export function App({ adapter, now }: AppProps) {
           adapter={adapter}
           now={now}
           onClose={closeDrawer}
-          onUpdated={async () => {
-            await loadFeed(filter.showArchivedStars, filter.query);
-          }}
+          onRepoUpdated={handleRepoUpdatedInPlace}
+          onRepoRemoved={handleRepoRemovedInPlace}
         />
       )}
 

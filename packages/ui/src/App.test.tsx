@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { App } from "./components/App";
+import { useBodyScrollLock } from "./components/useBodyScrollLock";
 import {
   ARCHIVED_STAR_FIXTURE_REPO,
   EXPECTED_KNOWN_TOTALS,
@@ -746,5 +747,252 @@ describe("Ticket 08: Detail Drawer XSS Sanitization, Inline Editing, Settings & 
       if (origExecCommandDescriptor) Object.defineProperty(document, "execCommand", origExecCommandDescriptor);
       else Reflect.deleteProperty(document, "execCommand");
     }
+  });
+});
+
+describe("Compact Row Index & Active Selection Highlight (Ticket 01)", () => {
+  it("renders sequential 1..N indices in Compact mode, renumbers on filter/sort, omits in Cards, and highlights selected row/card", async () => {
+    const user = userEvent.setup();
+    const { adapter } = createTestAdapter();
+    render(<App adapter={adapter} now={FIXTURE_NOW} />);
+
+    await screen.findByTestId("repo-card-1");
+
+    // Cards mode must NOT render Compact sequence indices
+    expect(screen.queryByTestId("repo-row-index-1")).not.toBeInTheDocument();
+
+    // Selecting a repo in Cards mode sets data-selected="true" and clears on close
+    await user.click(within(screen.getByTestId("repo-card-1")).getByRole("button", { name: "Details" }));
+    expect(screen.getByTestId("repo-card-1")).toHaveAttribute("data-selected", "true");
+    await user.click(screen.getByRole("button", { name: "Close drawer" }));
+    expect(screen.getByTestId("repo-card-1")).not.toHaveAttribute("data-selected");
+
+    // Switch to Compact mode -> renders 1..9 sequentially in current sort order (P1: 1,2,3 | P2: 5,6,7,4 | P3: 9,8)
+    await user.click(screen.getByRole("button", { name: "Compact" }));
+    const initialIndices = await Promise.all(
+      [1, 2, 3, 5, 6, 7, 4, 9, 8].map(async (id) => Number((await screen.findByTestId(`repo-row-index-${id}`)).textContent))
+    );
+    expect(initialIndices).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(screen.getByTestId("repo-row-index-1")).toHaveAttribute("aria-hidden", "true");
+
+    // Clicking a row in Compact mode highlights it while DetailDrawer is open
+    await user.click(within(screen.getByTestId("repo-row-4")).getByRole("button", { name: "owner/stale-cli" }));
+    expect(screen.getByTestId("repo-row-4")).toHaveAttribute("data-selected", "true");
+    expect(screen.getByTestId("repo-row-1")).not.toHaveAttribute("data-selected");
+    await user.click(screen.getByRole("button", { name: "Close drawer" }));
+    expect(screen.getByTestId("repo-row-4")).not.toHaveAttribute("data-selected");
+
+    // Filtering by AI & Agents renumbers visible rows starting from 1
+    await user.click(screen.getByRole("button", { name: /AI & Agents/i }));
+    expect(screen.getByTestId("repo-row-index-5")).toHaveTextContent("1");
+    expect(screen.getByTestId("repo-row-index-6")).toHaveTextContent("2");
+
+    // Switching sort to Recent while filtered on Dev & CLI renumbers cleanly (id 2, 3, 4, 8 -> recent: 2, 3, 4, 8)
+    await user.click(screen.getByRole("button", { name: /Dev & CLI/i }));
+    await user.click(screen.getByRole("button", { name: "Recent" }));
+    expect(screen.getByTestId("repo-row-index-2")).toHaveTextContent("1");
+    expect(screen.getByTestId("repo-row-index-3")).toHaveTextContent("2");
+    expect(screen.getByTestId("repo-row-index-4")).toHaveTextContent("3");
+    expect(screen.getByTestId("repo-row-index-8")).toHaveTextContent("4");
+  });
+});
+
+describe("In-Place Detail Drawer Save & Scroll Preservation (Ticket 02)", () => {
+  it("updates repo, KPIs, and Group counts in place without fetchFeed reload, stale dim, or queued banner, shows Saved, and restores focus without scrolling", async () => {
+    const user = userEvent.setup();
+    const { adapter } = createTestAdapter();
+    const fetchFeedSpy = vi.spyOn(adapter, "fetchFeed");
+    const patchSpy = vi.spyOn(adapter, "patchRepo");
+
+    render(<App adapter={adapter} now={FIXTURE_NOW} />);
+    await screen.findByTestId("repo-card-9");
+    expect(fetchFeedSpy).toHaveBeenCalledTimes(1);
+
+    // Switch to Compact mode and hover over the list before opening drawer (simulates real mouse triage)
+    await user.click(screen.getByRole("button", { name: "Compact" }));
+    const row9 = await screen.findByTestId("repo-row-9");
+    fireEvent.mouseEnter(row9.closest(".card-surface")!);
+
+    const triggerBtn = within(row9).getByRole("button", { name: "owner/fresh-star" });
+    const focusSpy = vi.spyOn(triggerBtn, "focus");
+    await user.click(triggerBtn);
+
+    const drawer = await screen.findByRole("dialog", { name: "owner/fresh-star details" });
+
+    // Upgrade owner/fresh-star (id=9) from Group stars (P3 Unread) -> Group dev, P1
+    await user.selectOptions(within(drawer).getByLabelText("Group"), "dev");
+    await user.selectOptions(within(drawer).getByLabelText("Priority"), "1");
+    await user.type(within(drawer).getByLabelText("Note"), "Keep at top");
+
+    // Verify failure does not show Saved and preserves edited inputs
+    patchSpy.mockRejectedValueOnce(new Error("Validation error"));
+    await user.click(within(drawer).getByRole("button", { name: "Save changes" }));
+    expect(await within(drawer).findByRole("alert")).toHaveTextContent("Validation error");
+    expect(within(drawer).queryByRole("button", { name: "Saved" })).not.toBeInTheDocument();
+    expect(within(drawer).getByLabelText("Note")).toHaveValue("Keep at top");
+
+    // Succeed save -> updates in place without calling fetchFeed again or showing queued banner or stale dim
+    await user.click(within(drawer).getByRole("button", { name: "Save changes" }));
+    expect(await within(drawer).findByRole("button", { name: "Saved" })).toBeInTheDocument();
+    expect(fetchFeedSpy).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("New feed snapshot available")).not.toBeInTheDocument();
+
+    // Drawer remains open and upgrades origin + updates KPI (P1 Unread 2->3) & Group counts (dev 1->2, stars 1->0)
+    expect(screen.getByRole("dialog", { name: "owner/fresh-star details" })).toBeInTheDocument();
+    expect(within(drawer).getByText("custom+starred")).toBeInTheDocument();
+    const kpiSection = screen.getByRole("region", { name: "Key metrics" });
+    expect(within(kpiSection).getByRole("button", { name: /P1 Unread/i })).toHaveTextContent("3");
+    const sidebar = screen.getByRole("complementary", { name: "Feed navigation" });
+    expect(within(sidebar).getByRole("button", { name: /Dev & CLI/i })).toHaveTextContent("2");
+    expect(within(sidebar).getByRole("button", { name: /GitHub Stars/i })).toHaveTextContent("0");
+
+    // Editing any field clears transient Saved state back to Save changes
+    await user.type(within(drawer).getByLabelText("Note"), "!");
+    expect(within(drawer).getByRole("button", { name: "Save changes" })).toBeInTheDocument();
+
+    // Verify Saved button auto-clears back to Save changes after ~1.5s timeout
+    await user.click(within(drawer).getByRole("button", { name: "Save changes" }));
+    expect(await within(drawer).findByRole("button", { name: "Saved" })).toBeInTheDocument();
+    await waitFor(() => expect(within(drawer).getByRole("button", { name: "Save changes" })).toBeInTheDocument(), {
+      timeout: 2500,
+    });
+
+    // Closing drawer restores focus with preventScroll: true
+    await user.click(within(drawer).getByRole("button", { name: "Close drawer" }));
+    await waitFor(() => expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true }));
+    expect(fetchFeedSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("handles Mark seen, Refresh, Switch to commit, Exclude, and Delete in place without fetchFeed reloads", async () => {
+    const user = userEvent.setup();
+    const { adapter } = createTestAdapter();
+    const fetchFeedSpy = vi.spyOn(adapter, "fetchFeed");
+
+    render(<App adapter={adapter} now={FIXTURE_NOW} />);
+    await screen.findByTestId("repo-card-1");
+    expect(fetchFeedSpy).toHaveBeenCalledTimes(1);
+
+    const kpiSection = screen.getByRole("region", { name: "Key metrics" });
+    const sidebar = screen.getByRole("complementary", { name: "Feed navigation" });
+
+    // 1. Mark seen inside drawer updates KPI (Total Unread 5->4, P1 Unread 2->1) without calling fetchFeed
+    await user.click(within(screen.getByTestId("repo-card-1")).getByRole("button", { name: "Details" }));
+    let drawer = await screen.findByRole("dialog", { name: "Devolutions/UniGetUI details" });
+    await user.click(within(drawer).getByRole("button", { name: "Mark seen" }));
+    await waitFor(() => expect(within(kpiSection).getByRole("button", { name: /Total Unread/i })).toHaveTextContent("4"));
+    expect(within(kpiSection).getByRole("button", { name: /P1 Unread/i })).toHaveTextContent("1");
+    expect(within(sidebar).getByRole("button", { name: /Core Apps/i })).toHaveTextContent("0");
+    await user.click(within(drawer).getByRole("button", { name: "Close drawer" }));
+
+    // 2. Refresh on error repo (owner/broken-repo, id=7) updates Sync Errors KPI (1->0) in place
+    await user.click(within(screen.getByTestId("repo-card-7")).getByRole("button", { name: "Details" }));
+    drawer = await screen.findByRole("dialog", { name: "owner/broken-repo details" });
+    await user.click(within(drawer).getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(within(kpiSection).getByRole("button", { name: /Sync Errors/i })).toHaveTextContent("0"));
+    await user.click(within(drawer).getByRole("button", { name: "Close drawer" }));
+
+    // 3. Switch to commit updates repo track_mode without calling fetchFeed
+    const patchSpy = vi.spyOn(adapter, "patchRepo");
+    await user.click(within(screen.getByTestId("repo-card-4")).getByRole("button", { name: "Details" }));
+    drawer = await screen.findByRole("dialog", { name: "owner/stale-cli details" });
+    await user.click(within(drawer).getByRole("button", { name: "Switch to commit" }));
+    await waitFor(() => expect(patchSpy).toHaveBeenCalledWith(4, { track_mode: "commit" }));
+
+    // 4. Delete inside drawer removes repo & decrements visible count
+    await user.click(within(drawer).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(screen.queryByTestId("repo-card-4")).not.toBeInTheDocument());
+    expect(within(kpiSection).getByRole("button", { name: /Stale Releases/i })).toHaveTextContent("0");
+
+    // 5. Exclude inside drawer removes repo & decrements Total Unread (4->3)
+    await user.click(within(screen.getByTestId("repo-card-5")).getByRole("button", { name: "Details" }));
+    drawer = await screen.findByRole("dialog", { name: "owner/commit-agent details" });
+    await user.click(within(drawer).getByRole("button", { name: "Exclude" }));
+    await waitFor(() => expect(screen.queryByTestId("repo-card-5")).not.toBeInTheDocument());
+    expect(within(kpiSection).getByRole("button", { name: /Total Unread/i })).toHaveTextContent("3");
+
+    expect(fetchFeedSpy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Shared Overlay Background Scroll Lock (Ticket 03)", () => {
+  it("locks root scroll with scrollbar compensation when DetailDrawer and Modals open and restores on close", async () => {
+    const user = userEvent.setup();
+    const { adapter } = createTestAdapter();
+    const origClientWidthDescriptor = Object.getOwnPropertyDescriptor(document.documentElement, "clientWidth");
+    const origInnerWidthDescriptor = Object.getOwnPropertyDescriptor(window, "innerWidth");
+
+    Object.defineProperty(document.documentElement, "clientWidth", { value: 1265, configurable: true });
+    Object.defineProperty(window, "innerWidth", { value: 1280, configurable: true });
+
+    try {
+      render(<App adapter={adapter} now={FIXTURE_NOW} />);
+      const card1 = await screen.findByTestId("repo-card-1");
+
+      expect(document.documentElement.style.overflow).toBe("");
+      expect(document.body.style.overflow).toBe("");
+
+      // 1. DetailDrawer locks scroll + compensates 15px scrollbar width and contains overscroll
+      await user.click(within(card1).getByRole("button", { name: "Details" }));
+      await screen.findByRole("dialog", { name: "Devolutions/UniGetUI details" });
+      expect(document.documentElement.style.overflow).toBe("hidden");
+      expect(document.body.style.overflow).toBe("hidden");
+      expect(document.body.style.paddingRight).toBe("15px");
+      expect(screen.getByTestId("drawer-scroll-body")).toHaveClass("overscroll-contain");
+
+      await user.click(screen.getByRole("button", { name: "Close drawer" }));
+      expect(document.documentElement.style.overflow).toBe("");
+      expect(document.body.style.overflow).toBe("");
+      expect(document.body.style.paddingRight).toBe("");
+
+      // 2. AddRepoModal, GroupManagerModal, and SettingsModal also lock/unlock background scroll
+      await user.click(screen.getByRole("button", { name: "Add repo" }));
+      const addDialog = await screen.findByRole("dialog", { name: "Add Tracked Repo" });
+      expect(document.body.style.overflow).toBe("hidden");
+      await user.click(within(addDialog).getByRole("button", { name: "Close" }));
+      expect(document.body.style.overflow).toBe("");
+
+      await user.click(screen.getByRole("button", { name: "Edit" }));
+      const groupsDialog = await screen.findByRole("dialog", { name: "Manage Groups" });
+      expect(document.body.style.overflow).toBe("hidden");
+      await user.click(within(groupsDialog).getByRole("button", { name: "Close" }));
+      expect(document.body.style.overflow).toBe("");
+
+      await user.click(screen.getByRole("button", { name: "Settings" }));
+      const settingsDialog = await screen.findByRole("dialog", { name: "Settings" });
+      expect(document.body.style.overflow).toBe("hidden");
+      await user.click(within(settingsDialog).getByRole("button", { name: "Close" }));
+      expect(document.body.style.overflow).toBe("");
+    } finally {
+      if (origClientWidthDescriptor) Object.defineProperty(document.documentElement, "clientWidth", origClientWidthDescriptor);
+      else Reflect.deleteProperty(document.documentElement, "clientWidth");
+      if (origInnerWidthDescriptor) Object.defineProperty(window, "innerWidth", origInnerWidthDescriptor);
+      else Reflect.deleteProperty(window, "innerWidth");
+    }
+  });
+
+  it("reference-counts overlapping overlays so scroll stays locked until final overlay unmounts", () => {
+    function LockProbe() {
+      useBodyScrollLock();
+      return null;
+    }
+
+    document.documentElement.style.overflow = "auto";
+    document.body.style.overflow = "auto";
+
+    const first = render(<LockProbe />);
+    expect(document.documentElement.style.overflow).toBe("hidden");
+
+    const second = render(<LockProbe />);
+    expect(document.documentElement.style.overflow).toBe("hidden");
+
+    first.unmount();
+    expect(document.documentElement.style.overflow).toBe("hidden");
+
+    second.unmount();
+    expect(document.documentElement.style.overflow).toBe("auto");
+    expect(document.body.style.overflow).toBe("auto");
+
+    document.documentElement.style.overflow = "";
+    document.body.style.overflow = "";
   });
 });
