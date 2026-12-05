@@ -463,7 +463,7 @@ func topNamedCounts(counts map[string]int, limit int) []domain.NamedCount {
 	return out
 }
 
-// GetRepoEvidence returns deterministic local state and up to 10 cached Updates without hitting GitHub.
+// GetRepoEvidence returns deterministic local state and up to domain.MaxRepoUpdates (5) cached Updates without hitting GitHub.
 func (s *Store) GetRepoEvidence(ref string) (domain.RepoEvidence, error) {
 	repo, err := s.GetTrackedRepoByRef(ref)
 	if err != nil {
@@ -475,9 +475,6 @@ func (s *Store) GetRepoEvidence(ref string) (domain.RepoEvidence, error) {
 	}
 	if updates == nil {
 		updates = []domain.Update{}
-	}
-	if len(updates) > 10 {
-		updates = updates[:10]
 	}
 	return domain.RepoEvidence{
 		Repo:          repo,

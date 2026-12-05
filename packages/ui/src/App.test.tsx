@@ -1119,3 +1119,139 @@ describe("Delete Repo Confirmation Modal (Ticket 04)", () => {
     expect(fetchFeedSpy).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("BrandLogo & Collapsible DetailDrawer Update History", () => {
+  it("renders vector BrandLogo in Header (without FT badge) and LoginScreen", async () => {
+    const { adapter } = createTestAdapter();
+    vi.spyOn(adapter, "getAuthStatus").mockResolvedValueOnce({ enabled: true, authenticated: false });
+
+    const { unmount } = render(<App adapter={adapter} now={FIXTURE_NOW} />);
+    await screen.findByText("FOSS Tracker Sign In");
+    expect(screen.getByTestId("brand-logo")).toBeInTheDocument();
+    expect(screen.queryByText("FT")).not.toBeInTheDocument();
+    unmount();
+
+    const { adapter: authedAdapter } = createTestAdapter();
+    render(<App adapter={authedAdapter} now={FIXTURE_NOW} />);
+    const header = await screen.findByRole("banner");
+    expect(within(header).getByTestId("brand-logo")).toBeInTheDocument();
+    expect(within(header).queryByText("FT")).not.toBeInTheDocument();
+  });
+
+  it("expands newest Update #1 by default, toggles older notes, resets across repo switches, and resolves View all on GitHub URLs", async () => {
+    const user = userEvent.setup();
+    const { adapter, state } = createTestAdapter();
+    const updatesMap: Record<number, Update[]> = {
+      1: [
+        ...KNOWN_TOTALS_UPDATES[1],
+        {
+          id: 100,
+          repo_id: 1,
+          kind: "release",
+          label: "v2026.3.3",
+          title: "UniGetUI 2026.3.3",
+          published_at: "2026-11-01T10:00:00Z",
+          url: "https://github.com/Devolutions/UniGetUI/releases/tag/v2026.3.3",
+          is_prerelease: false,
+        },
+      ],
+      4: [
+        {
+          id: 401,
+          repo_id: 4,
+          kind: "tag",
+          label: "v1.2.0",
+          title: "Tag v1.2.0",
+          published_at: "2026-10-01T10:00:00Z",
+          url: "https://github.com/owner/stale-cli/releases/tag/v1.2.0",
+          is_prerelease: false,
+        },
+      ],
+      5: [
+        {
+          id: 502,
+          repo_id: 5,
+          kind: "commit",
+          label: "9f8e7d6",
+          title: "feat: add streaming parser",
+          summary: "Latest commit notes",
+          published_at: "2026-12-04T09:30:00Z",
+          url: "https://github.com/owner/commit-agent/commit/9f8e7d6",
+          is_prerelease: false,
+        },
+        {
+          id: 501,
+          repo_id: 5,
+          kind: "commit",
+          label: "1a2b3c4",
+          title: "fix: memory leak",
+          summary: "Older commit summary",
+          published_at: "2026-12-01T09:30:00Z",
+          url: "https://github.com/owner/commit-agent/commit/1a2b3c4",
+          is_prerelease: false,
+        },
+      ],
+    };
+    vi.spyOn(adapter, "fetchUpdates").mockImplementation(async (repoId) => updatesMap[repoId] ?? []);
+    state.feed.repos = state.feed.repos.map((r) =>
+      r.id === 5 ? { ...r, track_mode: "commit", branch_override: "feat/v2 beta" } : r
+    );
+
+    render(<App adapter={adapter} now={FIXTURE_NOW} />);
+
+    // 1. Open repo 1 (release): #1 expanded, #2 & #3 collapsed with toggle, #4 (no notes) has no toggle
+    await user.click(within(await screen.findByTestId("repo-card-1")).getByRole("button", { name: "Details" }));
+    let drawer = await screen.findByRole("dialog", { name: "Devolutions/UniGetUI details" });
+    const releaseHistoryLink = within(drawer).getByRole("link", { name: /View all on GitHub/i });
+    expect(releaseHistoryLink).toHaveAttribute("href", "https://github.com/Devolutions/UniGetUI/releases");
+
+    expect(within(drawer).getByText("Faster winget caching")).toBeInTheDocument();
+    expect(within(drawer).queryByText("Bug fixes for scoop source refresh.")).not.toBeInTheDocument();
+    expect(within(drawer).queryByText("Initial Windows 11 25H2 compatibility pass.")).not.toBeInTheDocument();
+
+    // Only the 2 older entries with notes (v2026.3.5, v2026.3.4) render Show notes toggles (v2026.3.3 has none)
+    const toggles = within(drawer).getAllByRole("button", { name: /Show notes/i });
+    expect(toggles).toHaveLength(2);
+    expect(toggles[0]).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(toggles[0]);
+    expect(within(drawer).getByText("Bug fixes for scoop source refresh.")).toBeInTheDocument();
+    expect(within(drawer).getByRole("button", { name: /Hide notes/i })).toHaveAttribute("aria-expanded", "true");
+
+    await user.click(within(drawer).getByRole("button", { name: /Hide notes/i }));
+    expect(within(drawer).queryByText("Bug fixes for scoop source refresh.")).not.toBeInTheDocument();
+
+    // Expand again, then close and verify repo switch resets expanded state & updates GitHub link
+    await user.click(within(drawer).getAllByRole("button", { name: /Show notes/i })[0]);
+    expect(within(drawer).getByText("Bug fixes for scoop source refresh.")).toBeInTheDocument();
+    await user.click(within(drawer).getByRole("button", { name: "Close drawer" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Devolutions/UniGetUI details" })).not.toBeInTheDocument());
+
+    // 2. Open repo 5 (commit + branch_override "feat/v2 beta"): newest summary visible, older commit collapsed, URL encodes branch
+    await user.click(within(screen.getByTestId("repo-card-5")).getByRole("button", { name: "Details" }));
+    drawer = await screen.findByRole("dialog", { name: "owner/commit-agent details" });
+    expect(within(drawer).getByRole("link", { name: /View all on GitHub/i })).toHaveAttribute(
+      "href",
+      "https://github.com/owner/commit-agent/commits/feat/v2%20beta"
+    );
+    expect(within(drawer).getByText("Latest commit notes")).toBeInTheDocument();
+    expect(within(drawer).queryByText("Older commit summary")).not.toBeInTheDocument();
+    await user.click(within(drawer).getByRole("button", { name: "Close drawer" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "owner/commit-agent details" })).not.toBeInTheDocument());
+
+    // 3. Re-open repo 1 -> previous expansion state reset back to collapsed
+    await user.click(within(screen.getByTestId("repo-card-1")).getByRole("button", { name: "Details" }));
+    drawer = await screen.findByRole("dialog", { name: "Devolutions/UniGetUI details" });
+    expect(within(drawer).queryByText("Bug fixes for scoop source refresh.")).not.toBeInTheDocument();
+    await user.click(within(drawer).getByRole("button", { name: "Close drawer" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Devolutions/UniGetUI details" })).not.toBeInTheDocument());
+
+    // 4. Open repo 4 (tag): resolves /tags
+    await user.click(within(screen.getByTestId("repo-card-4")).getByRole("button", { name: "Details" }));
+    drawer = await screen.findByRole("dialog", { name: "owner/stale-cli details" });
+    expect(within(drawer).getByRole("link", { name: /View all on GitHub/i })).toHaveAttribute(
+      "href",
+      "https://github.com/owner/stale-cli/tags"
+    );
+  });
+});

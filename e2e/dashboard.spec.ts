@@ -28,8 +28,9 @@ test.describe("Real-Binary E2E & dashboard-design Visual QA", () => {
     fs.mkdirSync(QA_DIR, { recursive: true });
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "foss-tracker-e2e-"));
 
-    // 1. Build Web UI and real static Go binary
+    // 1. Build Web UI, Browser Extension (for Manifest V3 icon verification), and real static Go binary
     execSync("pnpm build:web", { cwd: REPO_ROOT, stdio: "inherit" });
+    execSync("pnpm build:extension", { cwd: REPO_ROOT, stdio: "inherit" });
     execSync(`go build -o ${BIN_PATH} ./cmd/server`, {
       cwd: REPO_ROOT,
       env: { ...process.env, CGO_ENABLED: "0" },
@@ -464,12 +465,42 @@ repos:
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
     const page = await context.newPage();
 
-    // 1. Login gate
+    // 1. Login gate, BrandLogo & Favicon / Extension PNG icon verification
     await page.goto(baseUrl);
     await expect(page).toHaveTitle("FOSS Tracker");
     await expect(page.getByText("FOSS Tracker Sign In")).toBeVisible();
+    await expect(page.getByTestId("brand-logo")).toBeVisible();
+    await page.screenshot({ path: path.join(QA_DIR, "login-1440-dark.png") });
+
+    // Verify served Web favicon assets return HTTP 200 with expected content types
+    for (const [assetPath, expectedMime] of [
+      ["/favicon.svg", "image/svg+xml"],
+      ["/favicon-32x32.png", "image/png"],
+      ["/apple-touch-icon.png", "image/png"],
+    ] as const) {
+      const assetRes = await page.request.get(`${baseUrl}${assetPath}`);
+      expect(assetRes.status()).toBe(200);
+      expect(assetRes.headers()["content-type"]).toContain(expectedMime);
+    }
+
+    // Verify Extension Manifest V3 icons declare 16/32/48/128 PNGs with valid headers and dimensions
+    const extDistDir = path.join(REPO_ROOT, "apps/extension/dist");
+    const extManifest = JSON.parse(fs.readFileSync(path.join(extDistDir, "manifest.json"), "utf8")) as {
+      icons?: Record<string, string>;
+    };
+    const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    for (const dim of ["16", "32", "48", "128"] as const) {
+      const rel = extManifest.icons?.[dim];
+      expect(rel).toBeTruthy();
+      const buf = fs.readFileSync(path.join(extDistDir, rel!));
+      expect(buf.subarray(0, 8).equals(pngSignature)).toBe(true);
+      expect(buf.readUInt32BE(16)).toBe(Number(dim));
+      expect(buf.readUInt32BE(20)).toBe(Number(dim));
+    }
+
     await page.getByLabel(/Access token/i).fill("e2e-secret");
     await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.getByRole("banner").getByTestId("brand-logo")).toBeVisible();
 
     // 2. Known totals & zero-sentence check on KPI strip
     const kpiSection = page.getByRole("region", { name: "Key metrics" });
@@ -500,11 +531,17 @@ repos:
     await page.screenshot({ path: path.join(QA_DIR, "desktop-1440-light.png") });
     await page.getByRole("button", { name: "Dark theme" }).click();
 
-    // 3. Detail Drawer & XSS check + Screenshot
+    // 3. Detail Drawer, collapsible Update History, View all on GitHub, & XSS check + Screenshot
     await page.getByTestId("repo-card-1").getByRole("button", { name: "Details" }).click();
     const drawer = page.getByRole("dialog", { name: "Devolutions/UniGetUI details" });
     await expect(drawer.getByText("UniGetUI 2026.3.6")).toBeVisible();
     await expect(drawer.getByText("UniGetUI 2026.3.4")).toBeVisible();
+    await expect(drawer.getByRole("link", { name: /View all on GitHub/i })).toHaveAttribute(
+      "href",
+      "https://github.com/Devolutions/UniGetUI/releases"
+    );
+    await expect(drawer.getByText("Faster winget caching and updated WinUI tray controls.")).toBeVisible();
+    await expect(drawer.getByText("Bug fixes for scoop source refresh.")).toBeHidden();
     const drawerHtml = await drawer.innerHTML();
     expect(drawerHtml).not.toContain("<script");
     expect(drawerHtml).not.toContain("onerror");
@@ -516,6 +553,12 @@ repos:
     await expect(drawer.locator("..")).toHaveAttribute("data-state", "open");
     await page.waitForTimeout(280);
     await page.screenshot({ path: path.join(QA_DIR, "desktop-1440-drawer.png") });
+
+    // Toggle older entry notes open and closed cleanly
+    await drawer.getByRole("button", { name: /Show notes/i }).first().click();
+    await expect(drawer.getByText("Bug fixes for scoop source refresh.")).toBeVisible();
+    await drawer.getByRole("button", { name: /Hide notes/i }).click();
+    await expect(drawer.getByText("Bug fixes for scoop source refresh.")).toBeHidden();
     await page.getByRole("button", { name: "Close drawer" }).click();
 
     // 4. Ultrawide 1920 check: verify 4-column grid via getComputedStyle

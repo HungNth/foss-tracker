@@ -1,6 +1,7 @@
 import { Bookmark, ExternalLink, LayoutGrid, List, LogOut, Moon, RefreshCw, Settings as SettingsIcon, Sun, Monitor } from "lucide-react";
 import type { SyncRun, ThemeMode, ViewMode } from "../types";
 import { formatLocalDateTime, formatRelativeTime } from "../utils";
+import { BrandLogo } from "./BrandLogo";
 
 interface HeaderProps {
   generatedAt?: string;
@@ -45,9 +46,7 @@ export function Header({
   return (
     <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3">
       <div className="flex items-center gap-3">
-        <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-card text-ink card-surface">
-          <span className="text-[13px] font-semibold tracking-tight">FT</span>
-        </div>
+        <BrandLogo size={32} className="shrink-0 card-surface rounded-lg" />
         <h1 className="text-[16px] font-semibold tracking-tight text-ink">FOSS Tracker</h1>
         <span
           title={updatedTitle}

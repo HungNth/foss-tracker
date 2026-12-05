@@ -19,6 +19,9 @@ const (
 
 	// MinSyncIntervalMinutes prevents aggressive polling.
 	MinSyncIntervalMinutes = 30
+
+	// MaxRepoUpdates limits how many historical Updates are retained per Tracked Repo.
+	MaxRepoUpdates = 5
 )
 
 var (

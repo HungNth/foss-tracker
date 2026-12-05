@@ -3,6 +3,7 @@ package server_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -17,6 +18,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	_ "modernc.org/sqlite"
 
 	"github.com/HungNth/foss-tracker/internal/collector"
 	"github.com/HungNth/foss-tracker/internal/domain"
@@ -820,7 +823,7 @@ func TestTicket04_UpdateHistoryAndCentralizedSeenMarkers(t *testing.T) {
 		t.Fatalf("expected UnreadTotal=2 P1Unread=1 on bootstrap, got %+v", feed1.Stats)
 	}
 
-	// Verify Update history endpoint returns all 6 releases with full Markdown body.
+	// Verify Update history endpoint returns at most MaxRepoUpdates (5) releases with full Markdown body.
 	upResp, err := http.Get(fmt.Sprintf("%s/api/repos/%d/updates", apiSrv.URL, rFresh.ID))
 	if err != nil {
 		t.Fatal(err)
@@ -830,8 +833,8 @@ func TestTicket04_UpdateHistoryAndCentralizedSeenMarkers(t *testing.T) {
 	}
 	_ = json.NewDecoder(upResp.Body).Decode(&upPayload)
 	upResp.Body.Close()
-	if len(upPayload.Updates) != 6 || !strings.Contains(upPayload.Updates[0].Body, "## Full Notes for 1.6.0") {
-		t.Fatalf("expected 6 updates with full body, got len=%d first=%+v", len(upPayload.Updates), upPayload.Updates)
+	if len(upPayload.Updates) != 5 || !strings.Contains(upPayload.Updates[0].Body, "## Full Notes for 1.6.0") || upPayload.Updates[4].Label != "v1.2.0" {
+		t.Fatalf("expected 5 newest updates with full body (v1.6.0..v1.2.0), got len=%d updates=%+v", len(upPayload.Updates), upPayload.Updates)
 	}
 
 	// Mark fresh-history as seen via POST /api/repos/:id/seen.
@@ -866,7 +869,7 @@ func TestTicket04_UpdateHistoryAndCentralizedSeenMarkers(t *testing.T) {
 		}
 	}
 
-	// Now publish a new release v1.7.0 -> must flip back to Unread and accumulate to 7 history entries.
+	// Now publish a new release v1.7.0 -> must flip back to Unread, stay capped at 5 newest (v1.7.0..v1.3.0), and prune v1.2.0.
 	gh.mu.Lock()
 	newReleases := append([]map[string]any{{
 		"tagName": "v1.7.0", "name": "Release 1.7.0", "description": "Brand new release",
@@ -884,8 +887,8 @@ func TestTicket04_UpdateHistoryAndCentralizedSeenMarkers(t *testing.T) {
 	}
 	_ = json.NewDecoder(upResp3.Body).Decode(&upPayload3)
 	upResp3.Body.Close()
-	if len(upPayload3.Updates) != 7 || upPayload3.Updates[0].Label != "v1.7.0" {
-		t.Fatalf("expected 7 accumulated updates starting at v1.7.0, got len=%d", len(upPayload3.Updates))
+	if len(upPayload3.Updates) != 5 || upPayload3.Updates[0].Label != "v1.7.0" || upPayload3.Updates[4].Label != "v1.3.0" {
+		t.Fatalf("expected 5 pruned updates (v1.7.0..v1.3.0), got len=%d updates=%+v", len(upPayload3.Updates), upPayload3.Updates)
 	}
 
 	// Bulk mark seen by group "dev" -> clears other-group-fresh while keeping core's v1.7.0 unread.
@@ -1245,5 +1248,119 @@ func TestDocsTicket01_StarterConfigYAMLExampleImportsCleanly(t *testing.T) {
 	}
 	if r, ok := reposByName["neovim/neovim"]; !ok || r.TrackMode != domain.TrackCommit || r.BranchOverride != "master" {
 		t.Fatalf("unexpected neovim/neovim row: %+v (ok=%v)", r, ok)
+	}
+}
+
+func TestBoundedHistoryStartupPruneAndPrereleaseSafety(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+
+	// 1. Verify startup DB pruning trims >MaxRepoUpdates (5) excess rows across multiple repos without touching curation.
+	dbPath := filepath.Join(t.TempDir(), "legacy.db")
+	st, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertGroup(domain.Group{ID: "core", Name: "Core", Order: 1}); err != nil {
+		t.Fatal(err)
+	}
+	r1, err := st.UpsertCustomRepo(store.CreateRepoInput{FullName: "org/legacy-one", GroupID: "core", Priority: 1, Note: "Keep note"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2, err := st.UpsertCustomRepo(store.CreateRepoInput{FullName: "org/legacy-two", GroupID: "core", Priority: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	rawDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rid := range []int64{r1.ID, r2.ID} {
+		for i := 1; i <= 8; i++ {
+			if _, err := rawDB.Exec(`
+				INSERT INTO repo_updates (repo_id, kind, label, title, published_at, url)
+				VALUES (?, 'release', ?, ?, ?, ?)
+			`, rid, fmt.Sprintf("v1.%d.0", i), fmt.Sprintf("Release 1.%d.0", i),
+				now.Add(-time.Duration(9-i)*24*time.Hour).Format(time.RFC3339),
+				fmt.Sprintf("https://github.com/org/repo/releases/tag/v1.%d.0", i)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	_ = rawDB.Close()
+
+	reopened, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatalf("reopen store with excess history failed: %v", err)
+	}
+	defer reopened.Close()
+
+	for _, rid := range []int64{r1.ID, r2.ID} {
+		ups, err := reopened.GetRepoUpdates(rid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(ups) != domain.MaxRepoUpdates || ups[0].Label != "v1.8.0" || ups[4].Label != "v1.4.0" {
+			t.Fatalf("expected repo %d pruned to newest 5 (v1.8.0..v1.4.0), got len=%d ups=%+v", rid, len(ups), ups)
+		}
+	}
+	keptRepo, err := reopened.GetTrackedRepo(r1.ID)
+	if err != nil || keptRepo.Note != "Keep note" || keptRepo.Priority != 1 {
+		t.Fatalf("expected user curation untouched after prune, got repo=%+v err=%v", keptRepo, err)
+	}
+
+	// 2. Verify pre-release filtering safety: 6 newer pre-releases + stable release in top 10 still resolves stable.
+	gh := newFakeGitHub()
+	var nodes []map[string]any
+	for i := 6; i >= 1; i-- {
+		nodes = append(nodes, map[string]any{
+			"tagName":      fmt.Sprintf("v2.0.0-rc.%d", i),
+			"name":         fmt.Sprintf("v2.0.0-rc.%d", i),
+			"isPrerelease": true,
+			"publishedAt":  now.Add(-time.Duration(7-i) * time.Hour).Format(time.RFC3339),
+			"url":          fmt.Sprintf("https://github.com/org/stable-finder/releases/tag/v2.0.0-rc.%d", i),
+		})
+	}
+	for i := 5; i >= 1; i-- {
+		nodes = append(nodes, map[string]any{
+			"tagName":      fmt.Sprintf("v1.%d.0", i),
+			"name":         fmt.Sprintf("Stable 1.%d.0", i),
+			"isPrerelease": false,
+			"publishedAt":  now.Add(-time.Duration(10+6-i) * 24 * time.Hour).Format(time.RFC3339),
+			"url":          fmt.Sprintf("https://github.com/org/stable-finder/releases/tag/v1.%d.0", i),
+		})
+	}
+	// Fake GitHub serves first 10 nodes matching GraphQL releases(first: 10).
+	gh.repos["org/stable-finder"] = map[string]any{
+		"nameWithOwner": "org/stable-finder",
+		"url":           "https://github.com/org/stable-finder",
+		"releases":      map[string]any{"nodes": nodes[:10]},
+	}
+
+	st2, _, apiSrv2, _ := setupTestEnv(t, gh)
+	if err := st2.UpsertGroup(domain.Group{ID: "core", Name: "Core", Order: 1}); err != nil {
+		t.Fatal(err)
+	}
+	rStable, err := st2.UpsertCustomRepo(store.CreateRepoInput{FullName: "org/stable-finder", GroupID: "core", Priority: 1, IncludePrereleases: false})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	syncRes, err := http.Post(apiSrv2.URL+"/api/sync", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	syncRes.Body.Close()
+
+	updatedStable, err := st2.GetTrackedRepo(rStable.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updatedStable.Latest == nil || updatedStable.Latest.Label != "v1.5.0" {
+		t.Fatalf("expected Latest Update v1.5.0 ahead of 6 pre-releases, got %+v", updatedStable.Latest)
 	}
 }

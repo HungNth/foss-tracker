@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, Copy, Download, KeyRound, Plus, RotateCcw, Trash2, Upload, X } from "lucide-react";
+import { Check, Copy, Download, Plus, RotateCcw, Trash2, Upload, X } from "lucide-react";
 import type {
   ExcludedRepo,
   ExtensionConnectionSettings,
@@ -9,6 +9,7 @@ import type {
   Settings,
   TrackMode,
 } from "../types";
+import { BrandLogo } from "./BrandLogo";
 import { useBackdropDismiss } from "./useBackdropDismiss";
 import { useBodyScrollLock } from "./useBodyScrollLock";
 import { useOverlayPresence } from "./useOverlayPresence";
@@ -961,7 +962,7 @@ export function LoginScreen({
         className="pop-surface w-full max-w-sm space-y-4 rounded-2xl border border-line bg-card p-6"
       >
         <div className="flex items-center gap-2.5">
-          <KeyRound size={18} className="text-accent" />
+          <BrandLogo size={28} className="shrink-0" />
           <h1 className="text-[16px] font-semibold text-ink">FOSS Tracker Sign In</h1>
         </div>
         {error && <p role="alert" className="rounded-lg bg-down/10 px-3 py-2 text-[12px] text-down">{error}</p>}
