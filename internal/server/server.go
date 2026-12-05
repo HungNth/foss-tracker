@@ -18,9 +18,10 @@ import (
 
 // Config configures HTTP server behavior from environment variables.
 type Config struct {
-	Addr        string
-	AuthToken   string
-	CORSOrigins []string
+	Addr            string
+	AuthToken       string
+	CORSOrigins     []string
+	OnConfigMutated func()
 }
 
 // Server serves the JSON API and embedded Web Dashboard.
@@ -62,11 +63,14 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/groups", s.handleCreateGroup)
 	s.mux.HandleFunc("PATCH /api/groups/{id}", s.handlePatchGroup)
 	s.mux.HandleFunc("DELETE /api/groups/{id}", s.handleDeleteGroup)
+	s.mux.HandleFunc("GET /api/repos/query", s.handleQueryRepos)
+	s.mux.HandleFunc("POST /api/repos/bulk", s.handleBulkUpdateRepos)
 	s.mux.HandleFunc("POST /api/repos", s.handleCreateRepo)
 	s.mux.HandleFunc("PATCH /api/repos/{id}", s.handlePatchRepo)
 	s.mux.HandleFunc("DELETE /api/repos/{id}", s.handleDeleteRepo)
 	s.mux.HandleFunc("POST /api/repos/{id}/refresh", s.handleRefreshRepo)
 	s.mux.HandleFunc("GET /api/repos/{id}/updates", s.handleGetRepoUpdates)
+	s.mux.HandleFunc("GET /api/repos/{id}/readme", s.handleGetRepoReadme)
 	s.mux.HandleFunc("POST /api/repos/{id}/seen", s.handleMarkRepoSeen)
 	s.mux.HandleFunc("POST /api/seen/bulk", s.handleBulkMarkSeen)
 	s.mux.HandleFunc("POST /api/repos/{id}/exclude", s.handleExcludeRepo)
@@ -77,6 +81,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("PATCH /api/settings", s.handlePatchSettings)
 	s.mux.HandleFunc("POST /api/config/import", s.handleConfigImport)
 	s.mux.HandleFunc("GET /api/config/export", s.handleConfigExport)
+	mcpHandler := s.mcpHandler()
+	s.mux.Handle("/mcp", mcpHandler)
+	s.mux.Handle("/mcp/", mcpHandler)
 	s.mux.Handle("/", s.spaHandler())
 }
 
@@ -204,6 +211,12 @@ func mapStoreError(w http.ResponseWriter, err error) {
 	}
 }
 
+func (s *Server) notifyConfigMutated() {
+	if s.cfg.OnConfigMutated != nil {
+		s.cfg.OnConfigMutated()
+	}
+}
+
 func (s *Server) handleExcludeRepo(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
@@ -218,6 +231,7 @@ func (s *Server) handleExcludeRepo(w http.ResponseWriter, r *http.Request) {
 		mapStoreError(w, err)
 		return
 	}
+	s.notifyConfigMutated()
 	writeJSON(w, http.StatusOK, map[string]string{"status": "excluded"})
 }
 
@@ -243,6 +257,7 @@ func (s *Server) handleAddExcluded(w http.ResponseWriter, r *http.Request) {
 		mapStoreError(w, err)
 		return
 	}
+	s.notifyConfigMutated()
 	writeJSON(w, http.StatusCreated, map[string]string{"status": "excluded", "full_name": body.FullName})
 }
 
@@ -256,6 +271,7 @@ func (s *Server) handleDeleteExcluded(w http.ResponseWriter, r *http.Request) {
 		mapStoreError(w, err)
 		return
 	}
+	s.notifyConfigMutated()
 	writeJSON(w, http.StatusOK, map[string]string{"status": "removed"})
 }
 
@@ -306,6 +322,7 @@ func (s *Server) handlePatchSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.syncer.NotifyScheduleChanged()
+	s.notifyConfigMutated()
 	writeJSON(w, http.StatusOK, updated)
 }
 
@@ -371,6 +388,7 @@ func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 		mapStoreError(w, err)
 		return
 	}
+	s.notifyConfigMutated()
 	writeJSON(w, http.StatusCreated, created)
 }
 
@@ -391,6 +409,7 @@ func (s *Server) handlePatchGroup(w http.ResponseWriter, r *http.Request) {
 		mapStoreError(w, err)
 		return
 	}
+	s.notifyConfigMutated()
 	writeJSON(w, http.StatusOK, updated)
 }
 
@@ -401,6 +420,7 @@ func (s *Server) handleDeleteGroup(w http.ResponseWriter, r *http.Request) {
 		mapStoreError(w, err)
 		return
 	}
+	s.notifyConfigMutated()
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 
@@ -433,6 +453,7 @@ func (s *Server) handleCreateRepo(w http.ResponseWriter, r *http.Request) {
 		mapStoreError(w, err)
 		return
 	}
+	s.notifyConfigMutated()
 	writeJSON(w, http.StatusCreated, created)
 }
 
@@ -452,6 +473,7 @@ func (s *Server) handlePatchRepo(w http.ResponseWriter, r *http.Request) {
 		mapStoreError(w, err)
 		return
 	}
+	s.notifyConfigMutated()
 	writeJSON(w, http.StatusOK, updated)
 }
 
@@ -465,6 +487,7 @@ func (s *Server) handleDeleteRepo(w http.ResponseWriter, r *http.Request) {
 		mapStoreError(w, err)
 		return
 	}
+	s.notifyConfigMutated()
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 
@@ -482,6 +505,81 @@ func (s *Server) handleRefreshRepo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, updated)
 }
 
+func (s *Server) handleQueryRepos(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	filter := domain.RepoQueryFilter{
+		Query:    strings.TrimSpace(q.Get("q")),
+		Group:    strings.TrimSpace(q.Get("group")),
+		Origin:   strings.TrimSpace(q.Get("origin")),
+		Language: strings.TrimSpace(q.Get("language")),
+		Archived: strings.TrimSpace(q.Get("archived")),
+		Sort:     strings.TrimSpace(q.Get("sort")),
+	}
+	if p := strings.TrimSpace(q.Get("priority")); p != "" {
+		if v, err := strconv.Atoi(p); err == nil && v >= 1 && v <= 3 {
+			filter.Priority = v
+		}
+	}
+	if u := strings.TrimSpace(q.Get("unorganized")); u != "" {
+		b := u == "true" || u == "1"
+		filter.Unorganized = &b
+	}
+	if n := strings.TrimSpace(q.Get("has_note")); n != "" {
+		b := n == "true" || n == "1"
+		filter.HasNote = &b
+	}
+	if l := strings.TrimSpace(q.Get("limit")); l != "" {
+		if v, err := strconv.Atoi(l); err == nil {
+			filter.Limit = v
+		}
+	}
+	if o := strings.TrimSpace(q.Get("offset")); o != "" {
+		if v, err := strconv.Atoi(o); err == nil {
+			filter.Offset = v
+		}
+	}
+
+	res, err := s.store.QueryRepos(filter)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleBulkUpdateRepos(w http.ResponseWriter, r *http.Request) {
+	var req domain.BulkUpdateRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1024*1024)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	res, err := s.store.BulkUpdateRepos(req, s.now())
+	if err != nil {
+		mapStoreError(w, err)
+		return
+	}
+	if len(res.Updated) > 0 {
+		s.notifyConfigMutated()
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleGetRepoReadme(w http.ResponseWriter, r *http.Request) {
+	ref := strings.TrimSpace(r.PathValue("id"))
+	maxBytes := 0
+	if mb := strings.TrimSpace(r.URL.Query().Get("max_bytes")); mb != "" {
+		if v, err := strconv.Atoi(mb); err == nil {
+			maxBytes = v
+		}
+	}
+	readme, err := s.syncer.FetchRepoReadme(r.Context(), ref, maxBytes)
+	if err != nil {
+		mapStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, readme)
+}
+
 func (s *Server) handleConfigImport(w http.ResponseWriter, r *http.Request) {
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 4*1024*1024))
 	if err != nil {
@@ -493,6 +591,7 @@ func (s *Server) handleConfigImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.syncer.NotifyScheduleChanged()
+	s.notifyConfigMutated()
 	writeJSON(w, http.StatusOK, map[string]string{"status": "imported"})
 }
 

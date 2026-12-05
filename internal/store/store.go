@@ -227,9 +227,21 @@ func (s *Store) ListAllTrackedRepos() ([]domain.TrackedRepo, error) {
 	return s.queryRepos(`ORDER BY r.id ASC`)
 }
 
+func joinTopics(topics []string) string {
+	return strings.Join(domain.NormalizeTopics(topics), " ")
+}
+
+func splitTopics(raw string) []string {
+	fields := strings.Fields(raw)
+	if len(fields) == 0 {
+		return nil
+	}
+	return fields
+}
+
 func (s *Store) queryRepos(whereAndOrder string, args ...any) ([]domain.TrackedRepo, error) {
 	query := `
-		SELECT r.id, r.full_name, r.description, r.html_url, r.stars, r.language,
+		SELECT r.id, r.full_name, r.description, r.html_url, r.stars, r.language, r.topics,
 			r.archived, r.is_private, r.group_id, r.priority, r.origin, r.track_mode,
 			r.include_prereleases, r.branch_override, r.update_cmd, r.note,
 			r.latest_kind, r.latest_label, r.latest_title, r.latest_summary, r.latest_body,
@@ -249,13 +261,13 @@ func (s *Store) queryRepos(whereAndOrder string, args ...any) ([]domain.TrackedR
 	for rows.Next() {
 		var r domain.TrackedRepo
 		var archived, isPriv, incPre, latestPre, stale, bootstrapped int
-		var origin, mode string
+		var topicsRaw, origin, mode string
 		var lKind, lLabel, lTitle, lSum, lBody, lPub, lURL string
 		var bSHA, bMsg, bComm, bURL string
 		var lastFetched string
 
 		if err := rows.Scan(
-			&r.ID, &r.FullName, &r.Description, &r.HTMLURL, &r.Stars, &r.Language,
+			&r.ID, &r.FullName, &r.Description, &r.HTMLURL, &r.Stars, &r.Language, &topicsRaw,
 			&archived, &isPriv, &r.GroupID, &r.Priority, &origin, &mode,
 			&incPre, &r.BranchOverride, &r.UpdateCmd, &r.Note,
 			&lKind, &lLabel, &lTitle, &lSum, &lBody, &lPub, &lURL, &latestPre,
@@ -265,6 +277,7 @@ func (s *Store) queryRepos(whereAndOrder string, args ...any) ([]domain.TrackedR
 			return nil, err
 		}
 
+		r.Topics = splitTopics(topicsRaw)
 		r.Archived = archived == 1
 		r.IsPrivate = isPriv == 1
 		r.Origin = domain.RepoOrigin(origin)
@@ -310,6 +323,7 @@ type RepoSnapshotUpdate struct {
 	HTMLURL       string
 	Stars         int
 	Language      string
+	Topics        []string
 	Archived      bool
 	IsPrivate     bool
 	Latest        *domain.Update
@@ -396,7 +410,7 @@ func (s *Store) ApplyRepoSnapshot(up RepoSnapshotUpdate) error {
 
 	_, err = tx.Exec(`
 		UPDATE tracked_repos SET
-			full_name = ?, description = ?, html_url = ?, stars = ?, language = ?,
+			full_name = ?, description = ?, html_url = ?, stars = ?, language = ?, topics = ?,
 			archived = ?, is_private = ?,
 			latest_kind = ?, latest_label = ?, latest_title = ?, latest_summary = ?, latest_body = ?,
 			latest_published_at = ?, latest_url = ?, latest_is_prerelease = ?,
@@ -404,7 +418,7 @@ func (s *Store) ApplyRepoSnapshot(up RepoSnapshotUpdate) error {
 			stale_release = ?, seen_label = ?, bootstrapped = ?,
 			status = 'ok', error_message = '', last_fetched_at = ?
 		WHERE id = ?
-	`, targetName, up.Description, up.HTMLURL, up.Stars, up.Language,
+	`, targetName, up.Description, up.HTMLURL, up.Stars, up.Language, joinTopics(up.Topics),
 		boolToInt(up.Archived), boolToInt(up.IsPrivate),
 		lKind, lLabel, lTitle, lSum, lBody, lPub, lURL, lPre,
 		bSHA, bMsg, bComm, bURL,

@@ -8,13 +8,12 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/nth/github-foss-tracker/internal/collector"
-	"github.com/nth/github-foss-tracker/internal/domain"
+	"github.com/nth/github-foss-tracker/internal/configsync"
 	"github.com/nth/github-foss-tracker/internal/server"
 	"github.com/nth/github-foss-tracker/internal/store"
 )
@@ -31,31 +30,23 @@ func main() {
 	}
 	defer st.Close()
 
-	if syncIntervalMin := parseSyncInterval(os.Getenv("SYNC_INTERVAL")); syncIntervalMin >= domain.MinSyncIntervalMinutes {
-		if cur, err := st.GetSettings(); err == nil {
-			cur.SyncIntervalMinutes = syncIntervalMin
-			_, _ = st.UpdateSettings(cur)
-		}
-	}
-
-	if seedPath := strings.TrimSpace(os.Getenv("CONFIG_SEED_PATH")); seedPath != "" {
-		if count, err := st.CountTrackedRepos(); err == nil && count == 0 {
-			if raw, err := os.ReadFile(seedPath); err == nil {
-				if err := st.ImportConfigYAML(raw, time.Now().UTC()); err != nil {
-					log.Printf("warning: import seed config %q: %v", seedPath, err)
-				}
-			}
-		}
-	}
-
 	ghToken := strings.TrimSpace(os.Getenv("GITHUB_TOKEN"))
 	ghEndpoint := strings.TrimSpace(os.Getenv("GITHUB_GRAPHQL_URL"))
 	client := collector.NewClient(ghEndpoint, ghToken, nil)
 	syncer := collector.NewSyncer(st, client)
 
+	configPath := strings.TrimSpace(os.Getenv("CONFIG_PATH"))
+	cfgSync := configsync.New(st, configPath, configsync.Options{
+		OnReload: syncer.NotifyScheduleChanged,
+	})
+	if err := cfgSync.Init(); err != nil {
+		log.Fatalf("init external config: %v", err)
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	cfgSync.Start(ctx)
 	syncer.StartScheduler(ctx)
 	syncer.MaybeStartInitialSync(ctx)
 
@@ -64,6 +55,11 @@ func main() {
 		Addr:        addr,
 		AuthToken:   strings.TrimSpace(os.Getenv("AUTH_TOKEN")),
 		CORSOrigins: splitCSV(os.Getenv("CORS_ORIGINS")),
+		OnConfigMutated: func() {
+			if err := cfgSync.SyncToFile(); err != nil {
+				log.Printf("warning: write config %q: %v", configPath, err)
+			}
+		},
 	})
 
 	httpServer := &http.Server{
@@ -103,18 +99,4 @@ func splitCSV(raw string) []string {
 		}
 	}
 	return out
-}
-
-func parseSyncInterval(raw string) int {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return 0
-	}
-	if d, err := time.ParseDuration(raw); err == nil {
-		return int(d.Minutes())
-	}
-	if m, err := strconv.Atoi(raw); err == nil {
-		return m
-	}
-	return 0
 }

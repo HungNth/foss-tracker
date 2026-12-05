@@ -25,17 +25,19 @@ RUN go build -ldflags="-s -w" -o /foss-tracker ./cmd/server
 
 # Stage 3: Minimal runtime image
 FROM alpine:3.21
-RUN apk add --no-cache ca-certificates tzdata \
- && adduser -D -H -u 10001 app \
- && mkdir -p /data \
- && chown -R app:app /data
+RUN apk add --no-cache ca-certificates tzdata su-exec \
+ && mkdir -p /data /config
 
 COPY --from=go-builder /foss-tracker /foss-tracker
+COPY scripts/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
-VOLUME ["/data"]
+VOLUME ["/data", "/config"]
 ENV DB_PATH=/data/foss-tracker.db \
-    LISTEN_ADDR=:8080
+    LISTEN_ADDR=:8080 \
+    CONFIG_PATH=/config/config.yaml \
+    PUID=1000 \
+    PGID=1000
 
 EXPOSE 8080
-USER app
-ENTRYPOINT ["/foss-tracker"]
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]

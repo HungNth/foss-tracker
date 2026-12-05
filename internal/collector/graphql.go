@@ -94,6 +94,13 @@ type gqlRepoNode struct {
 	PrimaryLanguage *struct {
 		Name string `json:"name"`
 	} `json:"primaryLanguage"`
+	RepositoryTopics *struct {
+		Nodes []struct {
+			Topic struct {
+				Name string `json:"name"`
+			} `json:"topic"`
+		} `json:"nodes"`
+	} `json:"repositoryTopics"`
 	Releases *struct {
 		Nodes []struct {
 			TagName      string    `json:"tagName"`
@@ -335,6 +342,7 @@ func (c *Client) execPass1Batch(ctx context.Context, batch []RepoTarget) ([]Repo
 				isArchived
 				isPrivate
 				primaryLanguage { name }
+				repositoryTopics(first: 20) { nodes { topic { name } } }
 				%s
 				defaultBranchRef {
 					name
@@ -458,6 +466,13 @@ func convertRepoNode(node gqlRepoNode) *domain.FetchedRepo {
 	}
 	if node.PrimaryLanguage != nil {
 		fr.Language = node.PrimaryLanguage.Name
+	}
+	if node.RepositoryTopics != nil {
+		rawTopics := make([]string, 0, len(node.RepositoryTopics.Nodes))
+		for _, tn := range node.RepositoryTopics.Nodes {
+			rawTopics = append(rawTopics, tn.Topic.Name)
+		}
+		fr.Topics = domain.NormalizeTopics(rawTopics)
 	}
 	if node.Releases != nil {
 		for _, r := range node.Releases.Nodes {

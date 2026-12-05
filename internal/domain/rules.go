@@ -247,6 +247,27 @@ func SummarizeMarkdown(md string, maxRunes int) string {
 	return strings.TrimSpace(string(runes[:cut])) + "…"
 }
 
+// NormalizeTopics trims, lowercases, and deduplicates repository topic slugs in stable order.
+func NormalizeTopics(raw []string) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, t := range raw {
+		tok := strings.ToLower(strings.TrimSpace(t))
+		if tok == "" {
+			continue
+		}
+		if _, dup := seen[tok]; dup {
+			continue
+		}
+		seen[tok] = struct{}{}
+		out = append(out, tok)
+	}
+	return out
+}
+
 // FirstLine returns the trimmed first non-empty line of a multi-line message.
 func FirstLine(msg string) string {
 	for _, line := range strings.Split(msg, "\n") {

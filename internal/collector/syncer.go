@@ -222,6 +222,15 @@ func (s *Syncer) RefreshRepo(ctx context.Context, repoID int64) (domain.TrackedR
 	return s.store.GetTrackedRepo(repo.ID)
 }
 
+// FetchRepoReadme resolves a Tracked Repo by ID or owner/name and fetches its README on demand without storing it.
+func (s *Syncer) FetchRepoReadme(ctx context.Context, ref string, maxBytes int) (domain.RepoReadmeResponse, error) {
+	repo, err := s.store.GetTrackedRepoByRef(ref)
+	if err != nil {
+		return domain.RepoReadmeResponse{}, err
+	}
+	return s.client.FetchRepoReadme(ctx, repo.FullName, maxBytes)
+}
+
 func (s *Syncer) persistFetchedRepo(repo domain.TrackedRepo, fetched *domain.FetchedRepo, fetchedAt time.Time) error {
 	commit := fetched.DefaultCommit
 	if repo.BranchOverride != "" && fetched.BranchCommit != nil {
@@ -253,6 +262,7 @@ func (s *Syncer) persistFetchedRepo(repo domain.TrackedRepo, fetched *domain.Fet
 		HTMLURL:       fetched.HTMLURL,
 		Stars:         fetched.Stars,
 		Language:      fetched.Language,
+		Topics:        fetched.Topics,
 		Archived:      fetched.Archived,
 		IsPrivate:     fetched.IsPrivate,
 		Latest:        latest,

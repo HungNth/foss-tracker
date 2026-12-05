@@ -616,4 +616,59 @@ describe("Ticket 08: Detail Drawer XSS Sanitization, Inline Editing, Settings & 
     await user.click(screen.getByRole("button", { name: "Devolutions/UniGetUI" }));
     expect(await screen.findByRole("dialog", { name: "Devolutions/UniGetUI details" })).toBeInTheDocument();
   });
+
+  it("renders Settings MCP Server (AI Agents) panel across Web and Extension modes with conditional auth placeholder and clipboard copy", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    // 1. Web mode with auth disabled -> uses window.location.origin + /mcp and omits headers
+    const { adapter: webAdapter } = createTestAdapter();
+    render(<App adapter={webAdapter} now={FIXTURE_NOW} />);
+    await screen.findByTestId("repo-card-1");
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+
+    const mcpUrlInput = await screen.findByLabelText("MCP Server URL");
+    const expectedWebUrl = `${window.location.origin.replace(/\/+$/, "")}/mcp`;
+    expect(mcpUrlInput).toHaveValue(expectedWebUrl);
+
+    const webSnippet = screen.getByLabelText("MCP client configuration JSON").textContent ?? "";
+    expect(webSnippet).toContain(expectedWebUrl);
+    expect(webSnippet).not.toContain("Authorization");
+
+    await user.click(screen.getByRole("button", { name: "Copy URL" }));
+    expect(writeText).toHaveBeenCalledWith(expectedWebUrl);
+    expect(await screen.findByRole("button", { name: "Copied URL" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Copy Config" }));
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining(expectedWebUrl));
+    expect(await screen.findByRole("button", { name: "Copied Config" })).toBeInTheDocument();
+
+    // Close Web dialog before testing Extension + auth enabled
+    await user.click(screen.getByRole("button", { name: "Close" }));
+
+    // 2. Extension mode with auth enabled -> uses configured serverUrl + /mcp and includes non-secret placeholder only
+    const { adapter: extAdapter } = createTestAdapter();
+    extAdapter.kind = "extension";
+    extAdapter.getAuthStatus = async () => ({ enabled: true, authenticated: true });
+    extAdapter.getExtensionSettings = async () => ({
+      serverUrl: "https://tracker.tailnet.ts.net/",
+      apiToken: "super-secret-live-token",
+      refreshMinutes: 60,
+    });
+
+    render(<App adapter={extAdapter} now={FIXTURE_NOW} />);
+    await user.click((await screen.findAllByRole("button", { name: "Settings" }))[1]);
+
+    const extUrlInput = await screen.findByLabelText("MCP Server URL");
+    await waitFor(() => expect(extUrlInput).toHaveValue("https://tracker.tailnet.ts.net/mcp"));
+
+    const extSnippet = screen.getByLabelText("MCP client configuration JSON").textContent ?? "";
+    expect(extSnippet).toContain("https://tracker.tailnet.ts.net/mcp");
+    expect(extSnippet).toContain("Bearer <YOUR_AUTH_TOKEN>");
+    expect(extSnippet).not.toContain("super-secret-live-token");
+  });
 });

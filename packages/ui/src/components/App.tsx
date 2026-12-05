@@ -465,6 +465,7 @@ export function App({ adapter, now }: AppProps) {
         <SettingsModal
           groups={feed?.groups ?? []}
           adapter={adapter}
+          authEnabled={authEnabled}
           onClose={() => setSettingsOpen(false)}
           onUpdated={async () => {
             await loadFeed(filter.showArchivedStars, filter.query);

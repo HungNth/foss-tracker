@@ -37,6 +37,7 @@ type fakeGitHubHandler struct {
 	stars        []fakeStar
 	starsPerPage int
 	aliasErrors  map[string]string // fullName -> error message
+	readmes      map[string]string // lower(fullName) -> README content
 	batchDelay   time.Duration
 	requestCount atomic.Int32
 }
@@ -45,6 +46,7 @@ func newFakeGitHub() *fakeGitHubHandler {
 	return &fakeGitHubHandler{
 		repos:       make(map[string]map[string]any),
 		aliasErrors: make(map[string]string),
+		readmes:     make(map[string]string),
 	}
 }
 
@@ -131,6 +133,33 @@ func (f *fakeGitHubHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			data[alias] = repoNode
+		}
+	} else if strings.Contains(body.Query, "RepoReadme") {
+		owner, _ := body.Variables["owner"].(string)
+		name, _ := body.Variables["name"].(string)
+		fullName := owner + "/" + name
+		f.mu.Lock()
+		_, repoKnown := f.repos[strings.ToLower(fullName)]
+		readme, hasReadme := f.readmes[strings.ToLower(fullName)]
+		f.mu.Unlock()
+		if !repoKnown && !hasReadme {
+			data["repository"] = nil
+		} else {
+			var r1 map[string]any
+			if hasReadme {
+				r1 = map[string]any{
+					"text":     readme,
+					"byteSize": len(readme),
+				}
+			}
+			data["repository"] = map[string]any{
+				"nameWithOwner": fullName,
+				"r1":            r1,
+				"r2":            nil,
+				"r3":            nil,
+				"r4":            nil,
+				"r5":            nil,
+			}
 		}
 	}
 

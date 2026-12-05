@@ -80,6 +80,7 @@ type TrackedRepo struct {
 	HTMLURL             string                 `json:"html_url"`
 	Stars               int                    `json:"stars"`
 	Language            string                 `json:"language,omitempty"`
+	Topics              []string               `json:"topics,omitempty"`
 	Archived            bool                   `json:"archived"`
 	IsPrivate           bool                   `json:"is_private"`
 	GroupID             string                 `json:"group"`
@@ -200,6 +201,7 @@ type FetchedRepo struct {
 	HTMLURL       string
 	Stars         int
 	Language      string
+	Topics        []string
 	Archived      bool
 	IsPrivate     bool
 	Releases      []FetchedRelease
@@ -244,4 +246,129 @@ type ConfigRepoYAML struct {
 	Branch             string    `yaml:"branch,omitempty"`
 	UpdateCmd          string    `yaml:"update_cmd,omitempty"`
 	Note               string    `yaml:"note,omitempty"`
+}
+
+// RepoQueryFilter configures paginated server-side querying for AI agents and scripts.
+type RepoQueryFilter struct {
+	Query       string
+	Group       string
+	Priority    int
+	Origin      string
+	Language    string
+	Archived    string // "" (default: hide starred archived) | "true" | "false" | "all"
+	Unorganized *bool
+	HasNote     *bool
+	Sort        string // "priority" (default) | "stars" | "updated" | "name"
+	Limit       int
+	Offset      int
+}
+
+// CompactRepo is a lightweight Tracked Repo projection omitting heavy release bodies.
+type CompactRepo struct {
+	ID            int64      `json:"id"`
+	FullName      string     `json:"full_name"`
+	Description   string     `json:"description,omitempty"`
+	HTMLURL       string     `json:"html_url"`
+	Stars         int        `json:"stars"`
+	Language      string     `json:"language,omitempty"`
+	Topics        []string   `json:"topics,omitempty"`
+	Archived      bool       `json:"archived"`
+	IsPrivate     bool       `json:"is_private"`
+	GroupID       string     `json:"group"`
+	Priority      Priority   `json:"priority"`
+	Origin        RepoOrigin `json:"origin"`
+	TrackMode     TrackMode  `json:"track_mode"`
+	UpdateCmd     string     `json:"update_cmd,omitempty"`
+	Note          string     `json:"note,omitempty"`
+	LatestKind    UpdateKind `json:"latest_kind,omitempty"`
+	LatestLabel   string     `json:"latest_label,omitempty"`
+	LatestSummary string     `json:"latest_summary,omitempty"`
+	LatestAt      *time.Time `json:"latest_at,omitempty"`
+	StaleRelease  bool       `json:"stale_release"`
+	Unread        bool       `json:"unread"`
+	Status        string     `json:"status"`
+}
+
+// RepoQueryResponse wraps paginated compact query results.
+type RepoQueryResponse struct {
+	Total   int           `json:"total"`
+	Limit   int           `json:"limit"`
+	Offset  int           `json:"offset"`
+	HasMore bool          `json:"has_more"`
+	Repos   []CompactRepo `json:"repos"`
+}
+
+// BulkRepoItem represents a single batch curation or exclusion change.
+type BulkRepoItem struct {
+	ID                 int64      `json:"id,omitempty"`
+	Repo               string     `json:"repo,omitempty"`
+	Group              *string    `json:"group,omitempty"`
+	Priority           *Priority  `json:"priority,omitempty"`
+	TrackMode          *TrackMode `json:"track_mode,omitempty"`
+	IncludePrereleases *bool      `json:"include_prereleases,omitempty"`
+	BranchOverride     *string    `json:"branch_override,omitempty"`
+	UpdateCmd          *string    `json:"update_cmd,omitempty"`
+	Note               *string    `json:"note,omitempty"`
+	Exclude            bool       `json:"exclude,omitempty"`
+	ExcludeReason      string     `json:"exclude_reason,omitempty"`
+}
+
+// BulkUpdateRequest applies batch curation updates with optional overwrite protection.
+type BulkUpdateRequest struct {
+	Overwrite bool           `json:"overwrite"`
+	Items     []BulkRepoItem `json:"items"`
+}
+
+// BulkSkippedItem reports a repository skipped because it already had manual curation.
+type BulkSkippedItem struct {
+	Repo   string `json:"repo"`
+	Reason string `json:"reason"`
+}
+
+// BulkErrorItem reports a per-item validation or lookup failure inside a bulk request.
+type BulkErrorItem struct {
+	Repo  string `json:"repo"`
+	Error string `json:"error"`
+}
+
+// BulkUpdateResponse summarizes updated, skipped, and errored repositories in a batch.
+type BulkUpdateResponse struct {
+	Updated []string          `json:"updated"`
+	Skipped []BulkSkippedItem `json:"skipped"`
+	Errors  []BulkErrorItem   `json:"errors"`
+}
+
+// NamedCount pairs a language or topic label with its repository count.
+type NamedCount struct {
+	Name  string `json:"name"`
+	Count int    `json:"count"`
+}
+
+// CollectionStats summarizes collection health, organization progress, and taxonomy breakdowns.
+type CollectionStats struct {
+	TotalRepos     int          `json:"total_repos"`
+	VisibleRepos   int          `json:"visible_repos"`
+	OrganizedRepos int          `json:"organized_repos"`
+	Unorganized    int          `json:"unorganized_repos"`
+	WithNotes      int          `json:"with_notes"`
+	ArchivedRepos  int          `json:"archived_repos"`
+	ErrorRepos     int          `json:"error_repos"`
+	UnreadTotal    int          `json:"unread_total"`
+	Groups         []Group      `json:"groups"`
+	TopLanguages   []NamedCount `json:"top_languages"`
+	TopTopics      []NamedCount `json:"top_topics"`
+}
+
+// RepoEvidence holds deterministic local repository state and cached Updates without live GitHub requests.
+type RepoEvidence struct {
+	Repo          TrackedRepo `json:"repo"`
+	RecentUpdates []Update    `json:"recent_updates"`
+}
+
+// RepoReadmeResponse returns an on-demand UTF-8 bounded README slice fetched from GitHub.
+type RepoReadmeResponse struct {
+	FullName   string `json:"full_name"`
+	Content    string `json:"content"`
+	Truncated  bool   `json:"truncated"`
+	ByteLength int    `json:"byte_length"`
 }
