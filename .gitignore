@@ -14,3 +14,4 @@ test-results/
 .DS_Store
 .env
 config/config.yaml
+.agents/mcp_config.json
