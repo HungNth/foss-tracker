@@ -3,6 +3,7 @@ import { AlertTriangle, Ban, Check, Clock, ExternalLink, RefreshCw, Trash2, X } 
 import { renderSafeMarkdown } from "../markdown";
 import type { Group, Priority, RuntimeAdapter, TrackMode, TrackedRepo, Update } from "../types";
 import { formatLocalDateTime, formatRelativeTime, safeHttpsUrl } from "../utils";
+import { ConfirmDeleteRepoModal } from "./ConfirmDeleteRepoModal";
 import { useBackdropDismiss } from "./useBackdropDismiss";
 import { useBodyScrollLock } from "./useBodyScrollLock";
 import { useOverlayPresence } from "./useOverlayPresence";
@@ -44,6 +45,8 @@ export function DetailDrawer({ open, repo, groups, adapter, now, onClose, onRepo
   const [note, setNote] = useState(displayRepo?.note ?? "");
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
   const activeRepoId = displayRepo?.id ?? 0;
@@ -74,6 +77,8 @@ export function DetailDrawer({ open, repo, groups, adapter, now, onClose, onRepo
   useEffect(() => {
     clearSaved();
     setErrorMsg(null);
+    setConfirmDeleteOpen(false);
+    setDeleteError(null);
   }, [clearSaved, open, activeRepoId]);
 
   useEffect(() => {
@@ -237,17 +242,24 @@ export function DetailDrawer({ open, repo, groups, adapter, now, onClose, onRepo
     }
   };
 
-  const handleDelete = async () => {
+  const handleOpenDeleteConfirm = () => {
+    setDeleteError(null);
+    setConfirmDeleteOpen(true);
+  };
+
+  const handleConfirmDelete = async () => {
     const targetRepoId = displayRepo.id;
     setBusy(true);
+    setDeleteError(null);
     try {
       await adapter.deleteRepo(targetRepoId);
       if (!isCurrentMounted(targetRepoId)) return;
+      setConfirmDeleteOpen(false);
       onRepoRemoved(targetRepoId);
       onClose();
     } catch (err) {
       if (isCurrentMounted(targetRepoId)) {
-        setErrorMsg(err instanceof Error ? err.message : "Delete failed");
+        setDeleteError(err instanceof Error ? err.message : "Delete failed");
       }
     } finally {
       if (isCurrentMounted(targetRepoId)) {
@@ -360,7 +372,7 @@ export function DetailDrawer({ open, repo, groups, adapter, now, onClose, onRepo
             <button
               type="button"
               disabled={busy}
-              onClick={() => void handleDelete()}
+              onClick={handleOpenDeleteConfirm}
               className="ml-auto inline-flex items-center gap-1 rounded-lg border border-down/30 px-2.5 py-1.5 text-[12px] text-down transition-all duration-150 ease-out hover:bg-down/10 active:scale-[0.98] disabled:opacity-50 disabled:active:scale-100"
             >
               <Trash2 size={13} />
@@ -548,6 +560,19 @@ export function DetailDrawer({ open, repo, groups, adapter, now, onClose, onRepo
           </section>
         </div>
       </div>
+
+      <ConfirmDeleteRepoModal
+        open={confirmDeleteOpen && isActive}
+        repoFullName={displayRepo.full_name}
+        isStarred={displayRepo.origin === "starred" || displayRepo.origin === "custom+starred"}
+        busy={busy}
+        errorMsg={deleteError}
+        onCancel={() => {
+          setConfirmDeleteOpen(false);
+          setDeleteError(null);
+        }}
+        onConfirm={() => void handleConfirmDelete()}
+      />
     </div>
   );
 }

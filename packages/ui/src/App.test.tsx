@@ -902,8 +902,10 @@ describe("In-Place Detail Drawer Save & Scroll Preservation (Ticket 02)", () => 
     await user.click(within(drawer).getByRole("button", { name: "Switch to commit" }));
     await waitFor(() => expect(patchSpy).toHaveBeenCalledWith(4, { track_mode: "commit" }));
 
-    // 4. Delete inside drawer removes repo & decrements visible count
+    // 4. Delete inside drawer requires confirmation popup -> confirm removes repo & decrements visible count
     await user.click(within(drawer).getByRole("button", { name: "Delete" }));
+    const confirmDialog = await screen.findByRole("dialog", { name: "Confirm delete repository" });
+    await user.click(within(confirmDialog).getByRole("button", { name: "Delete repo" }));
     await waitFor(() => expect(screen.queryByTestId("repo-card-4")).not.toBeInTheDocument());
     expect(within(kpiSection).getByRole("button", { name: /Stale Releases/i })).toHaveTextContent("0");
 
@@ -1053,5 +1055,67 @@ describe("Overlay Enter/Exit Presence & Reduced Motion (Ticket 02)", () => {
     } finally {
       window.matchMedia = origMatchMedia;
     }
+  });
+});
+
+describe("Delete Repo Confirmation Modal (Ticket 04)", () => {
+  it("requires confirmation, preserves DetailDrawer on Cancel/Escape/backdrop click, shows inline error on failure, and deletes on confirm", async () => {
+    const user = userEvent.setup();
+    const { adapter } = createTestAdapter();
+    const fetchFeedSpy = vi.spyOn(adapter, "fetchFeed");
+    const deleteSpy = vi.spyOn(adapter, "deleteRepo");
+
+    render(<App adapter={adapter} now={FIXTURE_NOW} />);
+
+    const card1 = await screen.findByTestId("repo-card-1");
+    await user.click(within(card1).getByRole("button", { name: "Details" }));
+    const drawer = await screen.findByRole("dialog", { name: "Devolutions/UniGetUI details" });
+
+    // Edit Note unsaved draft to verify cancelling delete keeps DetailDrawer open & draft intact
+    const noteInput = within(drawer).getByLabelText("Note");
+    await user.type(noteInput, "Unsaved draft");
+
+    // 1. Clicking Delete opens confirmation modal without calling deleteRepo
+    await user.click(within(drawer).getByRole("button", { name: "Delete" }));
+    let confirmDialog = await screen.findByRole("dialog", { name: "Confirm delete repository" });
+    expect(within(confirmDialog).getByText("Devolutions/UniGetUI")).toBeInTheDocument();
+    expect(within(confirmDialog).getByText(/re-import it unless you use Exclude/i)).toBeInTheDocument();
+    expect(deleteSpy).not.toHaveBeenCalled();
+
+    // 2. Pressing Escape closes ONLY confirmation modal while keeping DetailDrawer open
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Confirm delete repository" })).not.toBeInTheDocument());
+    expect(screen.getByRole("dialog", { name: "Devolutions/UniGetUI details" })).toBeInTheDocument();
+    expect(within(drawer).getByLabelText("Note")).toHaveValue("Core Windows updaterUnsaved draft");
+
+    // 3. Clicking Cancel closes confirmation modal without deleting
+    await user.click(within(drawer).getByRole("button", { name: "Delete" }));
+    confirmDialog = await screen.findByRole("dialog", { name: "Confirm delete repository" });
+    await user.click(within(confirmDialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Confirm delete repository" })).not.toBeInTheDocument());
+    expect(screen.getByRole("dialog", { name: "Devolutions/UniGetUI details" })).toBeInTheDocument();
+
+    // 4. Clicking confirmation backdrop closes ONLY confirmation modal without closing drawer
+    await user.click(within(drawer).getByRole("button", { name: "Delete" }));
+    confirmDialog = await screen.findByRole("dialog", { name: "Confirm delete repository" });
+    await user.click(confirmDialog.parentElement as HTMLElement);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Confirm delete repository" })).not.toBeInTheDocument());
+    expect(screen.getByRole("dialog", { name: "Devolutions/UniGetUI details" })).toBeInTheDocument();
+
+    // 5. Failed delete surfaces inline alert inside confirmation modal and keeps it open
+    deleteSpy.mockRejectedValueOnce(new Error("Delete forbidden"));
+    await user.click(within(drawer).getByRole("button", { name: "Delete" }));
+    confirmDialog = await screen.findByRole("dialog", { name: "Confirm delete repository" });
+    await user.click(within(confirmDialog).getByRole("button", { name: "Delete repo" }));
+    expect(await within(confirmDialog).findByRole("alert")).toHaveTextContent("Delete forbidden");
+    expect(screen.getByRole("dialog", { name: "Confirm delete repository" })).toBeInTheDocument();
+
+    // 6. Confirming Delete repo deletes, updates KPIs in place without fetchFeed, closes both dialogs, and unlocks scroll
+    await user.click(within(confirmDialog).getByRole("button", { name: "Delete repo" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Confirm delete repository" })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Devolutions/UniGetUI details" })).not.toBeInTheDocument());
+    expect(screen.queryByTestId("repo-card-1")).not.toBeInTheDocument();
+    expect(document.documentElement.style.overflow).toBe("");
+    expect(fetchFeedSpy).toHaveBeenCalledTimes(1);
   });
 });
