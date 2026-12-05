@@ -405,6 +405,7 @@ export function App({ adapter, now }: AppProps) {
               repos={filteredRepos}
               groupsById={groupsById}
               viewMode={viewMode}
+              selectedRepoId={selectedRepo?.id ?? null}
               loading={loading}
               stale={stale}
               hasAnyReposInFeed={(feed?.stats.total_repos ?? 0) > 0}

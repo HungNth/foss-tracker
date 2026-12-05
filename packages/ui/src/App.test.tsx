@@ -748,3 +748,50 @@ describe("Ticket 08: Detail Drawer XSS Sanitization, Inline Editing, Settings & 
     }
   });
 });
+
+describe("Compact Row Index & Active Selection Highlight (Ticket 01)", () => {
+  it("renders sequential 1..N indices in Compact mode, renumbers on filter/sort, omits in Cards, and highlights selected row/card", async () => {
+    const user = userEvent.setup();
+    const { adapter } = createTestAdapter();
+    render(<App adapter={adapter} now={FIXTURE_NOW} />);
+
+    await screen.findByTestId("repo-card-1");
+
+    // Cards mode must NOT render Compact sequence indices
+    expect(screen.queryByTestId("repo-row-index-1")).not.toBeInTheDocument();
+
+    // Selecting a repo in Cards mode sets data-selected="true" and clears on close
+    await user.click(within(screen.getByTestId("repo-card-1")).getByRole("button", { name: "Details" }));
+    expect(screen.getByTestId("repo-card-1")).toHaveAttribute("data-selected", "true");
+    await user.click(screen.getByRole("button", { name: "Close drawer" }));
+    expect(screen.getByTestId("repo-card-1")).not.toHaveAttribute("data-selected");
+
+    // Switch to Compact mode -> renders 1..9 sequentially in current sort order (P1: 1,2,3 | P2: 5,6,7,4 | P3: 9,8)
+    await user.click(screen.getByRole("button", { name: "Compact" }));
+    const initialIndices = await Promise.all(
+      [1, 2, 3, 5, 6, 7, 4, 9, 8].map(async (id) => Number((await screen.findByTestId(`repo-row-index-${id}`)).textContent))
+    );
+    expect(initialIndices).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(screen.getByTestId("repo-row-index-1")).toHaveAttribute("aria-hidden", "true");
+
+    // Clicking a row in Compact mode highlights it while DetailDrawer is open
+    await user.click(within(screen.getByTestId("repo-row-4")).getByRole("button", { name: "owner/stale-cli" }));
+    expect(screen.getByTestId("repo-row-4")).toHaveAttribute("data-selected", "true");
+    expect(screen.getByTestId("repo-row-1")).not.toHaveAttribute("data-selected");
+    await user.click(screen.getByRole("button", { name: "Close drawer" }));
+    expect(screen.getByTestId("repo-row-4")).not.toHaveAttribute("data-selected");
+
+    // Filtering by AI & Agents renumbers visible rows starting from 1
+    await user.click(screen.getByRole("button", { name: /AI & Agents/i }));
+    expect(screen.getByTestId("repo-row-index-5")).toHaveTextContent("1");
+    expect(screen.getByTestId("repo-row-index-6")).toHaveTextContent("2");
+
+    // Switching sort to Recent while filtered on Dev & CLI renumbers cleanly (id 2, 3, 4, 8 -> recent: 2, 3, 4, 8)
+    await user.click(screen.getByRole("button", { name: /Dev & CLI/i }));
+    await user.click(screen.getByRole("button", { name: "Recent" }));
+    expect(screen.getByTestId("repo-row-index-2")).toHaveTextContent("1");
+    expect(screen.getByTestId("repo-row-index-3")).toHaveTextContent("2");
+    expect(screen.getByTestId("repo-row-index-4")).toHaveTextContent("3");
+    expect(screen.getByTestId("repo-row-index-8")).toHaveTextContent("4");
+  });
+});

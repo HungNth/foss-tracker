@@ -19,6 +19,7 @@ interface RepoListProps {
   repos: TrackedRepo[];
   groupsById: Record<string, Group>;
   viewMode: ViewMode;
+  selectedRepoId?: number | null;
   loading: boolean;
   stale: boolean;
   hasAnyReposInFeed: boolean;
@@ -113,6 +114,7 @@ export function RepoList({
   repos,
   groupsById,
   viewMode,
+  selectedRepoId = null,
   loading,
   stale,
   hasAnyReposInFeed,
@@ -184,25 +186,40 @@ export function RepoList({
   const containerStateClass = stale ? "opacity-40 pointer-events-none" : "";
 
   if (viewMode === "compact") {
+    const indexWidthClass =
+      repos.length >= 1000 ? "min-w-[4ch]" : repos.length >= 100 ? "min-w-[3ch]" : "min-w-[2ch]";
+
     return (
       <div
         onMouseEnter={() => onHoverListChange?.(true)}
         onMouseLeave={() => onHoverListChange?.(false)}
-        className={`overflow-hidden rounded-2xl border border-line bg-card card-surface ${containerStateClass}`}
+        className={`[overflow-anchor:none] overflow-hidden rounded-2xl border border-line bg-card card-surface ${containerStateClass}`}
       >
         <div className="divide-y divide-line">
-          {repos.map((repo) => {
+          {repos.map((repo, idx) => {
             const grp = groupsById[repo.group];
             const updateUrl = safeHttpsUrl(repo.latest?.url) ?? safeHttpsUrl(repo.html_url);
             const relTime = formatRelativeTime(repo.latest?.published_at, now);
             const exactTime = formatLocalDateTime(repo.latest?.published_at);
+            const isSelected = selectedRepoId === repo.id;
 
             return (
               <div
                 key={repo.id}
-                className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 hover:bg-soft/60"
+                data-testid={`repo-row-${repo.id}`}
+                data-selected={isSelected ? "true" : undefined}
+                className={`flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 transition-colors ${
+                  isSelected ? "bg-accent/[.06] ring-1 ring-inset ring-accent/20" : "hover:bg-soft/60"
+                }`}
               >
                 <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <span
+                    aria-hidden="true"
+                    data-testid={`repo-row-index-${repo.id}`}
+                    className={`tnum shrink-0 select-none text-right text-[12px] text-muted ${indexWidthClass}`}
+                  >
+                    {idx + 1}
+                  </span>
                   <span
                     aria-label={repo.unread ? "Unread" : "Seen"}
                     className={`h-2 w-2 shrink-0 rounded-full ${repo.unread ? "bg-accent" : "bg-line-strong"}`}
@@ -304,7 +321,7 @@ export function RepoList({
     <div
       onMouseEnter={() => onHoverListChange?.(true)}
       onMouseLeave={() => onHoverListChange?.(false)}
-      className={`grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3 min-[112.5rem]:grid-cols-4 ${containerStateClass}`}
+      className={`[overflow-anchor:none] grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3 min-[112.5rem]:grid-cols-4 ${containerStateClass}`}
     >
       {repos.map((repo) => {
         const grp = groupsById[repo.group];
@@ -312,15 +329,19 @@ export function RepoList({
         const relTime = formatRelativeTime(repo.latest?.published_at, now);
         const exactTime = formatLocalDateTime(repo.latest?.published_at);
         const isHighAttention = repo.priority === 1 && repo.unread;
+        const isSelected = selectedRepoId === repo.id;
 
         return (
           <article
             key={repo.id}
             data-testid={`repo-card-${repo.id}`}
+            data-selected={isSelected ? "true" : undefined}
             className={`flex flex-col justify-between gap-3 rounded-2xl border p-4 card-surface transition-colors ${
-              isHighAttention
-                ? "border-accent/35 bg-card ring-1 ring-inset ring-accent/20"
-                : "border-line bg-card hover:border-line-strong"
+              isSelected
+                ? "border-accent/45 bg-accent/[.06] ring-1 ring-inset ring-accent/20"
+                : isHighAttention
+                  ? "border-accent/35 bg-card ring-1 ring-inset ring-accent/20"
+                  : "border-line bg-card hover:border-line-strong"
             }`}
           >
             <div className="flex flex-col gap-2.5">
