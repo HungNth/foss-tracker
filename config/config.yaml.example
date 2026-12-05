@@ -1,0 +1,68 @@
+# Starter configuration for GitHub FOSS Release & Update Tracker.
+# Copy to config/config.yaml (gitignored) to seed an empty database on startup:
+#   1. cp config/config.yaml.example config/config.yaml
+#   2. Uncomment CONFIG_SEED_PATH and the ./config/config.yaml mount in docker-compose.yml
+# Or import this file at any time from Settings -> Import YAML (POST /api/config/import).
+
+# Background Sync Run interval in hours (minimum 0.5h = 30m).
+schedule_hours: 3
+
+stars:
+  enabled: true
+  default_group: stars
+  default_priority: 3
+  exclude_private: true
+  # Starred repositories to ignore without unstarring on GitHub.
+  exclude_repos:
+    - example-org/noisy-repo
+
+# Ordered Groups displayed in the left sidebar.
+groups:
+  - id: core
+    name: Core Apps
+    order: 1
+    color: "#ef4444"
+    description: Daily-driver desktop and system tools
+  - id: dev
+    name: Dev & CLI
+    order: 2
+    color: "#3b82f6"
+    description: Developer toolchains, CLIs, and package managers
+  - id: ai
+    name: AI & Agents
+    order: 3
+    color: "#8b5cf6"
+    description: LLM runtimes, editors, and agent frameworks
+  - id: stars
+    name: GitHub Stars
+    order: 99
+    color: "#6b7280"
+    description: Automatically imported starred repositories
+
+# Custom Tracked Repos (monitored independently of GitHub Stars).
+repos:
+  - repo: jdx/mise
+    group: dev
+    priority: 1
+    track_mode: auto
+    update_cmd: mise self-update
+    note: Runtime & task manager
+
+  - repo: astral-sh/uv
+    group: dev
+    priority: 1
+    track_mode: release
+    include_prereleases: true
+    update_cmd: uv self update
+
+  - repo: cli/cli
+    group: core
+    priority: 2
+    track_mode: tag
+
+  - repo: neovim/neovim
+    group: ai
+    priority: 2
+    track_mode: commit
+    branch: master
+    note: Follow default branch commits

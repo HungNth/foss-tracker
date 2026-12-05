@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -1135,5 +1136,85 @@ func TestTicket06_OptionalAuthTokenAndCORS(t *testing.T) {
 	}
 	if got := preResp.Header.Get("Access-Control-Allow-Origin"); got != "chrome-extension://abcdef123456" {
 		t.Fatalf("unexpected Access-Control-Allow-Origin: %q", got)
+	}
+}
+
+func TestDocsTicket01_StarterConfigYAMLExampleImportsCleanly(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "config", "config.yaml.example"))
+	if err != nil {
+		t.Fatalf("read config/config.yaml.example: %v", err)
+	}
+
+	_, _, apiSrv, _ := setupTestEnv(t, newFakeGitHub())
+	resp, err := http.Post(apiSrv.URL+"/api/config/import", "application/x-yaml", bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("post config import: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("expected 200 on config import, got %d: %s", resp.StatusCode, string(body))
+	}
+
+	// Verify Settings from starter config.
+	settingsResp, _ := http.Get(apiSrv.URL + "/api/settings")
+	var settings domain.Settings
+	_ = json.NewDecoder(settingsResp.Body).Decode(&settings)
+	settingsResp.Body.Close()
+	if !settings.StarsEnabled || settings.StarsDefaultGroup != "stars" || settings.StarsDefaultPrio != 3 || !settings.ExcludePrivate || settings.SyncIntervalMinutes != 180 {
+		t.Fatalf("unexpected imported settings: %+v", settings)
+	}
+
+	// Verify Groups from starter config.
+	grpResp, _ := http.Get(apiSrv.URL + "/api/groups")
+	var grpWrap struct {
+		Groups []domain.Group `json:"groups"`
+	}
+	_ = json.NewDecoder(grpResp.Body).Decode(&grpWrap)
+	grpResp.Body.Close()
+	if len(grpWrap.Groups) < 4 {
+		t.Fatalf("expected >= 4 groups, got %d", len(grpWrap.Groups))
+	}
+	gotGroups := make(map[string]domain.Group, len(grpWrap.Groups))
+	for _, g := range grpWrap.Groups {
+		gotGroups[g.ID] = g
+	}
+	for _, id := range []string{"core", "dev", "ai", "stars"} {
+		if _, ok := gotGroups[id]; !ok {
+			t.Fatalf("missing group %q in imported config", id)
+		}
+	}
+
+	// Verify Excluded Repos from starter config.
+	exResp, _ := http.Get(apiSrv.URL + "/api/excluded")
+	var exWrap struct {
+		Excluded []domain.ExcludedRepo `json:"excluded"`
+	}
+	_ = json.NewDecoder(exResp.Body).Decode(&exWrap)
+	exResp.Body.Close()
+	if len(exWrap.Excluded) != 1 || exWrap.Excluded[0].FullName != "example-org/noisy-repo" {
+		t.Fatalf("unexpected excluded repos: %+v", exWrap.Excluded)
+	}
+
+	// Verify custom Tracked Repos covering all 4 Track Modes.
+	feedResp, _ := http.Get(apiSrv.URL + "/api/feed")
+	var feed domain.FeedResponse
+	_ = json.NewDecoder(feedResp.Body).Decode(&feed)
+	feedResp.Body.Close()
+	reposByName := make(map[string]domain.TrackedRepo, len(feed.Repos))
+	for _, r := range feed.Repos {
+		reposByName[r.FullName] = r
+	}
+	if r, ok := reposByName["jdx/mise"]; !ok || r.TrackMode != domain.TrackAuto || r.UpdateCmd != "mise self-update" || r.Note != "Runtime & task manager" {
+		t.Fatalf("unexpected jdx/mise row: %+v (ok=%v)", r, ok)
+	}
+	if r, ok := reposByName["astral-sh/uv"]; !ok || r.TrackMode != domain.TrackRelease || !r.IncludePrereleases || r.UpdateCmd != "uv self update" {
+		t.Fatalf("unexpected astral-sh/uv row: %+v (ok=%v)", r, ok)
+	}
+	if r, ok := reposByName["cli/cli"]; !ok || r.TrackMode != domain.TrackTag || r.Priority != 2 {
+		t.Fatalf("unexpected cli/cli row: %+v (ok=%v)", r, ok)
+	}
+	if r, ok := reposByName["neovim/neovim"]; !ok || r.TrackMode != domain.TrackCommit || r.BranchOverride != "master" {
+		t.Fatalf("unexpected neovim/neovim row: %+v (ok=%v)", r, ok)
 	}
 }
