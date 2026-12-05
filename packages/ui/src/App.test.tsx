@@ -850,9 +850,67 @@ describe("In-Place Detail Drawer Save & Scroll Preservation (Ticket 02)", () => 
     await user.type(within(drawer).getByLabelText("Note"), "!");
     expect(within(drawer).getByRole("button", { name: "Save changes" })).toBeInTheDocument();
 
+    // Verify Saved button auto-clears back to Save changes after ~1.5s timeout
+    await user.click(within(drawer).getByRole("button", { name: "Save changes" }));
+    expect(await within(drawer).findByRole("button", { name: "Saved" })).toBeInTheDocument();
+    await waitFor(() => expect(within(drawer).getByRole("button", { name: "Save changes" })).toBeInTheDocument(), {
+      timeout: 2500,
+    });
+
     // Closing drawer restores focus with preventScroll: true
     await user.click(within(drawer).getByRole("button", { name: "Close drawer" }));
     await waitFor(() => expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true }));
+    expect(fetchFeedSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("handles Mark seen, Refresh, Switch to commit, Exclude, and Delete in place without fetchFeed reloads", async () => {
+    const user = userEvent.setup();
+    const { adapter } = createTestAdapter();
+    const fetchFeedSpy = vi.spyOn(adapter, "fetchFeed");
+
+    render(<App adapter={adapter} now={FIXTURE_NOW} />);
+    await screen.findByTestId("repo-card-1");
+    expect(fetchFeedSpy).toHaveBeenCalledTimes(1);
+
+    const kpiSection = screen.getByRole("region", { name: "Key metrics" });
+    const sidebar = screen.getByRole("complementary", { name: "Feed navigation" });
+
+    // 1. Mark seen inside drawer updates KPI (Total Unread 5->4, P1 Unread 2->1) without calling fetchFeed
+    await user.click(within(screen.getByTestId("repo-card-1")).getByRole("button", { name: "Details" }));
+    let drawer = await screen.findByRole("dialog", { name: "Devolutions/UniGetUI details" });
+    await user.click(within(drawer).getByRole("button", { name: "Mark seen" }));
+    await waitFor(() => expect(within(kpiSection).getByRole("button", { name: /Total Unread/i })).toHaveTextContent("4"));
+    expect(within(kpiSection).getByRole("button", { name: /P1 Unread/i })).toHaveTextContent("1");
+    expect(within(sidebar).getByRole("button", { name: /Core Apps/i })).toHaveTextContent("0");
+    await user.click(within(drawer).getByRole("button", { name: "Close drawer" }));
+
+    // 2. Refresh on error repo (owner/broken-repo, id=7) updates Sync Errors KPI (1->0) in place
+    await user.click(within(screen.getByTestId("repo-card-7")).getByRole("button", { name: "Details" }));
+    drawer = await screen.findByRole("dialog", { name: "owner/broken-repo details" });
+    await user.click(within(drawer).getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(within(kpiSection).getByRole("button", { name: /Sync Errors/i })).toHaveTextContent("0"));
+    await user.click(within(drawer).getByRole("button", { name: "Close drawer" }));
+
+    // 3. Switch to commit updates repo track_mode without calling fetchFeed
+    const patchSpy = vi.spyOn(adapter, "patchRepo");
+    await user.click(within(screen.getByTestId("repo-card-4")).getByRole("button", { name: "Details" }));
+    drawer = await screen.findByRole("dialog", { name: "owner/stale-cli details" });
+    await user.click(within(drawer).getByRole("button", { name: "Switch to commit" }));
+    await waitFor(() => expect(patchSpy).toHaveBeenCalledWith(4, { track_mode: "commit" }));
+
+    // 4. Delete inside drawer removes repo & decrements visible count
+    await user.click(within(drawer).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(screen.queryByTestId("repo-card-4")).not.toBeInTheDocument());
+    expect(within(kpiSection).getByRole("button", { name: /Stale Releases/i })).toHaveTextContent("0");
+
+    // 5. Exclude inside drawer removes repo & decrements Total Unread (4->3)
+    await user.click(within(screen.getByTestId("repo-card-5")).getByRole("button", { name: "Details" }));
+    drawer = await screen.findByRole("dialog", { name: "owner/commit-agent details" });
+    await user.click(within(drawer).getByRole("button", { name: "Exclude" }));
+    await waitFor(() => expect(screen.queryByTestId("repo-card-5")).not.toBeInTheDocument());
+    expect(within(kpiSection).getByRole("button", { name: /Total Unread/i })).toHaveTextContent("3");
+
+    expect(fetchFeedSpy).toHaveBeenCalledTimes(1);
   });
 });
 

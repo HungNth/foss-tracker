@@ -54,6 +54,15 @@ export function App({ adapter, now }: AppProps) {
   const latestFilterRef = useRef(filter);
   latestFilterRef.current = filter;
   const pendingScrollYRef = useRef<number | null>(null);
+  const closeRafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (closeRafRef.current !== null) {
+        cancelAnimationFrame(closeRafRef.current);
+      }
+    };
+  }, []);
 
   const restoreScrollPosition = useCallback((targetY: number) => {
     if (typeof window === "undefined" || typeof window.scrollTo !== "function") return;
@@ -225,10 +234,19 @@ export function App({ adapter, now }: AppProps) {
     const savedScrollY = typeof window !== "undefined" ? window.scrollY : 0;
     pendingScrollYRef.current = savedScrollY;
     setSelectedRepo(null);
-    requestAnimationFrame(() => {
+    if (closeRafRef.current !== null) {
+      cancelAnimationFrame(closeRafRef.current);
+    }
+    closeRafRef.current = requestAnimationFrame(() => {
+      closeRafRef.current = null;
       const el = lastFocusRef.current;
       if (el && el.isConnected && typeof el.focus === "function") {
-        el.focus({ preventScroll: true });
+        const rect = el.getBoundingClientRect();
+        const inOrNearViewport =
+          typeof window === "undefined" || (rect.bottom >= -120 && rect.top <= window.innerHeight + 120);
+        if (inOrNearViewport) {
+          el.focus({ preventScroll: true });
+        }
       }
       restoreScrollPosition(savedScrollY);
     });

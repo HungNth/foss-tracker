@@ -137,27 +137,38 @@ export function createExtensionAdapter(deps: ExtensionAdapterDeps = {}): Runtime
     },
     markSeen(repoId) {
       return withOptimisticFeedUpdate(
-        (feed) => ({
-          ...feed,
-          repos: feed.repos.map((r) =>
-            r.id === repoId ? { ...r, unread: false, seen_label: r.latest?.label ?? r.seen_label } : r
-          ),
-        }),
+        (feed) => {
+          const target = feed.repos.find((r) => r.id === repoId);
+          return target
+            ? applyRepoUpdateToFeed(
+                feed,
+                { ...target, unread: false, seen_label: target.latest?.label ?? target.seen_label },
+                false
+              )
+            : feed;
+        },
         () => request<TrackedRepo>(`/api/repos/${repoId}/seen`, { method: "POST" })
       );
     },
     async bulkMarkSeen(input: BulkSeenInput) {
       return withOptimisticFeedUpdate(
-        (feed) => ({
-          ...feed,
-          repos: feed.repos.map((r) => {
+        (feed) => {
+          let nextFeed = feed;
+          for (const r of feed.repos) {
             const match =
               input.all ||
               (input.group && r.group === input.group) ||
               (input.repo_ids && input.repo_ids.includes(r.id));
-            return match ? { ...r, unread: false, seen_label: r.latest?.label ?? r.seen_label } : r;
-          }),
-        }),
+            if (match && r.unread) {
+              nextFeed = applyRepoUpdateToFeed(
+                nextFeed,
+                { ...r, unread: false, seen_label: r.latest?.label ?? r.seen_label },
+                false
+              );
+            }
+          }
+          return nextFeed;
+        },
         async () => {
           const res = await request<{ marked_count: number }>("/api/seen/bulk", {
             method: "POST",

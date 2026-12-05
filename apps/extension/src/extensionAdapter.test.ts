@@ -113,6 +113,10 @@ describe("Ticket 09: Manifest V3 Extension Adapter & Background Cache", () => {
     );
     const onlineAdapter = createExtensionAdapter({ storage: mem.storage, fetchFn: onlineFetch });
     await onlineAdapter.markSeen(1);
+    const seenSnap = await onlineAdapter.readCachedFeed!();
+    expect(seenSnap.feed?.stats.unread_total).toBe(KNOWN_TOTALS_FEED.stats.unread_total - 1);
+    expect(seenSnap.feed?.stats.p1_unread).toBe(KNOWN_TOTALS_FEED.stats.p1_unread - 1);
+    expect(seenSnap.feed?.groups.find((g) => g.id === "core")?.unread_count).toBe(0);
     expect(onlineFetch).toHaveBeenCalledWith(
       "https://tracker.local/api/repos/1/seen",
       expect.objectContaining({
@@ -144,6 +148,16 @@ describe("Ticket 09: Manifest V3 Extension Adapter & Background Cache", () => {
 
     const fetchFn = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
+      if (url.endsWith("/api/repos/7/refresh")) {
+        return new Response(
+          JSON.stringify({
+            ...KNOWN_TOTALS_FEED.repos.find((r) => r.id === 7)!,
+            status: "ok",
+            error: undefined,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
       if (url.endsWith("/api/repos/9")) {
         return new Response(JSON.stringify(patchedRepo), {
           status: 200,
@@ -158,8 +172,13 @@ describe("Ticket 09: Manifest V3 Extension Adapter & Background Cache", () => {
 
     const adapter = createExtensionAdapter({ storage: mem.storage, fetchFn });
 
-    await adapter.patchRepo(9, { group: "dev", priority: 1, note: "Updated via drawer" });
+    await adapter.refreshRepo(7);
     let snap = await adapter.readCachedFeed!();
+    expect(snap.feed?.repos.find((r) => r.id === 7)?.status).toBe("ok");
+    expect(snap.feed?.stats.errors).toBe(0);
+
+    await adapter.patchRepo(9, { group: "dev", priority: 1, note: "Updated via drawer" });
+    snap = await adapter.readCachedFeed!();
     expect(snap.feed?.repos.find((r) => r.id === 9)?.note).toBe("Updated via drawer");
     expect(snap.feed?.stats.p1_unread).toBe(3);
     expect(snap.feed?.groups.find((g) => g.id === "dev")?.unread_count).toBe(2);

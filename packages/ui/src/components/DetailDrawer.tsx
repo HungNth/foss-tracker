@@ -31,6 +31,11 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onRepoUpdate
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+  const activeRepoIdRef = useRef(repo.id);
+  activeRepoIdRef.current = repo.id;
+
+  const isCurrentMounted = (targetRepoId: number) => mountedRef.current && activeRepoIdRef.current === targetRepoId;
 
   const clearSaved = useCallback(() => {
     if (savedTimerRef.current) {
@@ -41,9 +46,12 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onRepoUpdate
   }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (savedTimerRef.current) {
         clearTimeout(savedTimerRef.current);
+        savedTimerRef.current = null;
       }
     };
   }, []);
@@ -90,11 +98,12 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onRepoUpdate
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    const targetRepoId = repo.id;
     setBusy(true);
     setErrorMsg(null);
     clearSaved();
     try {
-      const updated = await adapter.patchRepo(repo.id, {
+      const updated = await adapter.patchRepo(targetRepoId, {
         group: groupId,
         priority,
         track_mode: trackMode,
@@ -103,85 +112,123 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onRepoUpdate
         update_cmd: updateCmd,
         note,
       });
+      if (!isCurrentMounted(targetRepoId)) return;
       onRepoUpdated(updated);
       setSaved(true);
       savedTimerRef.current = setTimeout(() => {
         savedTimerRef.current = null;
-        setSaved(false);
+        if (isCurrentMounted(targetRepoId)) {
+          setSaved(false);
+        }
       }, 1500);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Save failed");
+      if (isCurrentMounted(targetRepoId)) {
+        setErrorMsg(err instanceof Error ? err.message : "Save failed");
+      }
     } finally {
-      setBusy(false);
+      if (isCurrentMounted(targetRepoId)) {
+        setBusy(false);
+      }
     }
   };
 
   const handleSwitchToCommit = async () => {
+    const targetRepoId = repo.id;
     setBusy(true);
     setErrorMsg(null);
     clearSaved();
     try {
-      await adapter.patchRepo(repo.id, { track_mode: "commit" });
-      const refreshed = await adapter.refreshRepo(repo.id);
+      await adapter.patchRepo(targetRepoId, { track_mode: "commit" });
+      if (!isCurrentMounted(targetRepoId)) return;
+      const refreshed = await adapter.refreshRepo(targetRepoId);
+      if (!isCurrentMounted(targetRepoId)) return;
       onRepoUpdated(refreshed);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to switch mode");
+      if (isCurrentMounted(targetRepoId)) {
+        setErrorMsg(err instanceof Error ? err.message : "Failed to switch mode");
+      }
     } finally {
-      setBusy(false);
+      if (isCurrentMounted(targetRepoId)) {
+        setBusy(false);
+      }
     }
   };
 
   const handleRefresh = async () => {
+    const targetRepoId = repo.id;
     setBusy(true);
     setErrorMsg(null);
     try {
-      const refreshed = await adapter.refreshRepo(repo.id);
-      const nextUpdates = await adapter.fetchUpdates(repo.id);
+      const refreshed = await adapter.refreshRepo(targetRepoId);
+      const nextUpdates = await adapter.fetchUpdates(targetRepoId);
+      if (!isCurrentMounted(targetRepoId)) return;
       setUpdates(nextUpdates);
       onRepoUpdated(refreshed);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Refresh failed");
+      if (isCurrentMounted(targetRepoId)) {
+        setErrorMsg(err instanceof Error ? err.message : "Refresh failed");
+      }
     } finally {
-      setBusy(false);
+      if (isCurrentMounted(targetRepoId)) {
+        setBusy(false);
+      }
     }
   };
 
   const handleMarkSeenInDrawer = async () => {
+    const targetRepoId = repo.id;
     setBusy(true);
     setErrorMsg(null);
     try {
-      const updated = await adapter.markSeen(repo.id);
+      const updated = await adapter.markSeen(targetRepoId);
+      if (!isCurrentMounted(targetRepoId)) return;
       onRepoUpdated(updated);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to mark seen");
+      if (isCurrentMounted(targetRepoId)) {
+        setErrorMsg(err instanceof Error ? err.message : "Failed to mark seen");
+      }
     } finally {
-      setBusy(false);
+      if (isCurrentMounted(targetRepoId)) {
+        setBusy(false);
+      }
     }
   };
 
   const handleExclude = async () => {
+    const targetRepoId = repo.id;
     setBusy(true);
     try {
-      await adapter.excludeRepo(repo.id, "Muted from detail drawer");
-      onRepoRemoved(repo.id);
+      await adapter.excludeRepo(targetRepoId, "Muted from detail drawer");
+      if (!isCurrentMounted(targetRepoId)) return;
+      onRepoRemoved(targetRepoId);
       onClose();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Exclude failed");
+      if (isCurrentMounted(targetRepoId)) {
+        setErrorMsg(err instanceof Error ? err.message : "Exclude failed");
+      }
     } finally {
-      setBusy(false);
+      if (isCurrentMounted(targetRepoId)) {
+        setBusy(false);
+      }
     }
   };
 
   const handleDelete = async () => {
+    const targetRepoId = repo.id;
     setBusy(true);
     try {
-      await adapter.deleteRepo(repo.id);
-      onRepoRemoved(repo.id);
+      await adapter.deleteRepo(targetRepoId);
+      if (!isCurrentMounted(targetRepoId)) return;
+      onRepoRemoved(targetRepoId);
       onClose();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Delete failed");
+      if (isCurrentMounted(targetRepoId)) {
+        setErrorMsg(err instanceof Error ? err.message : "Delete failed");
+      }
     } finally {
-      setBusy(false);
+      if (isCurrentMounted(targetRepoId)) {
+        setBusy(false);
+      }
     }
   };
 
