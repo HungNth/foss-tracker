@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "dashboard-design": {
+      "commit": "2bbb2b55fbee7e26cff74595b575af41e005b9f8",
+      "computedHash": "e1f5f86b07fc96fce69962e5d3d61589061c376ab91ae7ca0ad3c785cd6b71cb",
+      "skillPath": "skills/dashboard-design/SKILL.md",
+      "source": "abdiraimov-otabek/dashboard-design-skill",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

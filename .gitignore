@@ -1,10 +1,4 @@
-.scratch/
-.agents/*
-!.agents/skills/
-.agents/skills/*
-!.agents/skills/foss-tracker-curator/
 .claude/
-skills-lock.json
 node_modules/
 apps/*/dist/
 packages/*/dist/
