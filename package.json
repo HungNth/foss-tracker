@@ -5,6 +5,7 @@
   "scripts": {
     "build:web": "pnpm --filter @foss-tracker/web build",
     "build:extension": "pnpm --filter @foss-tracker/extension build",
+    "generate:icons": "node scripts/generate-icons.mjs",
     "test": "pnpm -r --if-present test",
     "test:e2e": "playwright test",
     "typecheck": "pnpm -r --if-present typecheck"

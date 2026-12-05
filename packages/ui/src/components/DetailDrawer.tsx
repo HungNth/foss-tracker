@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, Ban, Check, Clock, ExternalLink, RefreshCw, Trash2, X } from "lucide-react";
+import { AlertTriangle, Ban, Check, ChevronDown, Clock, ExternalLink, RefreshCw, Trash2, X } from "lucide-react";
 import { renderSafeMarkdown } from "../markdown";
 import type { Group, Priority, RuntimeAdapter, TrackMode, TrackedRepo, Update } from "../types";
 import { formatLocalDateTime, formatRelativeTime, safeHttpsUrl } from "../utils";
@@ -9,6 +9,25 @@ import { useBodyScrollLock } from "./useBodyScrollLock";
 import { useOverlayPresence } from "./useOverlayPresence";
 
 const DETAIL_DRAWER_EXIT_MS = 200;
+
+function buildGitHubHistoryUrl(repo: TrackedRepo): string | null {
+  const base = safeHttpsUrl(repo.html_url)?.replace(/\/+$/, "");
+  if (!base) return null;
+  const effectiveKind =
+    repo.latest?.kind ?? (repo.track_mode === "tag" ? "tag" : repo.track_mode === "commit" ? "commit" : "release");
+  if (effectiveKind === "tag") {
+    return `${base}/tags`;
+  }
+  if (effectiveKind === "commit") {
+    const branch = repo.branch_override?.trim();
+    if (branch) {
+      const encoded = branch.split("/").map(encodeURIComponent).join("/");
+      return `${base}/commits/${encoded}`;
+    }
+    return `${base}/commits`;
+  }
+  return `${base}/releases`;
+}
 
 interface DetailDrawerProps {
   open: boolean;
@@ -47,6 +66,7 @@ export function DetailDrawer({ open, repo, groups, adapter, now, onClose, onRepo
   const [saved, setSaved] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [expandedUpdates, setExpandedUpdates] = useState<Record<string, boolean>>({});
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
   const activeRepoId = displayRepo?.id ?? 0;
@@ -84,6 +104,7 @@ export function DetailDrawer({ open, repo, groups, adapter, now, onClose, onRepo
     setErrorMsg(null);
     setConfirmDeleteOpen(false);
     setDeleteError(null);
+    setExpandedUpdates({});
   }, [clearSaved, open, activeRepoId]);
 
   useEffect(() => {
@@ -127,6 +148,7 @@ export function DetailDrawer({ open, repo, groups, adapter, now, onClose, onRepo
   }
 
   const safeRepoUrl = safeHttpsUrl(displayRepo.html_url);
+  const historyUrl = buildGitHubHistoryUrl(displayRepo);
   const isOpenVisual = phase === "open";
   const isClosing = phase === "closing";
 
@@ -510,7 +532,20 @@ export function DetailDrawer({ open, repo, groups, adapter, now, onClose, onRepo
 
           {/* Chronological Update History */}
           <section aria-label="Update history" className="space-y-3">
-            <h3 className="text-[13px] font-semibold text-ink">Update History</h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-[13px] font-semibold text-ink">Update History</h3>
+              {historyUrl && (
+                <a
+                  href={historyUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[12px] font-medium text-muted transition-colors duration-150 ease-out hover:text-accent"
+                >
+                  <span>View all on GitHub</span>
+                  <ExternalLink size={12} />
+                </a>
+              )}
+            </div>
             {loadingUpdates ? (
               <p className="text-[13px] text-muted">Loading history…</p>
             ) : updates.length === 0 ? (
@@ -518,10 +553,13 @@ export function DetailDrawer({ open, repo, groups, adapter, now, onClose, onRepo
             ) : (
               <div className="space-y-3">
                 {updates.map((u, i) => {
+                  const updateKey = `${u.kind}:${u.label}`;
                   const link = safeHttpsUrl(u.url);
                   const safeHtml = u.body ? renderSafeMarkdown(u.body) : "";
+                  const hasNotes = Boolean(safeHtml || u.summary);
+                  const isExpanded = i === 0 || Boolean(expandedUpdates[updateKey]);
                   return (
-                    <div key={`${u.kind}-${u.label}-${i}`} className="rounded-xl border border-line bg-page p-3.5">
+                    <div key={`${updateKey}-${i}`} className="rounded-xl border border-line bg-page p-3.5">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
                           <span className="rounded bg-soft px-1.5 py-0.5 text-[11px] font-medium uppercase text-ink-2">
@@ -549,14 +587,34 @@ export function DetailDrawer({ open, repo, groups, adapter, now, onClose, onRepo
                       </div>
 
                       {u.title && <p className="mt-1 text-[13px] font-medium text-ink">{u.title}</p>}
-                      {safeHtml ? (
-                        <div
-                          className="prose-notes mt-2 space-y-1.5 text-[13px] text-ink-2 [&_a[href]]:text-accent [&_a[href]]:underline [&_code]:rounded [&_code]:bg-soft [&_code]:px-1 [&_ul]:list-disc [&_ul]:pl-5"
-                          dangerouslySetInnerHTML={{ __html: safeHtml }}
-                        />
-                      ) : (
-                        u.summary && <p className="mt-1 text-[13px] text-ink-2">{u.summary}</p>
+                      {i > 0 && hasNotes && (
+                        <button
+                          type="button"
+                          aria-expanded={isExpanded}
+                          onClick={() =>
+                            setExpandedUpdates((prev) => ({
+                              ...prev,
+                              [updateKey]: !prev[updateKey],
+                            }))
+                          }
+                          className="mt-2 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] font-medium text-muted transition-all duration-150 ease-out hover:bg-soft hover:text-ink active:scale-[0.98]"
+                        >
+                          <ChevronDown
+                            size={13}
+                            className={`transition-transform duration-150 ease-out ${isExpanded ? "rotate-180" : ""}`}
+                          />
+                          <span>{isExpanded ? "Hide notes" : "Show notes"}</span>
+                        </button>
                       )}
+                      {isExpanded &&
+                        (safeHtml ? (
+                          <div
+                            className="prose-notes mt-2 space-y-1.5 text-[13px] text-ink-2 [&_a[href]]:text-accent [&_a[href]]:underline [&_code]:rounded [&_code]:bg-soft [&_code]:px-1 [&_ul]:list-disc [&_ul]:pl-5"
+                            dangerouslySetInnerHTML={{ __html: safeHtml }}
+                          />
+                        ) : (
+                          u.summary && <p className="mt-2 text-[13px] text-ink-2">{u.summary}</p>
+                        ))}
                     </div>
                   );
                 })}

@@ -40,6 +40,10 @@ _Avoid_: Event, notification, entry
 The single most recent Update matching a Tracked Repo's Track Mode and pre-release setting, used to determine whether the repository has new changes.
 _Avoid_: Current version, head
 
+**Update History**:
+The bounded recent window of recorded Updates retained for a Tracked Repo to provide immediate context inside FOSS Tracker, while complete historical archives remain on GitHub.
+_Avoid_: Changelog archive, full log
+
 **Default Branch Activity**:
 The most recent commit on a Tracked Repo's default or configured branch, tracked alongside Latest Update to show ongoing development when releases are infrequent.
 _Avoid_: Latest commit (when ambiguous with a commit-mode Latest Update)

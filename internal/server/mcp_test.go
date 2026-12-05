@@ -3,6 +3,7 @@ package server_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -171,8 +172,15 @@ func TestMCP_StreamableHTTPAuthAndAllTools(t *testing.T) {
 		t.Fatalf("ListTools failed: %v", err)
 	}
 	var toolNames []string
+	var evToolDesc string
 	for _, tool := range toolsRes.Tools {
 		toolNames = append(toolNames, tool.Name)
+		if tool.Name == "get_repo_evidence" {
+			evToolDesc = tool.Description
+		}
+	}
+	if !strings.Contains(evToolDesc, "up to 5 cached Updates") {
+		t.Fatalf("expected get_repo_evidence description to mention up to 5 cached Updates, got %q", evToolDesc)
 	}
 	slices.Sort(toolNames)
 	wantTools := []string{
@@ -254,11 +262,32 @@ func TestMCP_StreamableHTTPAuthAndAllTools(t *testing.T) {
 		t.Fatalf("unexpected get_repo_readme output: %+v", readmeOut)
 	}
 
-	// Tool 7: get_repo_evidence
+	// Tool 7: get_repo_evidence (also verify cap at MaxRepoUpdates=5 when repo has >5 releases)
+	var extraReleases []domain.Update
+	baseTime := time.Now().UTC().Add(-1 * time.Hour)
+	for i := 1; i <= 7; i++ {
+		extraReleases = append(extraReleases, domain.Update{
+			Kind:        domain.KindRelease,
+			Label:       fmt.Sprintf("v2.9.%d", i),
+			Title:       fmt.Sprintf("v2.9.%d", i),
+			PublishedAt: baseTime.Add(time.Duration(i) * time.Minute),
+			URL:         fmt.Sprintf("https://github.com/caddyserver/caddy/releases/tag/v2.9.%d", i),
+		})
+	}
+	if err := st.ApplyRepoSnapshot(store.RepoSnapshotUpdate{
+		RepoID:        singleRepo.ID,
+		CanonicalName: "caddyserver/caddy",
+		HTMLURL:       "https://github.com/caddyserver/caddy",
+		Latest:        &extraReleases[6],
+		History:       extraReleases,
+		FetchedAt:     time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
 	var evOut domain.RepoEvidence
 	callMCPToolJSON(t, session, "get_repo_evidence", map[string]any{"id_or_repo": "caddyserver/caddy"}, &evOut)
-	if evOut.Repo.FullName != "caddyserver/caddy" || len(evOut.RecentUpdates) != 1 || evOut.RecentUpdates[0].Label != "v2.9.0" {
-		t.Fatalf("unexpected get_repo_evidence output: %+v", evOut)
+	if evOut.Repo.FullName != "caddyserver/caddy" || len(evOut.RecentUpdates) != domain.MaxRepoUpdates || evOut.RecentUpdates[0].Label != "v2.9.7" {
+		t.Fatalf("unexpected get_repo_evidence output (want len=%d newest=v2.9.7): %+v", domain.MaxRepoUpdates, evOut)
 	}
 
 	// Tool 8: bulk_update_repos (protects manual/keep by default, updates caddyserver/caddy, coalesces 1 YAML write)

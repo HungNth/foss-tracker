@@ -448,6 +448,19 @@ func (s *Store) ApplyRepoSnapshot(up RepoSnapshotUpdate) error {
 		}
 	}
 
+	if _, err := tx.Exec(`
+		DELETE FROM repo_updates
+		WHERE repo_id = ?
+		  AND id NOT IN (
+			SELECT id FROM repo_updates
+			WHERE repo_id = ?
+			ORDER BY published_at DESC, id DESC
+			LIMIT ?
+		  )
+	`, up.RepoID, up.RepoID, domain.MaxRepoUpdates); err != nil {
+		return err
+	}
+
 	return tx.Commit()
 }
 

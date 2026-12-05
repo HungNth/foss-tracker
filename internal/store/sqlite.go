@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/HungNth/foss-tracker/internal/domain"
 	_ "modernc.org/sqlite"
 )
 
@@ -144,7 +145,28 @@ func (s *Store) migrate() error {
 			return fmt.Errorf("ddl failed: %w\nsql: %s", err, stmt)
 		}
 	}
-	return s.ensureTopicsAndFTS5()
+	if err := s.ensureTopicsAndFTS5(); err != nil {
+		return err
+	}
+	return s.pruneAllRepoUpdates()
+}
+
+func (s *Store) pruneAllRepoUpdates() error {
+	_, err := s.db.Exec(`
+		DELETE FROM repo_updates
+		WHERE id IN (
+			SELECT id FROM (
+				SELECT id,
+				       ROW_NUMBER() OVER (PARTITION BY repo_id ORDER BY published_at DESC, id DESC) AS rn
+				FROM repo_updates
+			)
+			WHERE rn > ?
+		)
+	`, domain.MaxRepoUpdates)
+	if err != nil {
+		return fmt.Errorf("prune repo_updates: %w", err)
+	}
+	return nil
 }
 
 func (s *Store) ensureTopicsAndFTS5() error {

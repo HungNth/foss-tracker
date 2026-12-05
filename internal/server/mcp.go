@@ -123,7 +123,7 @@ func (s *Server) mcpHandler() http.Handler {
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "get_repo_evidence",
-		Description: "Get deterministic local state and up to 10 cached Updates (release/tag history) for a Tracked Repo with zero live GitHub API calls.",
+		Description: fmt.Sprintf("Get deterministic local state and up to %d cached Updates (release/tag history) for a Tracked Repo with zero live GitHub API calls.", domain.MaxRepoUpdates),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args repoRefArgs) (*mcp.CallToolResult, any, error) {
 		ev, err := s.store.GetRepoEvidence(args.IDOrRepo)
 		if err != nil {

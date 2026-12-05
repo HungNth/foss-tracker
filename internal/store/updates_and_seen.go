@@ -30,7 +30,8 @@ func (s *Store) GetRepoUpdates(repoID int64) ([]domain.Update, error) {
 		FROM repo_updates
 		WHERE repo_id = ?
 		ORDER BY published_at DESC, id DESC
-	`, repoID)
+		LIMIT ?
+	`, repoID, domain.MaxRepoUpdates)
 	if err != nil {
 		return nil, err
 	}

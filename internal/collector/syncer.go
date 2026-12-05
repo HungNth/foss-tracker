@@ -249,11 +249,7 @@ func (s *Syncer) persistFetchedRepo(repo domain.TrackedRepo, fetched *domain.Fet
 	}
 
 	stale := domain.IsStaleRelease(latest, branchActivity)
-	historyLimit := 10
-	if repo.Bootstrapped {
-		historyLimit = 5
-	}
-	history := domain.CollectHistoryUpdates(repo.TrackMode, repo.IncludePrereleases, fetched.Releases, fetched.Tags, latest, historyLimit)
+	history := domain.CollectHistoryUpdates(repo.TrackMode, repo.IncludePrereleases, fetched.Releases, fetched.Tags, latest, domain.MaxRepoUpdates)
 
 	return s.store.ApplyRepoSnapshot(store.RepoSnapshotUpdate{
 		RepoID:        repo.ID,
