@@ -3,6 +3,7 @@ package collector
 import (
 	"context"
 	"fmt"
+	"log"
 	"sync"
 	"time"
 
@@ -18,10 +19,11 @@ type inflightSync struct {
 
 // Syncer orchestrates single-flight scheduled and manual Sync Runs.
 type Syncer struct {
-	store     *store.Store
-	client    *Client
-	now       func() time.Time
-	onUpdates func([]domain.UpdateNotice)
+	store          *store.Store
+	client         *Client
+	now            func() time.Time
+	onUpdates      func([]domain.UpdateNotice)
+	onScheduleWait func(time.Duration)
 
 	mu       sync.Mutex
 	inflight *inflightSync
@@ -54,15 +56,56 @@ func (s *Syncer) NotifyScheduleChanged() {
 	}
 }
 
+func (s *Syncer) canSync() bool {
+	return s.client.token != "" || s.client.endpoint != DefaultGitHubGraphQLURL
+}
+
+func nextScheduledDelay(now time.Time, lastRun *domain.SyncRun, interval time.Duration) time.Duration {
+	if lastRun == nil {
+		return interval
+	}
+	anchor := lastRun.StartedAt
+	if lastRun.FinishedAt != nil && !lastRun.FinishedAt.IsZero() {
+		anchor = *lastRun.FinishedAt
+	}
+	remaining := anchor.Add(interval).Sub(now)
+	if remaining <= 0 {
+		return 0
+	}
+	return remaining
+}
+
 // StartScheduler runs periodic Sync Runs in the background until ctx is cancelled.
 func (s *Syncer) StartScheduler(ctx context.Context) {
 	go func() {
 		for {
+			// Drain prior schedule notifications before reading state so a completed
+			// scheduled sync doesn't immediately double-trigger its own wait calculation.
+			select {
+			case <-s.resetCh:
+			default:
+			}
+
 			interval := 3 * time.Hour
 			if settings, err := s.store.GetSettings(); err == nil && settings.SyncIntervalMinutes >= domain.MinSyncIntervalMinutes {
 				interval = time.Duration(settings.SyncIntervalMinutes) * time.Minute
 			}
-			timer := time.NewTimer(interval)
+			delay := interval
+			if lastRun, err := s.store.LatestSyncRun(); err == nil {
+				delay = nextScheduledDelay(s.now(), lastRun, interval)
+			}
+			if !s.canSync() && delay == 0 {
+				delay = interval
+			}
+
+			s.mu.Lock()
+			waitHook := s.onScheduleWait
+			s.mu.Unlock()
+			if waitHook != nil {
+				waitHook(delay)
+			}
+
+			timer := time.NewTimer(delay)
 			select {
 			case <-ctx.Done():
 				timer.Stop()
@@ -71,7 +114,26 @@ func (s *Syncer) StartScheduler(ctx context.Context) {
 				timer.Stop()
 				continue
 			case <-timer.C:
-				_, _ = s.TriggerSync(ctx, "scheduled")
+				if !s.canSync() {
+					continue
+				}
+				run, err := s.TriggerSync(ctx, "scheduled")
+				if err != nil {
+					log.Printf("scheduled sync failed: %v", err)
+					retryTimer := time.NewTimer(min(interval, time.Minute))
+					select {
+					case <-ctx.Done():
+						retryTimer.Stop()
+						return
+					case <-s.resetCh:
+						retryTimer.Stop()
+					case <-retryTimer.C:
+					}
+					continue
+				}
+				if run != nil {
+					log.Printf("scheduled sync finished: status=%s repos=%d errors=%d", run.Status, run.ReposChecked, run.ErrorsCount)
+				}
 			}
 		}
 	}()
@@ -83,7 +145,7 @@ func (s *Syncer) MaybeStartInitialSync(ctx context.Context) {
 	if err != nil || lastRun != nil {
 		return
 	}
-	if s.client.token == "" && s.client.endpoint == DefaultGitHubGraphQLURL {
+	if !s.canSync() {
 		return
 	}
 	go func() {
@@ -117,6 +179,7 @@ func (s *Syncer) TriggerSync(ctx context.Context, trigger string) (*domain.SyncR
 	s.inflight = nil
 	s.mu.Unlock()
 
+	s.NotifyScheduleChanged()
 	return run, err
 }
 
@@ -134,7 +197,7 @@ func (s *Syncer) executeFullSync(ctx context.Context, trigger string) (*domain.S
 	}
 
 	var starsErr string
-	if settings.StarsEnabled && (s.client.token != "" || s.client.endpoint != DefaultGitHubGraphQLURL) {
+	if settings.StarsEnabled && s.canSync() {
 		starred, err := s.client.FetchStarredRepos(ctx)
 		if err != nil {
 			starsErr = fmt.Sprintf("stars sync failed: %v", err)
