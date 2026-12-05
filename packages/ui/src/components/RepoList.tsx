@@ -37,14 +37,14 @@ function KindBadge({ repo }: { repo: TrackedRepo }) {
   const kind = repo.latest?.kind;
   if (!kind) {
     return (
-      <span className="inline-flex items-center gap-1 rounded-md bg-soft px-2 py-0.5 text-[12px] text-muted">
+      <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-soft px-2 py-0.5 text-[12px] text-muted">
         <span>Pending</span>
       </span>
     );
   }
   if (kind === "release") {
     return (
-      <span className="inline-flex items-center gap-1 rounded-md bg-up/15 px-2 py-0.5 text-[12px] font-medium text-up">
+      <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-up/15 px-2 py-0.5 text-[12px] font-medium text-up">
         <TagIcon size={12} strokeWidth={1.5} />
         <span>Release</span>
       </span>
@@ -52,14 +52,14 @@ function KindBadge({ repo }: { repo: TrackedRepo }) {
   }
   if (kind === "tag") {
     return (
-      <span className="inline-flex items-center gap-1 rounded-md bg-tag/15 px-2 py-0.5 text-[12px] font-medium text-tag">
+      <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-tag/15 px-2 py-0.5 text-[12px] font-medium text-tag">
         <Tag size={12} strokeWidth={1.5} />
         <span>Tag</span>
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center gap-1 rounded-md bg-commit/15 px-2 py-0.5 text-[12px] font-medium text-commit">
+    <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-commit/15 px-2 py-0.5 text-[12px] font-medium text-commit">
       <GitCommitHorizontal size={12} strokeWidth={1.5} />
       <span>Commit</span>
     </span>
@@ -208,35 +208,37 @@ export function RepoList({
                 key={repo.id}
                 data-testid={`repo-row-${repo.id}`}
                 data-selected={isSelected ? "true" : undefined}
-                className={`flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 transition-colors ${
+                className={`flex flex-col gap-1.5 px-3 py-2.5 transition-colors sm:flex-row sm:items-center sm:justify-between sm:gap-2 sm:px-4 ${
                   isSelected ? "bg-accent/[.06] ring-1 ring-inset ring-accent/20" : "hover:bg-soft/60"
                 }`}
               >
-                <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                  <span
-                    aria-hidden="true"
-                    data-testid={`repo-row-index-${repo.id}`}
-                    className={`tnum shrink-0 select-none text-right text-[12px] text-muted ${indexWidthClass}`}
-                  >
-                    {idx + 1}
-                  </span>
-                  <span
-                    aria-label={repo.unread ? "Unread" : "Seen"}
-                    className={`h-2 w-2 shrink-0 rounded-full ${repo.unread ? "bg-accent" : "bg-line-strong"}`}
-                  />
-                  <span className="tnum shrink-0 rounded border border-line px-1.5 py-0.5 text-[11px] font-medium text-ink-2">
-                    P{repo.priority}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => onSelectRepo(repo)}
-                    className="min-w-0 truncate text-left text-[13px] font-medium text-ink hover:text-accent"
-                  >
-                    {repo.full_name}
-                  </button>
-                  <RepoExternalLink repo={repo} />
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1 sm:flex-nowrap">
+                  <div className="flex min-w-0 basis-full items-center gap-2 sm:basis-auto">
+                    <span
+                      aria-hidden="true"
+                      data-testid={`repo-row-index-${repo.id}`}
+                      className={`tnum shrink-0 select-none text-right text-[12px] text-muted ${indexWidthClass}`}
+                    >
+                      {idx + 1}
+                    </span>
+                    <span
+                      aria-label={repo.unread ? "Unread" : "Seen"}
+                      className={`h-2 w-2 shrink-0 rounded-full ${repo.unread ? "bg-accent" : "bg-line-strong"}`}
+                    />
+                    <span className="tnum shrink-0 rounded border border-line px-1.5 py-0.5 text-[11px] font-medium text-ink-2">
+                      P{repo.priority}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onSelectRepo(repo)}
+                      className="min-w-0 truncate text-left text-[13px] font-medium text-ink hover:text-accent"
+                    >
+                      {repo.full_name}
+                    </button>
+                    <RepoExternalLink repo={repo} />
+                  </div>
                   {grp && (
-                    <span className="hidden items-center gap-1 text-[12px] text-muted sm:inline-flex">
+                    <span className="hidden shrink-0 items-center gap-1 text-[12px] text-muted sm:inline-flex">
                       <span className="h-2 w-2 rounded-full" style={{ backgroundColor: grp.color || "var(--token-muted)" }} />
                       <span>{grp.name}</span>
                     </span>
@@ -247,31 +249,31 @@ export function RepoList({
                       href={updateUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="tnum truncate text-[12px] font-medium text-ink-2 hover:text-accent hover:underline"
+                      className="tnum max-w-[160px] truncate text-[12px] font-medium text-ink-2 hover:text-accent hover:underline sm:max-w-none"
                     >
                       {repo.latest.label}
                     </a>
                   )}
                   {repo.latest?.is_prerelease && (
-                    <span className="inline-flex items-center gap-0.5 rounded bg-warn/15 px-1.5 py-0.5 text-[11px] text-warn">
+                    <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-warn/15 px-1.5 py-0.5 text-[11px] text-warn">
                       <FlaskConical size={11} />
                       <span>Pre</span>
                     </span>
                   )}
                   {repo.stale_release && (
-                    <span className="inline-flex items-center gap-0.5 rounded bg-warn/15 px-1.5 py-0.5 text-[11px] text-warn">
+                    <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-warn/15 px-1.5 py-0.5 text-[11px] text-warn">
                       <Clock size={11} />
                       <span>Stale ≥14d</span>
                     </span>
                   )}
                   {repo.archived && (
-                    <span className="inline-flex items-center gap-0.5 rounded bg-soft px-1.5 py-0.5 text-[11px] text-muted">
+                    <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-soft px-1.5 py-0.5 text-[11px] text-muted">
                       <Archive size={11} />
                       <span>Archived</span>
                     </span>
                   )}
                   {repo.status === "error" && (
-                    <span title={repo.error} className="inline-flex items-center gap-0.5 rounded bg-down/15 px-1.5 py-0.5 text-[11px] font-medium text-down">
+                    <span title={repo.error} className="inline-flex shrink-0 items-center gap-0.5 rounded bg-down/15 px-1.5 py-0.5 text-[11px] font-medium text-down">
                       <AlertTriangle size={11} />
                       <span>Error</span>
                     </span>
@@ -281,7 +283,7 @@ export function RepoList({
                   </span>
                 </div>
 
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 sm:flex-nowrap">
                   <span title={exactTime} className="tnum text-[12px] text-muted">
                     {relTime}
                   </span>

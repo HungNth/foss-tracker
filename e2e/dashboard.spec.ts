@@ -546,4 +546,105 @@ repos:
 
     await context.close();
   });
+
+  test("verifies Compact row indices, scroll-preserving Detail Drawer save, overlay scroll lock, and multi-width QA", async ({
+    browser,
+  }) => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+    const page = await context.newPage();
+
+    await page.goto(baseUrl);
+    await expect(page.getByText("FOSS Tracker Sign In")).toBeVisible();
+    await page.getByLabel(/Access token/i).fill("e2e-secret");
+    await page.getByRole("button", { name: "Sign in" }).click();
+
+    await expect(page.getByTestId("filtered-count")).toContainText("9 shown");
+
+    // 1. Switch to Compact mode and verify sequential 1..9 indices & vertical alignment
+    await page.getByRole("button", { name: "Compact" }).click();
+    const indexTexts = await page.locator('[data-testid^="repo-row-index-"]').allInnerTexts();
+    expect(indexTexts.map((t) => Number(t.trim()))).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+
+    const rightEdges = await page
+      .locator('[data-testid^="repo-row-index-"]')
+      .evaluateAll((els) => els.map((el) => el.getBoundingClientRect().right));
+    for (const right of rightEdges) {
+      expect(Math.abs(right - rightEdges[0])).toBeLessThanOrEqual(1);
+    }
+
+    // 2. Capture Compact multi-width & theme screenshots (1440 Dark/Light, 1280 Dark + Drawer, 375 Phone Dark)
+    await page.screenshot({ path: path.join(QA_DIR, "compact-1440-dark.png") });
+
+    await page.getByRole("button", { name: "Light theme" }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: path.join(QA_DIR, "compact-1440-light.png") });
+    await page.getByRole("button", { name: "Dark theme" }).click();
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.screenshot({ path: path.join(QA_DIR, "compact-1280-dark.png") });
+
+    await page.getByTestId("repo-row-4").getByRole("button", { name: "owner/stale-cli" }).click();
+    await expect(page.getByTestId("repo-row-4")).toHaveAttribute("data-selected", "true");
+    await expect(page.getByRole("dialog", { name: "owner/stale-cli details" })).toBeVisible();
+    await page.screenshot({ path: path.join(QA_DIR, "compact-1280-drawer-dark.png") });
+    await page.getByRole("button", { name: "Close drawer" }).click();
+    await expect(page.getByTestId("repo-row-4")).not.toHaveAttribute("data-selected", "true");
+
+    await page.setViewportSize({ width: 375, height: 812 });
+    const phoneOverflow = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+    }));
+    expect(phoneOverflow.scrollWidth).toBe(phoneOverflow.innerWidth);
+    await page.screenshot({ path: path.join(QA_DIR, "compact-375-dark.png"), fullPage: true });
+
+    // 3. Real browser scroll lock + scroll-preserving Save changes on compact list scrolled deep down
+    await page.setViewportSize({ width: 1280, height: 420 });
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    const scrollYBefore = await page.evaluate(() => window.scrollY);
+    expect(scrollYBefore).toBeGreaterThan(100);
+
+    await page.getByTestId("repo-row-9").getByRole("button", { name: "owner/fresh-star" }).click();
+    const drawer = page.getByRole("dialog", { name: "owner/fresh-star details" });
+    await expect(drawer).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.style.overflow)).toBe("hidden");
+
+    // Wheel over dimmed backdrop must NOT scroll the underlying page
+    await page.mouse.move(100, 200);
+    await page.mouse.wheel(0, -400);
+    await page.mouse.wheel(0, 400);
+    await page.waitForTimeout(80);
+    expect(await page.evaluate(() => window.scrollY)).toBe(scrollYBefore);
+
+    // Wheel inside DetailDrawer scrolls drawer body without scrolling background page (even past edges)
+    const drawerBody = page.getByTestId("drawer-scroll-body");
+    const bodyBox = await drawerBody.boundingBox();
+    expect(bodyBox).not.toBeNull();
+    await page.mouse.move(bodyBox!.x + bodyBox!.width / 2, bodyBox!.y + bodyBox!.height / 2);
+    await page.mouse.wheel(0, 500);
+    await page.waitForTimeout(100);
+    const drawerScrollTop = await drawerBody.evaluate((el) => el.scrollTop);
+    expect(drawerScrollTop).toBeGreaterThan(0);
+    await page.mouse.wheel(0, 1200);
+    await page.mouse.wheel(0, -1600);
+    await page.waitForTimeout(80);
+    expect(await page.evaluate(() => window.scrollY)).toBe(scrollYBefore);
+
+    // Save Priority + Note edits inside drawer -> drawer stays open, shows Saved, and preserves window.scrollY
+    await drawer.getByLabel("Priority").selectOption("1");
+    await drawer.getByLabel("Note").fill("Promoted without scroll jump");
+    await drawer.getByRole("button", { name: "Save changes" }).click();
+    await expect(drawer.getByRole("button", { name: "Saved" })).toBeVisible();
+    expect(await page.evaluate(() => window.scrollY)).toBe(scrollYBefore);
+
+    // Closing drawer unlocks root scroll and still preserves window.scrollY (no jump to top)
+    await drawer.getByRole("button", { name: "Close drawer" }).click();
+    await page.waitForTimeout(150);
+    expect(await page.evaluate(() => document.documentElement.style.overflow)).toBe("");
+    const scrollYAfterClose = await page.evaluate(() => window.scrollY);
+    expect(Math.abs(scrollYAfterClose - scrollYBefore)).toBeLessThanOrEqual(2);
+
+    await context.close();
+  });
 });
