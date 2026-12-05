@@ -13,8 +13,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/nth/github-foss-tracker/internal/domain"
-	"github.com/nth/github-foss-tracker/internal/store"
+	"github.com/HungNth/foss-tracker/internal/domain"
+	"github.com/HungNth/foss-tracker/internal/store"
 )
 
 const (
@@ -635,7 +635,7 @@ func (c *Client) doGraphQL(ctx context.Context, query string, vars map[string]an
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", "github-foss-tracker/1.0")
+	req.Header.Set("User-Agent", "foss-tracker/1.0")
 	if strings.TrimSpace(c.token) != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}

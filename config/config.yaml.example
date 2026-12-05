@@ -1,4 +1,4 @@
-# Starter configuration for GitHub FOSS Release & Update Tracker.
+# Starter configuration for FOSS Tracker.
 # Live 2-way external config is enabled by default via ./config:/config in docker-compose.yml:
 #   - On first start, if config/config.yaml is missing, the server exports your current DB to it automatically.
 #   - Or copy this starter file before/during startup: cp config/config.yaml.example config/config.yaml

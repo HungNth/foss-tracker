@@ -1,11 +1,11 @@
 ---
 name: foss-tracker-curator
-description: Curate starred GitHub repositories in batches and answer repository library questions via the embedded GitHub FOSS Tracker MCP server (/mcp). Use when the user asks to organize/categorize/annotate starred Tracked Repos, exclude noisy stars, check recent releases across tracked tools, or find which starred/tracked repository solves a problem.
+description: Curate starred GitHub repositories in batches and answer repository library questions via the embedded FOSS Tracker MCP server (/mcp). Use when the user asks to organize/categorize/annotate starred Tracked Repos, exclude noisy stars, check recent releases across tracked tools, or find which starred/tracked repository solves a problem.
 ---
 
-# GitHub FOSS Tracker Curator & Q&A
+# FOSS Tracker Curator & Q&A
 
-Use the `github-foss-tracker` MCP server (`/mcp`) instead of loading or editing large `config.yaml` files directly. Every query and batch write stays O(k) tokens and scales cleanly to thousands of Tracked Repos while automatically keeping `config/config.yaml` synchronized.
+Use the `foss-tracker` MCP server (`/mcp`) instead of loading or editing large `config.yaml` files directly. Every query and batch write stays O(k) tokens and scales cleanly to thousands of Tracked Repos while automatically keeping `config/config.yaml` synchronized.
 
 ## Canonical Domain Vocabulary
 

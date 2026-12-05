@@ -15,11 +15,11 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/nth/github-foss-tracker/internal/collector"
-	"github.com/nth/github-foss-tracker/internal/configsync"
-	"github.com/nth/github-foss-tracker/internal/domain"
-	"github.com/nth/github-foss-tracker/internal/server"
-	"github.com/nth/github-foss-tracker/internal/store"
+	"github.com/HungNth/foss-tracker/internal/collector"
+	"github.com/HungNth/foss-tracker/internal/configsync"
+	"github.com/HungNth/foss-tracker/internal/domain"
+	"github.com/HungNth/foss-tracker/internal/server"
+	"github.com/HungNth/foss-tracker/internal/store"
 )
 
 type bearerRoundTripper struct {
@@ -161,6 +161,10 @@ func TestMCP_StreamableHTTPAuthAndAllTools(t *testing.T) {
 		t.Fatalf("MCP client connect failed: %v", err)
 	}
 	defer session.Close()
+
+	if gotName := session.InitializeResult().ServerInfo.Name; gotName != "foss-tracker" {
+		t.Fatalf("expected MCP server name foss-tracker, got %q", gotName)
+	}
 
 	toolsRes, err := session.ListTools(context.Background(), nil)
 	if err != nil {

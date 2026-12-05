@@ -18,10 +18,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nth/github-foss-tracker/internal/collector"
-	"github.com/nth/github-foss-tracker/internal/domain"
-	"github.com/nth/github-foss-tracker/internal/server"
-	"github.com/nth/github-foss-tracker/internal/store"
+	"github.com/HungNth/foss-tracker/internal/collector"
+	"github.com/HungNth/foss-tracker/internal/domain"
+	"github.com/HungNth/foss-tracker/internal/server"
+	"github.com/HungNth/foss-tracker/internal/store"
 )
 
 type fakeStar struct {

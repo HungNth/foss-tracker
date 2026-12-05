@@ -322,14 +322,28 @@ export function App({ adapter, now }: AppProps) {
     }));
   };
 
-  const handleMarkSeen = async (repoId: number) => {
-    try {
-      const updated = await adapter.markSeen(repoId);
-      handleRepoUpdatedInPlace(updated);
-    } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : "Failed to mark seen");
-    }
-  };
+  const handleSelectRepo = useCallback((repo: TrackedRepo) => {
+    lastFocusRef.current = document.activeElement as HTMLElement | null;
+    setSelectedRepo(repo);
+  }, []);
+
+  const handleOpenAddRepo = useCallback(() => setAddRepoOpen(true), []);
+  const handleOpenSettings = useCallback(() => setSettingsOpen(true), []);
+  const handleHoverListChange = useCallback((h: boolean) => {
+    hoverListRef.current = h;
+  }, []);
+
+  const handleMarkSeen = useCallback(
+    async (repoId: number) => {
+      try {
+        const updated = await adapter.markSeen(repoId);
+        handleRepoUpdatedInPlace(updated);
+      } catch (err) {
+        setErrorBanner(err instanceof Error ? err.message : "Failed to mark seen");
+      }
+    },
+    [adapter, handleRepoUpdatedInPlace]
+  );
 
   const handleMarkFilteredSeen = async () => {
     if (filteredUnreadIds.length === 0) return;
@@ -344,14 +358,31 @@ export function App({ adapter, now }: AppProps) {
     }
   };
 
-  const handleRefreshRepo = async (repoId: number) => {
-    try {
-      const updated = await adapter.refreshRepo(repoId);
-      handleRepoUpdatedInPlace(updated);
-    } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : "Failed to refresh repo");
-    }
-  };
+  const handleRefreshRepo = useCallback(
+    async (repoId: number) => {
+      try {
+        const updated = await adapter.refreshRepo(repoId);
+        handleRepoUpdatedInPlace(updated);
+      } catch (err) {
+        setErrorBanner(err instanceof Error ? err.message : "Failed to refresh repo");
+      }
+    },
+    [adapter, handleRepoUpdatedInPlace]
+  );
+
+  const handleMarkSeenAction = useCallback(
+    (id: number) => {
+      void handleMarkSeen(id);
+    },
+    [handleMarkSeen]
+  );
+
+  const handleRefreshRepoAction = useCallback(
+    (id: number) => {
+      void handleRefreshRepo(id);
+    },
+    [handleRefreshRepo]
+  );
 
   const handleViewModeChange = (mode: ViewMode) => {
     setViewMode(mode);
@@ -415,7 +446,7 @@ export function App({ adapter, now }: AppProps) {
             <button
               type="button"
               onClick={() => void loadFeed(filter.showArchivedStars)}
-              className="rounded-md border border-down/40 px-2.5 py-1 text-[12px] font-medium text-down hover:bg-down/15"
+              className="rounded-md border border-down/40 px-2.5 py-1 text-[12px] font-medium text-down transition-all duration-150 ease-out hover:bg-down/15 active:scale-[0.98]"
             >
               Retry
             </button>
@@ -431,7 +462,7 @@ export function App({ adapter, now }: AppProps) {
                 setFeed(queuedFeed);
                 setQueuedFeed(null);
               }}
-              className="rounded-md bg-accent px-2.5 py-1 text-[12px] font-medium text-on-accent"
+              className="rounded-md bg-accent px-2.5 py-1 text-[12px] font-medium text-on-accent transition-all duration-150 ease-out hover:opacity-90 active:scale-[0.98]"
             >
               Apply update
             </button>
@@ -476,68 +507,59 @@ export function App({ adapter, now }: AppProps) {
               stale={stale}
               hasAnyReposInFeed={(feed?.stats.total_repos ?? 0) > 0}
               now={now}
-              onSelectRepo={(repo) => {
-                lastFocusRef.current = document.activeElement as HTMLElement | null;
-                setSelectedRepo(repo);
-              }}
-              onMarkSeen={(id) => void handleMarkSeen(id)}
-              onRefreshRepo={(id) => void handleRefreshRepo(id)}
-              onOpenAddRepo={() => setAddRepoOpen(true)}
-              onOpenSettings={() => setSettingsOpen(true)}
+              onSelectRepo={handleSelectRepo}
+              onMarkSeen={handleMarkSeenAction}
+              onRefreshRepo={handleRefreshRepoAction}
+              onOpenAddRepo={handleOpenAddRepo}
+              onOpenSettings={handleOpenSettings}
               onResetFilters={handleResetFilters}
-              onHoverListChange={(h) => {
-                hoverListRef.current = h;
-              }}
+              onHoverListChange={handleHoverListChange}
             />
           </main>
         </div>
       </div>
 
-      {selectedRepo && (
-        <DetailDrawer
-          repo={feed?.repos.find((r) => r.id === selectedRepo.id) ?? selectedRepo}
-          groups={feed?.groups ?? []}
-          adapter={adapter}
-          now={now}
-          onClose={closeDrawer}
-          onRepoUpdated={handleRepoUpdatedInPlace}
-          onRepoRemoved={handleRepoRemovedInPlace}
-        />
-      )}
+      <DetailDrawer
+        open={selectedRepo !== null}
+        repo={selectedRepo ? (feed?.repos.find((r) => r.id === selectedRepo.id) ?? selectedRepo) : null}
+        groups={feed?.groups ?? []}
+        adapter={adapter}
+        now={now}
+        onClose={closeDrawer}
+        onRepoUpdated={handleRepoUpdatedInPlace}
+        onRepoRemoved={handleRepoRemovedInPlace}
+      />
 
-      {addRepoOpen && (
-        <AddRepoModal
-          groups={feed?.groups ?? []}
-          adapter={adapter}
-          onClose={() => setAddRepoOpen(false)}
-          onSaved={async () => {
-            await loadFeed(filter.showArchivedStars, filter.query);
-          }}
-        />
-      )}
+      <AddRepoModal
+        open={addRepoOpen}
+        groups={feed?.groups ?? []}
+        adapter={adapter}
+        onClose={() => setAddRepoOpen(false)}
+        onSaved={async () => {
+          await loadFeed(filter.showArchivedStars, filter.query);
+        }}
+      />
 
-      {groupsOpen && (
-        <GroupManagerModal
-          groups={feed?.groups ?? []}
-          adapter={adapter}
-          onClose={() => setGroupsOpen(false)}
-          onUpdated={async () => {
-            await loadFeed(filter.showArchivedStars, filter.query);
-          }}
-        />
-      )}
+      <GroupManagerModal
+        open={groupsOpen}
+        groups={feed?.groups ?? []}
+        adapter={adapter}
+        onClose={() => setGroupsOpen(false)}
+        onUpdated={async () => {
+          await loadFeed(filter.showArchivedStars, filter.query);
+        }}
+      />
 
-      {settingsOpen && (
-        <SettingsModal
-          groups={feed?.groups ?? []}
-          adapter={adapter}
-          authEnabled={authEnabled}
-          onClose={() => setSettingsOpen(false)}
-          onUpdated={async () => {
-            await loadFeed(filter.showArchivedStars, filter.query);
-          }}
-        />
-      )}
+      <SettingsModal
+        open={settingsOpen}
+        groups={feed?.groups ?? []}
+        adapter={adapter}
+        authEnabled={authEnabled}
+        onClose={() => setSettingsOpen(false)}
+        onUpdated={async () => {
+          await loadFeed(filter.showArchivedStars, filter.query);
+        }}
+      />
     </div>
   );
 }

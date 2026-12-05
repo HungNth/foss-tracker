@@ -83,13 +83,13 @@ export function KpiStrip({ stats, activeView, onSelect }: KpiStripProps) {
               aria-pressed={selected}
               title={t.tooltip}
               onClick={() => onSelect(t.key)}
-              className={`flex w-full flex-col items-start rounded-xl px-3.5 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+              className={`group flex w-full flex-col items-start rounded-xl px-3.5 py-3 text-left transition-all duration-150 ease-out active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                 selected ? "bg-accent/[.06] ring-1 ring-inset ring-accent/25" : "hover:bg-soft/70"
               }`}
             >
               <div className="flex w-full items-center justify-between gap-2">
-                <span className={`text-[13px] ${selected ? "font-medium text-ink" : "text-ink-2"}`}>{t.label}</span>
-                <span className="flex h-6 w-6 items-center justify-center rounded-md bg-soft text-muted">
+                <span className={`text-[13px] transition-colors duration-150 ${selected ? "font-medium text-ink" : "text-ink-2"}`}>{t.label}</span>
+                <span className="flex h-6 w-6 items-center justify-center rounded-md bg-soft text-muted transition-colors duration-150 group-hover:text-ink">
                   <Icon size={14} strokeWidth={1.3} />
                 </span>
               </div>

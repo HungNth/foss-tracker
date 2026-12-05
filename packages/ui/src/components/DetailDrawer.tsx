@@ -3,11 +3,16 @@ import { AlertTriangle, Ban, Check, Clock, ExternalLink, RefreshCw, Trash2, X } 
 import { renderSafeMarkdown } from "../markdown";
 import type { Group, Priority, RuntimeAdapter, TrackMode, TrackedRepo, Update } from "../types";
 import { formatLocalDateTime, formatRelativeTime, safeHttpsUrl } from "../utils";
+import { ConfirmDeleteRepoModal } from "./ConfirmDeleteRepoModal";
 import { useBackdropDismiss } from "./useBackdropDismiss";
 import { useBodyScrollLock } from "./useBodyScrollLock";
+import { useOverlayPresence } from "./useOverlayPresence";
+
+const DETAIL_DRAWER_EXIT_MS = 200;
 
 interface DetailDrawerProps {
-  repo: TrackedRepo;
+  open: boolean;
+  repo: TrackedRepo | null;
   groups: Group[];
   adapter: RuntimeAdapter;
   now?: Date;
@@ -16,24 +21,37 @@ interface DetailDrawerProps {
   onRepoRemoved: (repoId: number) => void;
 }
 
-export function DetailDrawer({ repo, groups, adapter, now, onClose, onRepoUpdated, onRepoRemoved }: DetailDrawerProps) {
+export function DetailDrawer({ open, repo, groups, adapter, now, onClose, onRepoUpdated, onRepoRemoved }: DetailDrawerProps) {
+  const lastRepoRef = useRef<TrackedRepo | null>(repo);
+  if (repo) {
+    lastRepoRef.current = repo;
+  }
+  const displayRepo = repo ?? lastRepoRef.current;
+
+  const isActive = open && Boolean(displayRepo);
+  const { mounted, phase } = useOverlayPresence(isActive, DETAIL_DRAWER_EXIT_MS);
+  useBodyScrollLock(isActive);
+
   const [updates, setUpdates] = useState<Update[]>([]);
   const [loadingUpdates, setLoadingUpdates] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const [groupId, setGroupId] = useState(repo.group);
-  const [priority, setPriority] = useState<Priority>(repo.priority);
-  const [trackMode, setTrackMode] = useState<TrackMode>(repo.track_mode);
-  const [includePre, setIncludePre] = useState(repo.include_prereleases);
-  const [branchOverride, setBranchOverride] = useState(repo.branch_override ?? "");
-  const [updateCmd, setUpdateCmd] = useState(repo.update_cmd ?? "");
-  const [note, setNote] = useState(repo.note ?? "");
+  const [groupId, setGroupId] = useState(displayRepo?.group ?? "");
+  const [priority, setPriority] = useState<Priority>(displayRepo?.priority ?? 2);
+  const [trackMode, setTrackMode] = useState<TrackMode>(displayRepo?.track_mode ?? "auto");
+  const [includePre, setIncludePre] = useState(displayRepo?.include_prereleases ?? false);
+  const [branchOverride, setBranchOverride] = useState(displayRepo?.branch_override ?? "");
+  const [updateCmd, setUpdateCmd] = useState(displayRepo?.update_cmd ?? "");
+  const [note, setNote] = useState(displayRepo?.note ?? "");
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
-  const activeRepoIdRef = useRef(repo.id);
-  activeRepoIdRef.current = repo.id;
+  const activeRepoId = displayRepo?.id ?? 0;
+  const activeRepoIdRef = useRef(activeRepoId);
+  activeRepoIdRef.current = activeRepoId;
 
   const isCurrentMounted = (targetRepoId: number) => mountedRef.current && activeRepoIdRef.current === targetRepoId;
 
@@ -43,6 +61,11 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onRepoUpdate
       savedTimerRef.current = null;
     }
     setSaved(false);
+  }, []);
+
+  const handleCancelDelete = useCallback(() => {
+    setConfirmDeleteOpen(false);
+    setDeleteError(null);
   }, []);
 
   useEffect(() => {
@@ -58,23 +81,28 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onRepoUpdate
 
   useEffect(() => {
     clearSaved();
-  }, [clearSaved, repo.id]);
+    setErrorMsg(null);
+    setConfirmDeleteOpen(false);
+    setDeleteError(null);
+  }, [clearSaved, open, activeRepoId]);
 
   useEffect(() => {
-    setGroupId(repo.group);
-    setPriority(repo.priority);
-    setTrackMode(repo.track_mode);
-    setIncludePre(repo.include_prereleases);
-    setBranchOverride(repo.branch_override ?? "");
-    setUpdateCmd(repo.update_cmd ?? "");
-    setNote(repo.note ?? "");
-  }, [repo]);
+    if (!open || !displayRepo) return;
+    setGroupId(displayRepo.group);
+    setPriority(displayRepo.priority);
+    setTrackMode(displayRepo.track_mode);
+    setIncludePre(displayRepo.include_prereleases);
+    setBranchOverride(displayRepo.branch_override ?? "");
+    setUpdateCmd(displayRepo.update_cmd ?? "");
+    setNote(displayRepo.note ?? "");
+  }, [open, displayRepo]);
 
   useEffect(() => {
+    if (!open || !activeRepoId) return;
     let active = true;
     setLoadingUpdates(true);
     adapter
-      .fetchUpdates(repo.id)
+      .fetchUpdates(activeRepoId)
       .then((list) => {
         if (active) {
           setUpdates(list);
@@ -90,15 +118,21 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onRepoUpdate
     return () => {
       active = false;
     };
-  }, [adapter, repo.id]);
+  }, [adapter, open, activeRepoId]);
 
-  const safeRepoUrl = safeHttpsUrl(repo.html_url);
   const backdropHandlers = useBackdropDismiss(onClose);
-  useBodyScrollLock();
+
+  if (!mounted || !displayRepo) {
+    return null;
+  }
+
+  const safeRepoUrl = safeHttpsUrl(displayRepo.html_url);
+  const isOpenVisual = phase === "open";
+  const isClosing = phase === "closing";
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    const targetRepoId = repo.id;
+    const targetRepoId = displayRepo.id;
     setBusy(true);
     setErrorMsg(null);
     clearSaved();
@@ -133,7 +167,7 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onRepoUpdate
   };
 
   const handleSwitchToCommit = async () => {
-    const targetRepoId = repo.id;
+    const targetRepoId = displayRepo.id;
     setBusy(true);
     setErrorMsg(null);
     clearSaved();
@@ -155,7 +189,7 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onRepoUpdate
   };
 
   const handleRefresh = async () => {
-    const targetRepoId = repo.id;
+    const targetRepoId = displayRepo.id;
     setBusy(true);
     setErrorMsg(null);
     try {
@@ -176,7 +210,7 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onRepoUpdate
   };
 
   const handleMarkSeenInDrawer = async () => {
-    const targetRepoId = repo.id;
+    const targetRepoId = displayRepo.id;
     setBusy(true);
     setErrorMsg(null);
     try {
@@ -195,7 +229,7 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onRepoUpdate
   };
 
   const handleExclude = async () => {
-    const targetRepoId = repo.id;
+    const targetRepoId = displayRepo.id;
     setBusy(true);
     try {
       await adapter.excludeRepo(targetRepoId, "Muted from detail drawer");
@@ -213,17 +247,24 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onRepoUpdate
     }
   };
 
-  const handleDelete = async () => {
-    const targetRepoId = repo.id;
+  const handleOpenDeleteConfirm = () => {
+    setDeleteError(null);
+    setConfirmDeleteOpen(true);
+  };
+
+  const handleConfirmDelete = async () => {
+    const targetRepoId = displayRepo.id;
     setBusy(true);
+    setDeleteError(null);
     try {
       await adapter.deleteRepo(targetRepoId);
       if (!isCurrentMounted(targetRepoId)) return;
+      setConfirmDeleteOpen(false);
       onRepoRemoved(targetRepoId);
       onClose();
     } catch (err) {
       if (isCurrentMounted(targetRepoId)) {
-        setErrorMsg(err instanceof Error ? err.message : "Delete failed");
+        setDeleteError(err instanceof Error ? err.message : "Delete failed");
       }
     } finally {
       if (isCurrentMounted(targetRepoId)) {
@@ -233,16 +274,24 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onRepoUpdate
   };
 
   return (
-    <div {...backdropHandlers} className="fixed inset-0 z-50 flex justify-end overflow-hidden overscroll-none bg-black/45">
+    <div
+      {...backdropHandlers}
+      data-state={phase}
+      className={`fixed inset-0 z-50 flex justify-end overflow-hidden overscroll-none bg-black/45 transition-opacity ease-[cubic-bezier(.2,.8,.2,1)] ${
+        isOpenVisual ? "opacity-100 duration-[260ms]" : "opacity-0 duration-200"
+      } ${isClosing ? "pointer-events-none" : ""}`}
+    >
       <div
         role="dialog"
-        aria-label={`${repo.full_name} details`}
-        className="pop-surface flex h-full w-full flex-col overflow-hidden border-l border-line bg-card sm:w-[460px]"
+        aria-label={`${displayRepo.full_name} details`}
+        className={`pop-surface flex h-full w-full flex-col overflow-hidden border-l border-line bg-card will-change-transform transition-transform ease-[cubic-bezier(.2,.8,.2,1)] sm:w-[460px] ${
+          isOpenVisual ? "translate-x-0 duration-[260ms]" : "translate-x-full duration-200"
+        }`}
       >
         <div className="flex items-start justify-between gap-3 border-b border-line px-5 py-4">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h2 className="truncate text-[16px] font-semibold text-ink">{repo.full_name}</h2>
+              <h2 className="truncate text-[16px] font-semibold text-ink">{displayRepo.full_name}</h2>
               {safeRepoUrl && (
                 <a
                   href={safeRepoUrl}
@@ -256,12 +305,12 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onRepoUpdate
               )}
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-muted">
-              <span className="rounded border border-line bg-soft px-1.5 py-0.5 text-[11px]">{repo.origin}</span>
-              {repo.language && <span>{repo.language}</span>}
-              {repo.status === "error" && (
+              <span className="rounded border border-line bg-soft px-1.5 py-0.5 text-[11px]">{displayRepo.origin}</span>
+              {displayRepo.language && <span>{displayRepo.language}</span>}
+              {displayRepo.status === "error" && (
                 <span className="inline-flex items-center gap-1 text-down">
                   <AlertTriangle size={12} />
-                  <span>{repo.error || "Fetch error"}</span>
+                  <span>{displayRepo.error || "Fetch error"}</span>
                 </span>
               )}
             </div>
@@ -270,7 +319,7 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onRepoUpdate
             type="button"
             aria-label="Close drawer"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-muted hover:bg-soft hover:text-ink"
+            className="rounded-lg p-1.5 text-muted transition-all duration-150 ease-out hover:bg-soft hover:text-ink active:scale-[0.95]"
           >
             <X size={18} />
           </button>
@@ -289,28 +338,28 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onRepoUpdate
               type="button"
               disabled={busy}
               onClick={() => void handleRefresh()}
-              className="inline-flex items-center gap-1 rounded-lg border border-line bg-page px-2.5 py-1.5 text-[12px] font-medium text-ink hover:bg-soft"
+              className="inline-flex items-center gap-1 rounded-lg border border-line bg-page px-2.5 py-1.5 text-[12px] font-medium text-ink transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft active:scale-[0.98] disabled:opacity-50 disabled:active:scale-100"
             >
               <RefreshCw size={13} />
               <span>Refresh</span>
             </button>
-            {repo.unread && (
+            {displayRepo.unread && (
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => void handleMarkSeenInDrawer()}
-                className="inline-flex items-center gap-1 rounded-lg border border-line bg-page px-2.5 py-1.5 text-[12px] font-medium text-ink hover:bg-soft"
+                className="inline-flex items-center gap-1 rounded-lg border border-line bg-page px-2.5 py-1.5 text-[12px] font-medium text-ink transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft active:scale-[0.98] disabled:opacity-50 disabled:active:scale-100"
               >
                 <Check size={13} />
                 <span>Mark seen</span>
               </button>
             )}
-            {repo.stale_release && (
+            {displayRepo.stale_release && (
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => void handleSwitchToCommit()}
-                className="inline-flex items-center gap-1 rounded-lg border border-warn/40 bg-warn/10 px-2.5 py-1.5 text-[12px] font-medium text-warn hover:bg-warn/20"
+                className="inline-flex items-center gap-1 rounded-lg border border-warn/40 bg-warn/10 px-2.5 py-1.5 text-[12px] font-medium text-warn transition-all duration-150 ease-out hover:bg-warn/20 active:scale-[0.98] disabled:opacity-50 disabled:active:scale-100"
               >
                 <Clock size={13} />
                 <span>Switch to commit</span>
@@ -320,7 +369,7 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onRepoUpdate
               type="button"
               disabled={busy}
               onClick={() => void handleExclude()}
-              className="inline-flex items-center gap-1 rounded-lg border border-line bg-page px-2.5 py-1.5 text-[12px] text-ink-2 hover:bg-soft hover:text-ink"
+              className="inline-flex items-center gap-1 rounded-lg border border-line bg-page px-2.5 py-1.5 text-[12px] text-ink-2 transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft hover:text-ink active:scale-[0.98] disabled:opacity-50 disabled:active:scale-100"
             >
               <Ban size={13} />
               <span>Exclude</span>
@@ -328,8 +377,8 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onRepoUpdate
             <button
               type="button"
               disabled={busy}
-              onClick={() => void handleDelete()}
-              className="ml-auto inline-flex items-center gap-1 rounded-lg border border-down/30 px-2.5 py-1.5 text-[12px] text-down hover:bg-down/10"
+              onClick={handleOpenDeleteConfirm}
+              className="ml-auto inline-flex items-center gap-1 rounded-lg border border-down/30 px-2.5 py-1.5 text-[12px] text-down transition-all duration-150 ease-out hover:bg-down/10 active:scale-[0.98] disabled:opacity-50 disabled:active:scale-100"
             >
               <Trash2 size={13} />
               <span>Delete</span>
@@ -449,7 +498,7 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onRepoUpdate
               <button
                 type="submit"
                 disabled={busy}
-                className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-[12px] font-medium transition-colors disabled:opacity-50 ${
+                className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-[12px] font-medium transition-all duration-150 ease-out active:scale-[0.98] disabled:opacity-50 disabled:active:scale-100 ${
                   saved ? "bg-up text-on-accent" : "bg-accent text-on-accent hover:opacity-90"
                 }`}
               >
@@ -516,6 +565,16 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onRepoUpdate
           </section>
         </div>
       </div>
+
+      <ConfirmDeleteRepoModal
+        open={confirmDeleteOpen && isActive}
+        repoFullName={displayRepo.full_name}
+        isStarred={displayRepo.origin === "starred" || displayRepo.origin === "custom+starred"}
+        busy={busy}
+        errorMsg={deleteError}
+        onCancel={handleCancelDelete}
+        onConfirm={() => void handleConfirmDelete()}
+      />
     </div>
   );
 }

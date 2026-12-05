@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nth/github-foss-tracker/internal/domain"
+	"github.com/HungNth/foss-tracker/internal/domain"
 )
 
 const (

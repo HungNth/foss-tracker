@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "GitHub FOSS Tracker New Tab",
+  "name": "FOSS Tracker New Tab",
   "version": "0.1.0",
   "description": "Instant FOSS release, tag, and commit updates on every new tab.",
   "chrome_url_overrides": {

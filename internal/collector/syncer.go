@@ -6,8 +6,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nth/github-foss-tracker/internal/domain"
-	"github.com/nth/github-foss-tracker/internal/store"
+	"github.com/HungNth/foss-tracker/internal/domain"
+	"github.com/HungNth/foss-tracker/internal/store"
 )
 
 type inflightSync struct {

@@ -11,14 +11,19 @@ import type {
 } from "../types";
 import { useBackdropDismiss } from "./useBackdropDismiss";
 import { useBodyScrollLock } from "./useBodyScrollLock";
+import { useOverlayPresence } from "./useOverlayPresence";
 import { copyTextToClipboard } from "../utils";
 
+const MODAL_EXIT_MS = 150;
+
 export function AddRepoModal({
+  open,
   groups,
   adapter,
   onClose,
   onSaved,
 }: {
+  open: boolean;
   groups: Group[];
   adapter: RuntimeAdapter;
   onClose: () => void;
@@ -35,8 +40,29 @@ export function AddRepoModal({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const { mounted, phase } = useOverlayPresence(open, MODAL_EXIT_MS);
   const backdropHandlers = useBackdropDismiss(onClose);
-  useBodyScrollLock();
+  useBodyScrollLock(open);
+
+  useEffect(() => {
+    if (!open) return;
+    setRepo("");
+    setGroup(groups[0]?.id ?? "stars");
+    setPriority(2);
+    setTrackMode("auto");
+    setIncludePre(false);
+    setBranchOverride("");
+    setUpdateCmd("");
+    setNote("");
+    setError(null);
+  }, [open, groups]);
+
+  if (!mounted) {
+    return null;
+  }
+
+  const isOpenVisual = phase === "open";
+  const isClosing = phase === "closing";
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -64,15 +90,25 @@ export function AddRepoModal({
   };
 
   return (
-    <div {...backdropHandlers} className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden overscroll-none bg-black/50 p-4">
+    <div
+      {...backdropHandlers}
+      data-state={phase}
+      className={`fixed inset-0 z-50 flex items-center justify-center overflow-hidden overscroll-none bg-black/50 p-4 transition-opacity ${
+        isOpenVisual ? "opacity-100 duration-200 ease-out" : "opacity-0 duration-150 ease-in"
+      } ${isClosing ? "pointer-events-none" : ""}`}
+    >
       <div
         role="dialog"
         aria-label="Add Tracked Repo"
-        className="pop-surface max-h-[90vh] w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl border border-line bg-card p-5"
+        className={`pop-surface max-h-[90vh] w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl border border-line bg-card p-5 will-change-transform transition-[opacity,transform] ${
+          isOpenVisual
+            ? "translate-y-0 scale-100 opacity-100 duration-200 ease-out"
+            : "translate-y-2 scale-[0.985] opacity-0 duration-150 ease-in"
+        }`}
       >
         <div className="flex items-center justify-between border-b border-line pb-3">
           <h2 className="text-[16px] font-semibold text-ink">Add Tracked Repo</h2>
-          <button type="button" aria-label="Close" onClick={onClose} className="rounded-lg p-1 text-muted hover:bg-soft">
+          <button type="button" aria-label="Close" onClick={onClose} className="rounded-lg p-1 text-muted transition-all duration-150 ease-out hover:bg-soft hover:text-ink active:scale-[0.95]">
             <X size={18} />
           </button>
         </div>
@@ -167,10 +203,18 @@ export function AddRepoModal({
           </label>
 
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={onClose} className="rounded-lg border border-line px-3 py-1.5 text-[13px] text-ink-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg border border-line px-3 py-1.5 text-[13px] text-ink-2 transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft hover:text-ink active:scale-[0.98]"
+            >
               Cancel
             </button>
-            <button type="submit" disabled={busy} className="rounded-lg bg-accent px-3 py-1.5 text-[13px] font-medium text-on-accent disabled:opacity-50">
+            <button
+              type="submit"
+              disabled={busy}
+              className="rounded-lg bg-accent px-3 py-1.5 text-[13px] font-medium text-on-accent transition-all duration-150 ease-out hover:opacity-90 active:scale-[0.98] disabled:opacity-50 disabled:active:scale-100"
+            >
               Add repository
             </button>
           </div>
@@ -181,11 +225,13 @@ export function AddRepoModal({
 }
 
 export function GroupManagerModal({
+  open,
   groups,
   adapter,
   onClose,
   onUpdated,
 }: {
+  open: boolean;
   groups: Group[];
   adapter: RuntimeAdapter;
   onClose: () => void;
@@ -199,12 +245,22 @@ export function GroupManagerModal({
     Object.fromEntries(groups.map((g) => [g.id, { name: g.name, color: g.color || "#6b7280" }]))
   );
   const [error, setError] = useState<string | null>(null);
+  const { mounted, phase } = useOverlayPresence(open, MODAL_EXIT_MS);
   const backdropHandlers = useBackdropDismiss(onClose);
-  useBodyScrollLock();
+  useBodyScrollLock(open);
 
   useEffect(() => {
+    if (!open) return;
     setEdits(Object.fromEntries(groups.map((g) => [g.id, { name: g.name, color: g.color || "#6b7280" }])));
-  }, [groups]);
+    setError(null);
+  }, [open, groups]);
+
+  if (!mounted) {
+    return null;
+  }
+
+  const isOpenVisual = phase === "open";
+  const isClosing = phase === "closing";
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -225,11 +281,25 @@ export function GroupManagerModal({
   };
 
   return (
-    <div {...backdropHandlers} className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden overscroll-none bg-black/50 p-4">
-      <div role="dialog" aria-label="Manage Groups" className="pop-surface flex max-h-[85vh] w-full max-w-xl flex-col rounded-2xl border border-line bg-card p-5">
+    <div
+      {...backdropHandlers}
+      data-state={phase}
+      className={`fixed inset-0 z-50 flex items-center justify-center overflow-hidden overscroll-none bg-black/50 p-4 transition-opacity ${
+        isOpenVisual ? "opacity-100 duration-200 ease-out" : "opacity-0 duration-150 ease-in"
+      } ${isClosing ? "pointer-events-none" : ""}`}
+    >
+      <div
+        role="dialog"
+        aria-label="Manage Groups"
+        className={`pop-surface flex max-h-[85vh] w-full max-w-xl flex-col rounded-2xl border border-line bg-card p-5 will-change-transform transition-[opacity,transform] ${
+          isOpenVisual
+            ? "translate-y-0 scale-100 opacity-100 duration-200 ease-out"
+            : "translate-y-2 scale-[0.985] opacity-0 duration-150 ease-in"
+        }`}
+      >
         <div className="flex items-center justify-between border-b border-line pb-3">
           <h2 className="text-[16px] font-semibold text-ink">Manage Groups</h2>
-          <button type="button" aria-label="Close" onClick={onClose} className="rounded-lg p-1 text-muted hover:bg-soft">
+          <button type="button" aria-label="Close" onClick={onClose} className="rounded-lg p-1 text-muted transition-all duration-150 ease-out hover:bg-soft hover:text-ink active:scale-[0.95]">
             <X size={18} />
           </button>
         </div>
@@ -280,7 +350,7 @@ export function GroupManagerModal({
                               setError(err instanceof Error ? err.message : "Update failed");
                             }
                           }}
-                          className="rounded bg-accent px-2 py-0.5 text-[11px] font-medium text-on-accent"
+                          className="rounded bg-accent px-2 py-0.5 text-[11px] font-medium text-on-accent transition-all duration-150 ease-out hover:opacity-90 active:scale-[0.97]"
                         >
                           Save
                         </button>
@@ -291,7 +361,7 @@ export function GroupManagerModal({
                           await adapter.patchGroup(g.id, { order: Math.max(0, g.order - 1) });
                           await onUpdated();
                         }}
-                        className="rounded border border-line px-2 py-0.5 text-[11px] text-ink-2 hover:bg-soft"
+                        className="rounded border border-line px-2 py-0.5 text-[11px] text-ink-2 transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft hover:text-ink active:scale-[0.97]"
                       >
                         Up
                       </button>
@@ -301,7 +371,7 @@ export function GroupManagerModal({
                           await adapter.patchGroup(g.id, { order: g.order + 1 });
                           await onUpdated();
                         }}
-                        className="rounded border border-line px-2 py-0.5 text-[11px] text-ink-2 hover:bg-soft"
+                        className="rounded border border-line px-2 py-0.5 text-[11px] text-ink-2 transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft hover:text-ink active:scale-[0.97]"
                       >
                         Down
                       </button>
@@ -317,7 +387,7 @@ export function GroupManagerModal({
                               setError(err instanceof Error ? err.message : "Delete failed");
                             }
                           }}
-                          className="rounded p-1 text-down hover:bg-down/10"
+                          className="rounded p-1 text-down transition-all duration-150 ease-out hover:bg-down/10 active:scale-[0.95]"
                         >
                           <Trash2 size={14} />
                         </button>
@@ -354,7 +424,7 @@ export function GroupManagerModal({
             />
             <div className="flex items-center gap-2">
               <input type="color" value={newColor} onChange={(e) => setNewColor(e.target.value)} className="h-8 w-10 rounded border border-line bg-card" />
-              <button type="submit" className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-accent px-2.5 py-1.5 text-[12px] font-medium text-on-accent">
+              <button type="submit" className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-accent px-2.5 py-1.5 text-[12px] font-medium text-on-accent transition-all duration-150 ease-out hover:opacity-90 active:scale-[0.98]">
                 <Plus size={14} />
                 <span>Add group</span>
               </button>
@@ -367,12 +437,14 @@ export function GroupManagerModal({
 }
 
 export function SettingsModal({
+  open,
   groups,
   adapter,
   authEnabled = false,
   onClose,
   onUpdated,
 }: {
+  open: boolean;
   groups: Group[];
   adapter: RuntimeAdapter;
   authEnabled?: boolean;
@@ -387,8 +459,9 @@ export function SettingsModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedMCP, setCopiedMCP] = useState<"url" | "config" | "prompt" | null>(null);
   const [promptScope, setPromptScope] = useState<"global" | "local">("global");
+  const { mounted, phase } = useOverlayPresence(open, MODAL_EXIT_MS);
   const backdropHandlers = useBackdropDismiss(onClose);
-  useBodyScrollLock();
+  useBodyScrollLock(open);
 
   const resolvedOrigin =
     adapter.kind === "extension"
@@ -399,7 +472,7 @@ export function SettingsModal({
   const mcpConfigSnippet = JSON.stringify(
     {
       mcpServers: {
-        "github-foss-tracker": {
+        "foss-tracker": {
           url: effectiveMcpUrl,
           ...(authEnabled ? { headers: { Authorization: "Bearer <YOUR_AUTH_TOKEN>" } } : {}),
         },
@@ -412,8 +485,8 @@ export function SettingsModal({
     ? "\n- Header: Authorization: Bearer <YOUR_AUTH_TOKEN> (ask me for my AUTH_TOKEN or keep the placeholder for me to fill in)"
     : "";
   const mcpAgentPrompts: Record<"global" | "local", string> = {
-    global: `Configure the Streamable HTTP MCP server "github-foss-tracker" globally (user-level, available across all projects) in my AI client/CLI configuration:\n- Server name: github-foss-tracker\n- Transport: Streamable HTTP (http)\n- URL: ${effectiveMcpUrl}${authPromptLine}\n\nMerge this entry into my global MCP config without removing existing MCP servers, then verify the connection by calling list_groups or stats.`,
-    local: `Configure the Streamable HTTP MCP server "github-foss-tracker" locally for the current project only (project-scoped MCP config, not global):\n- Server name: github-foss-tracker\n- Transport: Streamable HTTP (http)\n- URL: ${effectiveMcpUrl}${authPromptLine}\n\nWrite or merge this entry into this project's local MCP config file (for example .mcp.json or the client's project-level MCP config) without touching my global MCP settings, keep any auth tokens out of Git, and verify the connection by calling list_groups or stats.`,
+    global: `Configure the Streamable HTTP MCP server "foss-tracker" globally (user-level, available across all projects) in my AI client/CLI configuration:\n- Server name: foss-tracker\n- Transport: Streamable HTTP (http)\n- URL: ${effectiveMcpUrl}${authPromptLine}\n\nMerge this entry into my global MCP config without removing existing MCP servers, then verify the connection by calling list_groups or stats.`,
+    local: `Configure the Streamable HTTP MCP server "foss-tracker" locally for the current project only (project-scoped MCP config, not global):\n- Server name: foss-tracker\n- Transport: Streamable HTTP (http)\n- URL: ${effectiveMcpUrl}${authPromptLine}\n\nWrite or merge this entry into this project's local MCP config file (for example .mcp.json or the client's project-level MCP config) without touching my global MCP settings, keep any auth tokens out of Git, and verify the connection by calling list_groups or stats.`,
   };
   const activeAgentPrompt = mcpAgentPrompts[promptScope];
 
@@ -430,7 +503,11 @@ export function SettingsModal({
   };
 
   useEffect(() => {
+    if (!open) return;
     let active = true;
+    setErrorMsg(null);
+    setStatusMsg(null);
+    setCopiedMCP(null);
     // Load Extension connection settings independently so offline/unconfigured servers never hide them.
     if (adapter.getExtensionSettings) {
       adapter
@@ -452,7 +529,14 @@ export function SettingsModal({
     return () => {
       active = false;
     };
-  }, [adapter]);
+  }, [adapter, open]);
+
+  if (!mounted) {
+    return null;
+  }
+
+  const isOpenVisual = phase === "open";
+  const isClosing = phase === "closing";
 
   const handleSaveExtension = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -516,11 +600,25 @@ export function SettingsModal({
   };
 
   return (
-    <div {...backdropHandlers} className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden overscroll-none bg-black/50 p-4">
-      <div role="dialog" aria-label="Settings" className="pop-surface flex max-h-[90vh] w-full max-w-2xl flex-col rounded-2xl border border-line bg-card p-5">
+    <div
+      {...backdropHandlers}
+      data-state={phase}
+      className={`fixed inset-0 z-50 flex items-center justify-center overflow-hidden overscroll-none bg-black/50 p-4 transition-opacity ${
+        isOpenVisual ? "opacity-100 duration-200 ease-out" : "opacity-0 duration-150 ease-in"
+      } ${isClosing ? "pointer-events-none" : ""}`}
+    >
+      <div
+        role="dialog"
+        aria-label="Settings"
+        className={`pop-surface flex max-h-[90vh] w-full max-w-2xl flex-col rounded-2xl border border-line bg-card p-5 will-change-transform transition-[opacity,transform] ${
+          isOpenVisual
+            ? "translate-y-0 scale-100 opacity-100 duration-200 ease-out"
+            : "translate-y-2 scale-[0.985] opacity-0 duration-150 ease-in"
+        }`}
+      >
         <div className="flex items-center justify-between border-b border-line pb-3">
           <h2 className="text-[16px] font-semibold text-ink">Settings</h2>
-          <button type="button" aria-label="Close" onClick={onClose} className="rounded-lg p-1 text-muted hover:bg-soft">
+          <button type="button" aria-label="Close" onClick={onClose} className="rounded-lg p-1 text-muted transition-all duration-150 ease-out hover:bg-soft hover:text-ink active:scale-[0.95]">
             <X size={18} />
           </button>
         </div>
@@ -533,7 +631,7 @@ export function SettingsModal({
             <form onSubmit={handleSaveExtension} className="space-y-2.5 rounded-xl border border-line bg-page p-3.5">
               <div className="flex items-center justify-between">
                 <h3 className="text-[13px] font-semibold text-ink">Extension Connection</h3>
-                <button type="submit" className="rounded-lg bg-accent px-2.5 py-1 text-[12px] font-medium text-on-accent">
+                <button type="submit" className="rounded-lg bg-accent px-2.5 py-1 text-[12px] font-medium text-on-accent transition-all duration-150 ease-out hover:opacity-90 active:scale-[0.98]">
                   Save connection
                 </button>
               </div>
@@ -634,7 +732,7 @@ export function SettingsModal({
               </div>
 
               <div className="flex justify-end">
-                <button type="submit" className="rounded-lg bg-accent px-3 py-1.5 text-[12px] font-medium text-on-accent">
+                <button type="submit" className="rounded-lg bg-accent px-3 py-1.5 text-[12px] font-medium text-on-accent transition-all duration-150 ease-out hover:opacity-90 active:scale-[0.98]">
                   Save settings
                 </button>
               </div>
@@ -657,7 +755,7 @@ export function SettingsModal({
                         await adapter.removeExcluded(ex.full_name);
                         setExcluded((prev) => prev.filter((x) => x.full_name !== ex.full_name));
                       }}
-                      className="inline-flex items-center gap-1 rounded border border-line px-2 py-0.5 text-[11px] text-ink-2 hover:bg-soft"
+                      className="inline-flex items-center gap-1 rounded border border-line px-2 py-0.5 text-[11px] text-ink-2 transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft hover:text-ink active:scale-[0.97]"
                     >
                       <RotateCcw size={11} />
                       <span>Restore</span>
@@ -677,7 +775,7 @@ export function SettingsModal({
                   type="button"
                   disabled={!mcpUrl}
                   onClick={() => void handleCopyMCP("url", mcpUrl)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-line bg-card px-2.5 py-1 text-[12px] text-ink hover:bg-soft disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded-lg border border-line bg-card px-2.5 py-1 text-[12px] text-ink transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft active:scale-[0.98] disabled:opacity-50 disabled:active:scale-100"
                 >
                   {copiedMCP === "url" ? <Check size={13} className="text-up" /> : <Copy size={13} />}
                   <span>{copiedMCP === "url" ? "Copied URL" : "Copy URL"}</span>
@@ -685,7 +783,7 @@ export function SettingsModal({
                 <button
                   type="button"
                   onClick={() => void handleCopyMCP("config", mcpConfigSnippet)}
-                  className="inline-flex items-center gap-1 rounded-lg bg-accent px-2.5 py-1 text-[12px] font-medium text-on-accent hover:opacity-90"
+                  className="inline-flex items-center gap-1 rounded-lg bg-accent px-2.5 py-1 text-[12px] font-medium text-on-accent transition-all duration-150 ease-out hover:opacity-90 active:scale-[0.98]"
                 >
                   {copiedMCP === "config" ? <Check size={13} /> : <Copy size={13} />}
                   <span>{copiedMCP === "config" ? "Copied Config" : "Copy Config"}</span>
@@ -735,7 +833,7 @@ export function SettingsModal({
                         setPromptScope("global");
                         setCopiedMCP((cur) => (cur === "prompt" ? null : cur));
                       }}
-                      className={`rounded-md px-2 py-0.5 font-medium transition-colors ${
+                      className={`rounded-md px-2 py-0.5 font-medium transition-all duration-150 ease-out active:scale-[0.97] ${
                         promptScope === "global" ? "bg-accent text-on-accent" : "text-ink-2 hover:text-ink"
                       }`}
                     >
@@ -749,7 +847,7 @@ export function SettingsModal({
                         setPromptScope("local");
                         setCopiedMCP((cur) => (cur === "prompt" ? null : cur));
                       }}
-                      className={`rounded-md px-2 py-0.5 font-medium transition-colors ${
+                      className={`rounded-md px-2 py-0.5 font-medium transition-all duration-150 ease-out active:scale-[0.97] ${
                         promptScope === "local" ? "bg-accent text-on-accent" : "text-ink-2 hover:text-ink"
                       }`}
                     >
@@ -760,7 +858,7 @@ export function SettingsModal({
                 <button
                   type="button"
                   onClick={() => void handleCopyMCP("prompt", activeAgentPrompt)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-line bg-card px-2.5 py-1 text-[12px] text-ink hover:bg-soft"
+                  className="inline-flex items-center gap-1 rounded-lg border border-line bg-card px-2.5 py-1 text-[12px] text-ink transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft active:scale-[0.98]"
                 >
                   {copiedMCP === "prompt" ? <Check size={13} className="text-up" /> : <Copy size={13} />}
                   <span>{copiedMCP === "prompt" ? "Copied Prompt" : "Copy Prompt"}</span>
@@ -786,7 +884,7 @@ export function SettingsModal({
             <div className="flex items-center justify-between">
               <h3 className="text-[13px] font-semibold text-ink">config.yaml Portability</h3>
               <div className="flex items-center gap-2">
-                <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-line bg-card px-2.5 py-1 text-[12px] text-ink hover:bg-soft">
+                <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-line bg-card px-2.5 py-1 text-[12px] text-ink transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft active:scale-[0.98]">
                   <span>Load file</span>
                   <input
                     type="file"
@@ -801,7 +899,7 @@ export function SettingsModal({
                 <button
                   type="button"
                   onClick={() => void handleExportYAML()}
-                  className="inline-flex items-center gap-1 rounded-lg border border-line bg-card px-2.5 py-1 text-[12px] text-ink hover:bg-soft"
+                  className="inline-flex items-center gap-1 rounded-lg border border-line bg-card px-2.5 py-1 text-[12px] text-ink transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft active:scale-[0.98]"
                 >
                   <Download size={13} />
                   <span>Export YAML</span>
@@ -809,7 +907,7 @@ export function SettingsModal({
                 <button
                   type="button"
                   onClick={() => void handleImportYAML()}
-                  className="inline-flex items-center gap-1 rounded-lg bg-accent px-2.5 py-1 text-[12px] font-medium text-on-accent"
+                  className="inline-flex items-center gap-1 rounded-lg bg-accent px-2.5 py-1 text-[12px] font-medium text-on-accent transition-all duration-150 ease-out hover:opacity-90 active:scale-[0.98]"
                 >
                   <Upload size={13} />
                   <span>Import YAML</span>
@@ -881,7 +979,7 @@ export function LoginScreen({
         <button
           type="submit"
           disabled={busy}
-          className="w-full rounded-lg bg-accent py-2 text-[13px] font-medium text-on-accent hover:opacity-90 disabled:opacity-50"
+          className="w-full rounded-lg bg-accent py-2 text-[13px] font-medium text-on-accent transition-all duration-150 ease-out hover:opacity-90 active:scale-[0.98] disabled:opacity-50 disabled:active:scale-100"
         >
           Sign in
         </button>
