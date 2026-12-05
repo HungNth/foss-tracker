@@ -9,6 +9,7 @@ import type {
   Settings,
   TrackMode,
 } from "../types";
+import { useBackdropDismiss } from "./useBackdropDismiss";
 
 export function AddRepoModal({
   groups,
@@ -31,6 +32,8 @@ export function AddRepoModal({
   const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const backdropHandlers = useBackdropDismiss(onClose);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -58,7 +61,7 @@ export function AddRepoModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+    <div {...backdropHandlers} className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
       <div role="dialog" aria-label="Add Tracked Repo" className="pop-surface w-full max-w-md rounded-2xl border border-line bg-card p-5">
         <div className="flex items-center justify-between border-b border-line pb-3">
           <h2 className="text-[16px] font-semibold text-ink">Add Tracked Repo</h2>
@@ -189,6 +192,7 @@ export function GroupManagerModal({
     Object.fromEntries(groups.map((g) => [g.id, { name: g.name, color: g.color || "#6b7280" }]))
   );
   const [error, setError] = useState<string | null>(null);
+  const backdropHandlers = useBackdropDismiss(onClose);
 
   useEffect(() => {
     setEdits(Object.fromEntries(groups.map((g) => [g.id, { name: g.name, color: g.color || "#6b7280" }])));
@@ -213,7 +217,7 @@ export function GroupManagerModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+    <div {...backdropHandlers} className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
       <div role="dialog" aria-label="Manage Groups" className="pop-surface flex max-h-[85vh] w-full max-w-xl flex-col rounded-2xl border border-line bg-card p-5">
         <div className="flex items-center justify-between border-b border-line pb-3">
           <h2 className="text-[16px] font-semibold text-ink">Manage Groups</h2>
@@ -371,6 +375,7 @@ export function SettingsModal({
   const [yamlText, setYamlText] = useState("");
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const backdropHandlers = useBackdropDismiss(onClose);
 
   useEffect(() => {
     let active = true;
@@ -459,7 +464,7 @@ export function SettingsModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+    <div {...backdropHandlers} className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
       <div role="dialog" aria-label="Settings" className="pop-surface flex max-h-[90vh] w-full max-w-2xl flex-col rounded-2xl border border-line bg-card p-5">
         <div className="flex items-center justify-between border-b border-line pb-3">
           <h2 className="text-[16px] font-semibold text-ink">Settings</h2>
