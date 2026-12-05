@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { App } from "./components/App";
+import { useBodyScrollLock } from "./components/useBodyScrollLock";
 import {
   ARCHIVED_STAR_FIXTURE_REPO,
   EXPECTED_KNOWN_TOTALS,
@@ -852,5 +853,88 @@ describe("In-Place Detail Drawer Save & Scroll Preservation (Ticket 02)", () => 
     // Closing drawer restores focus with preventScroll: true
     await user.click(within(drawer).getByRole("button", { name: "Close drawer" }));
     await waitFor(() => expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true }));
+  });
+});
+
+describe("Shared Overlay Background Scroll Lock (Ticket 03)", () => {
+  it("locks root scroll with scrollbar compensation when DetailDrawer and Modals open and restores on close", async () => {
+    const user = userEvent.setup();
+    const { adapter } = createTestAdapter();
+    const origClientWidthDescriptor = Object.getOwnPropertyDescriptor(document.documentElement, "clientWidth");
+    const origInnerWidthDescriptor = Object.getOwnPropertyDescriptor(window, "innerWidth");
+
+    Object.defineProperty(document.documentElement, "clientWidth", { value: 1265, configurable: true });
+    Object.defineProperty(window, "innerWidth", { value: 1280, configurable: true });
+
+    try {
+      render(<App adapter={adapter} now={FIXTURE_NOW} />);
+      const card1 = await screen.findByTestId("repo-card-1");
+
+      expect(document.documentElement.style.overflow).toBe("");
+      expect(document.body.style.overflow).toBe("");
+
+      // 1. DetailDrawer locks scroll + compensates 15px scrollbar width and contains overscroll
+      await user.click(within(card1).getByRole("button", { name: "Details" }));
+      await screen.findByRole("dialog", { name: "Devolutions/UniGetUI details" });
+      expect(document.documentElement.style.overflow).toBe("hidden");
+      expect(document.body.style.overflow).toBe("hidden");
+      expect(document.body.style.paddingRight).toBe("15px");
+      expect(screen.getByTestId("drawer-scroll-body")).toHaveClass("overscroll-contain");
+
+      await user.click(screen.getByRole("button", { name: "Close drawer" }));
+      expect(document.documentElement.style.overflow).toBe("");
+      expect(document.body.style.overflow).toBe("");
+      expect(document.body.style.paddingRight).toBe("");
+
+      // 2. AddRepoModal, GroupManagerModal, and SettingsModal also lock/unlock background scroll
+      await user.click(screen.getByRole("button", { name: "Add repo" }));
+      const addDialog = await screen.findByRole("dialog", { name: "Add Tracked Repo" });
+      expect(document.body.style.overflow).toBe("hidden");
+      await user.click(within(addDialog).getByRole("button", { name: "Close" }));
+      expect(document.body.style.overflow).toBe("");
+
+      await user.click(screen.getByRole("button", { name: "Edit" }));
+      const groupsDialog = await screen.findByRole("dialog", { name: "Manage Groups" });
+      expect(document.body.style.overflow).toBe("hidden");
+      await user.click(within(groupsDialog).getByRole("button", { name: "Close" }));
+      expect(document.body.style.overflow).toBe("");
+
+      await user.click(screen.getByRole("button", { name: "Settings" }));
+      const settingsDialog = await screen.findByRole("dialog", { name: "Settings" });
+      expect(document.body.style.overflow).toBe("hidden");
+      await user.click(within(settingsDialog).getByRole("button", { name: "Close" }));
+      expect(document.body.style.overflow).toBe("");
+    } finally {
+      if (origClientWidthDescriptor) Object.defineProperty(document.documentElement, "clientWidth", origClientWidthDescriptor);
+      else Reflect.deleteProperty(document.documentElement, "clientWidth");
+      if (origInnerWidthDescriptor) Object.defineProperty(window, "innerWidth", origInnerWidthDescriptor);
+      else Reflect.deleteProperty(window, "innerWidth");
+    }
+  });
+
+  it("reference-counts overlapping overlays so scroll stays locked until final overlay unmounts", () => {
+    function LockProbe() {
+      useBodyScrollLock();
+      return null;
+    }
+
+    document.documentElement.style.overflow = "auto";
+    document.body.style.overflow = "auto";
+
+    const first = render(<LockProbe />);
+    expect(document.documentElement.style.overflow).toBe("hidden");
+
+    const second = render(<LockProbe />);
+    expect(document.documentElement.style.overflow).toBe("hidden");
+
+    first.unmount();
+    expect(document.documentElement.style.overflow).toBe("hidden");
+
+    second.unmount();
+    expect(document.documentElement.style.overflow).toBe("auto");
+    expect(document.body.style.overflow).toBe("auto");
+
+    document.documentElement.style.overflow = "";
+    document.body.style.overflow = "";
   });
 });

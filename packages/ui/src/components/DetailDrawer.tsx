@@ -4,6 +4,7 @@ import { renderSafeMarkdown } from "../markdown";
 import type { Group, Priority, RuntimeAdapter, TrackMode, TrackedRepo, Update } from "../types";
 import { formatLocalDateTime, formatRelativeTime, safeHttpsUrl } from "../utils";
 import { useBackdropDismiss } from "./useBackdropDismiss";
+import { useBodyScrollLock } from "./useBodyScrollLock";
 
 interface DetailDrawerProps {
   repo: TrackedRepo;
@@ -85,6 +86,7 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onRepoUpdate
 
   const safeRepoUrl = safeHttpsUrl(repo.html_url);
   const backdropHandlers = useBackdropDismiss(onClose);
+  useBodyScrollLock();
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -184,7 +186,7 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onRepoUpdate
   };
 
   return (
-    <div {...backdropHandlers} className="fixed inset-0 z-50 flex justify-end bg-black/45">
+    <div {...backdropHandlers} className="fixed inset-0 z-50 flex justify-end overflow-hidden overscroll-none bg-black/45">
       <div
         role="dialog"
         aria-label={`${repo.full_name} details`}
@@ -227,7 +229,7 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onRepoUpdate
           </button>
         </div>
 
-        <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
+        <div data-testid="drawer-scroll-body" className="flex-1 space-y-5 overflow-y-auto overscroll-contain px-5 py-4">
           {errorMsg && (
             <div role="alert" className="rounded-lg border border-down/30 bg-down/10 px-3 py-2 text-[12px] text-down">
               {errorMsg}

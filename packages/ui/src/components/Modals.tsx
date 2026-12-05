@@ -10,6 +10,7 @@ import type {
   TrackMode,
 } from "../types";
 import { useBackdropDismiss } from "./useBackdropDismiss";
+import { useBodyScrollLock } from "./useBodyScrollLock";
 import { copyTextToClipboard } from "../utils";
 
 export function AddRepoModal({
@@ -35,6 +36,7 @@ export function AddRepoModal({
   const [busy, setBusy] = useState(false);
 
   const backdropHandlers = useBackdropDismiss(onClose);
+  useBodyScrollLock();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -62,8 +64,12 @@ export function AddRepoModal({
   };
 
   return (
-    <div {...backdropHandlers} className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div role="dialog" aria-label="Add Tracked Repo" className="pop-surface w-full max-w-md rounded-2xl border border-line bg-card p-5">
+    <div {...backdropHandlers} className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden overscroll-none bg-black/50 p-4">
+      <div
+        role="dialog"
+        aria-label="Add Tracked Repo"
+        className="pop-surface max-h-[90vh] w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl border border-line bg-card p-5"
+      >
         <div className="flex items-center justify-between border-b border-line pb-3">
           <h2 className="text-[16px] font-semibold text-ink">Add Tracked Repo</h2>
           <button type="button" aria-label="Close" onClick={onClose} className="rounded-lg p-1 text-muted hover:bg-soft">
@@ -194,6 +200,7 @@ export function GroupManagerModal({
   );
   const [error, setError] = useState<string | null>(null);
   const backdropHandlers = useBackdropDismiss(onClose);
+  useBodyScrollLock();
 
   useEffect(() => {
     setEdits(Object.fromEntries(groups.map((g) => [g.id, { name: g.name, color: g.color || "#6b7280" }])));
@@ -218,7 +225,7 @@ export function GroupManagerModal({
   };
 
   return (
-    <div {...backdropHandlers} className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+    <div {...backdropHandlers} className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden overscroll-none bg-black/50 p-4">
       <div role="dialog" aria-label="Manage Groups" className="pop-surface flex max-h-[85vh] w-full max-w-xl flex-col rounded-2xl border border-line bg-card p-5">
         <div className="flex items-center justify-between border-b border-line pb-3">
           <h2 className="text-[16px] font-semibold text-ink">Manage Groups</h2>
@@ -227,7 +234,7 @@ export function GroupManagerModal({
           </button>
         </div>
 
-        <div className="mt-4 flex-1 space-y-4 overflow-y-auto">
+        <div className="mt-4 flex-1 space-y-4 overflow-y-auto overscroll-contain">
           {error && <p className="rounded-lg bg-down/10 px-3 py-2 text-[12px] text-down">{error}</p>}
 
           <div className="divide-y divide-line rounded-xl border border-line bg-page">
@@ -381,6 +388,7 @@ export function SettingsModal({
   const [copiedMCP, setCopiedMCP] = useState<"url" | "config" | "prompt" | null>(null);
   const [promptScope, setPromptScope] = useState<"global" | "local">("global");
   const backdropHandlers = useBackdropDismiss(onClose);
+  useBodyScrollLock();
 
   const resolvedOrigin =
     adapter.kind === "extension"
@@ -508,7 +516,7 @@ export function SettingsModal({
   };
 
   return (
-    <div {...backdropHandlers} className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+    <div {...backdropHandlers} className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden overscroll-none bg-black/50 p-4">
       <div role="dialog" aria-label="Settings" className="pop-surface flex max-h-[90vh] w-full max-w-2xl flex-col rounded-2xl border border-line bg-card p-5">
         <div className="flex items-center justify-between border-b border-line pb-3">
           <h2 className="text-[16px] font-semibold text-ink">Settings</h2>
@@ -517,7 +525,7 @@ export function SettingsModal({
           </button>
         </div>
 
-        <div className="mt-4 flex-1 space-y-5 overflow-y-auto pr-1">
+        <div className="mt-4 flex-1 space-y-5 overflow-y-auto overscroll-contain pr-1">
           {errorMsg && <p role="alert" className="rounded-lg bg-down/10 px-3 py-2 text-[12px] text-down">{errorMsg}</p>}
           {statusMsg && <p className="rounded-lg bg-up/15 px-3 py-2 text-[12px] text-up">{statusMsg}</p>}
 
