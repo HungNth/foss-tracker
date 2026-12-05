@@ -84,29 +84,25 @@ func (m *Manager) Init() error {
 	}
 
 	digest := hashBytes(raw)
-	if strings.TrimSpace(string(raw)) == "" {
-		m.mu.Lock()
-		m.lastHash = digest
-		m.mu.Unlock()
-		log.Printf("warning: startup config %q is empty; keeping SQLite state", m.path)
-		return nil
-	}
-
-	if err := m.store.ImportConfigYAML(raw, m.now()); err != nil {
-		m.mu.Lock()
-		m.lastHash = digest
-		m.mu.Unlock()
-		log.Printf("warning: invalid startup config %q (%v); keeping SQLite state", m.path, err)
-		return nil
-	}
-
-	m.mu.Lock()
-	m.lastHash = digest
-	m.mu.Unlock()
-	if m.onReload != nil {
+	if m.applyExternalLocked(raw, digest, "startup") && m.onReload != nil {
 		m.onReload()
 	}
 	return nil
+}
+
+func (m *Manager) applyExternalLocked(raw []byte, digest, source string) bool {
+	if strings.TrimSpace(string(raw)) == "" {
+		m.lastHash = digest
+		log.Printf("warning: %s config %q is empty; keeping SQLite state", source, m.path)
+		return false
+	}
+	err := m.store.ImportConfigYAML(raw, m.now())
+	m.lastHash = digest
+	if err != nil {
+		log.Printf("warning: invalid %s config %q (%v); keeping SQLite state", source, m.path, err)
+		return false
+	}
+	return true
 }
 
 // SyncToFile atomically exports the current SQLite configuration back to config.yaml, suppressing self-reload loops.
@@ -219,21 +215,10 @@ func (m *Manager) checkAndReload(ctx context.Context) {
 		m.mu.Unlock()
 		return
 	}
-	if strings.TrimSpace(string(settledRaw)) == "" {
-		m.lastHash = settledDigest
-		m.mu.Unlock()
-		log.Printf("warning: external config %q is empty; keeping SQLite state", m.path)
-		return
-	}
-	err = m.store.ImportConfigYAML(settledRaw, m.now())
-	m.lastHash = settledDigest
+	applied := m.applyExternalLocked(settledRaw, settledDigest, "external")
 	m.mu.Unlock()
 
-	if err != nil {
-		log.Printf("warning: invalid external config %q (%v); keeping SQLite state", m.path, err)
-		return
-	}
-	if m.onReload != nil {
+	if applied && m.onReload != nil {
 		m.onReload()
 	}
 }

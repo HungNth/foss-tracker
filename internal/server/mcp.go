@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/nth/github-foss-tracker/internal/domain"
+	"github.com/nth/github-foss-tracker/internal/store"
 )
 
 const (
@@ -83,7 +85,7 @@ func (s *Server) mcpHandler() http.Handler {
 			Sort:        args.Sort,
 			Limit:       limit,
 			Offset:      args.Offset,
-		}, s.now())
+		})
 		if err != nil {
 			return nil, nil, err
 		}
@@ -166,37 +168,40 @@ func (s *Server) mcpHandler() http.Handler {
 	})
 
 	type upsertGroupArgs struct {
-		ID          string `json:"id" jsonschema:"Group slug ID (e.g. 'ai', 'infra', 'cli')"`
-		Name        string `json:"name" jsonschema:"Human-readable Group name"`
-		Order       int    `json:"order,omitempty" jsonschema:"Sidebar sort order (lower appears first)"`
-		Color       string `json:"color,omitempty" jsonschema:"Optional hex color (e.g. '#3b82f6')"`
-		Description string `json:"description,omitempty" jsonschema:"Optional short description"`
+		ID          string  `json:"id" jsonschema:"Group slug ID (e.g. 'ai', 'infra', 'cli')"`
+		Name        string  `json:"name" jsonschema:"Human-readable Group name"`
+		Order       *int    `json:"order,omitempty" jsonschema:"Sidebar sort order (lower appears first); preserved on update when omitted"`
+		Color       *string `json:"color,omitempty" jsonschema:"Optional hex color (e.g. '#3b82f6'); preserved on update when omitted"`
+		Description *string `json:"description,omitempty" jsonschema:"Optional short description; preserved on update when omitted"`
 	}
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "upsert_group",
-		Description: "Create or update a Group and sync the updated Groups list to config.yaml.",
+		Description: "Create or update a Group consistently with Web UI rules and sync the updated Groups list to config.yaml.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args upsertGroupArgs) (*mcp.CallToolResult, any, error) {
-		g := domain.Group{
-			ID:          strings.TrimSpace(args.ID),
-			Name:        strings.TrimSpace(args.Name),
-			Order:       args.Order,
-			Color:       strings.TrimSpace(args.Color),
-			Description: strings.TrimSpace(args.Description),
+		id := strings.TrimSpace(args.ID)
+		name := strings.TrimSpace(args.Name)
+		updated, err := s.store.UpdateGroup(id, &name, args.Order, args.Color, args.Description)
+		if errors.Is(err, store.ErrNotFound) {
+			g := domain.Group{
+				ID:   id,
+				Name: name,
+			}
+			if args.Order != nil {
+				g.Order = *args.Order
+			}
+			if args.Color != nil {
+				g.Color = strings.TrimSpace(*args.Color)
+			}
+			if args.Description != nil {
+				g.Description = strings.TrimSpace(*args.Description)
+			}
+			updated, err = s.store.CreateGroup(g)
 		}
-		if err := s.store.UpsertGroup(g); err != nil {
-			return nil, nil, err
-		}
-		s.notifyConfigMutated()
-		groups, err := s.store.ListGroups()
 		if err != nil {
 			return nil, nil, err
 		}
-		for _, item := range groups {
-			if item.ID == g.ID {
-				return jsonToolResult(item)
-			}
-		}
-		return jsonToolResult(g)
+		s.notifyConfigMutated()
+		return jsonToolResult(updated)
 	})
 
 	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {

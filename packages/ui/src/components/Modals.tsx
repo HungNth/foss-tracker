@@ -684,7 +684,7 @@ export function SettingsModal({
               </div>
             ) : (
               <p className="text-[12px] text-muted">
-                Configure your Server URL above to resolve the Streamable HTTP `/mcp` endpoint.
+                Configure your Server URL above to resolve the Streamable HTTP <code>/mcp</code> endpoint.
               </p>
             )}
             <pre

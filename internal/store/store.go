@@ -228,23 +228,7 @@ func (s *Store) ListAllTrackedRepos() ([]domain.TrackedRepo, error) {
 }
 
 func joinTopics(topics []string) string {
-	if len(topics) == 0 {
-		return ""
-	}
-	seen := make(map[string]struct{}, len(topics))
-	out := make([]string, 0, len(topics))
-	for _, t := range topics {
-		norm := strings.ToLower(strings.TrimSpace(t))
-		if norm == "" {
-			continue
-		}
-		if _, dup := seen[norm]; dup {
-			continue
-		}
-		seen[norm] = struct{}{}
-		out = append(out, norm)
-	}
-	return strings.Join(out, " ")
+	return strings.Join(domain.NormalizeTopics(topics), " ")
 }
 
 func splitTopics(raw string) []string {

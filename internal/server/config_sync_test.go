@@ -340,6 +340,44 @@ repos: []
 	if got := reloads.Load(); got != reloadsBeforeAPI {
 		t.Fatalf("expected zero self-reload ticks after server write-back, got +%d reloads", got-reloadsBeforeAPI)
 	}
+
+	// 4. Omitted stars.default_group without "stars" group must be rejected; omitted group reassigns to configured default_group.
+	badDefaultYAML := `stars:
+  enabled: true
+groups:
+  - id: only
+    name: Only Group
+    order: 1
+`
+	if err := st.ImportConfigYAML([]byte(badDefaultYAML), time.Now().UTC()); err == nil {
+		t.Fatal("expected error when stars.default_group omitted and 'stars' missing from groups")
+	}
+
+	customDefaultYAML := `stars:
+  enabled: true
+  default_group: inbox
+  default_priority: 3
+groups:
+  - id: inbox
+    name: Inbox
+    order: 10
+  - id: alpha
+    name: Alpha
+    order: 1
+repos:
+  - repo: cli/cli
+    group: inbox
+    priority: 1
+`
+	if err := st.ImportConfigYAML([]byte(customDefaultYAML), time.Now().UTC()); err != nil {
+		t.Fatalf("unexpected error importing custom default_group: %v", err)
+	}
+	rAfter, _ := st.ListAllTrackedRepos()
+	for _, r := range rAfter {
+		if r.FullName == "starred/customized" && r.GroupID != "inbox" {
+			t.Fatalf("expected omitted group's repo reassigned to stars.default_group 'inbox', got %q", r.GroupID)
+		}
+	}
 }
 
 func TestComposeAndEnvExampleParity(t *testing.T) {

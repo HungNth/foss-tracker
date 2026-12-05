@@ -201,16 +201,25 @@ func TestMCP_StreamableHTTPAuthAndAllTools(t *testing.T) {
 		t.Fatalf("unexpected stats output: %+v", statsOut)
 	}
 
-	// Tool 3: upsert_group
+	// Tool 3: upsert_group (create + partial update preserving omitted order/color/description)
 	var upsertedGroup domain.Group
 	callMCPToolJSON(t, session, "upsert_group", map[string]any{
-		"id":    "proxy",
-		"name":  "Reverse Proxies",
-		"order": 1,
-		"color": "#10b981",
+		"id":          "proxy",
+		"name":        "Reverse Proxies",
+		"order":       2,
+		"color":       "#10b981",
+		"description": "Edge routers",
 	}, &upsertedGroup)
-	if upsertedGroup.ID != "proxy" || upsertedGroup.Name != "Reverse Proxies" {
-		t.Fatalf("unexpected upsert_group output: %+v", upsertedGroup)
+	if upsertedGroup.ID != "proxy" || upsertedGroup.Name != "Reverse Proxies" || upsertedGroup.Order != 2 {
+		t.Fatalf("unexpected upsert_group create output: %+v", upsertedGroup)
+	}
+	var updatedGroup domain.Group
+	callMCPToolJSON(t, session, "upsert_group", map[string]any{
+		"id":   "proxy",
+		"name": "Reverse Proxies v2",
+	}, &updatedGroup)
+	if updatedGroup.Name != "Reverse Proxies v2" || updatedGroup.Order != 2 || updatedGroup.Color != "#10b981" || updatedGroup.Description != "Edge routers" {
+		t.Fatalf("upsert_group wiped omitted fields: %+v", updatedGroup)
 	}
 
 	// Tool 4: search_repos (unorganized + topic FTS5)

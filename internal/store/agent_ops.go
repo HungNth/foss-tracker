@@ -38,7 +38,7 @@ func (s *Store) GetTrackedRepoByRef(ref string) (domain.TrackedRepo, error) {
 }
 
 // QueryRepos performs paginated search and multi-facet filtering over Tracked Repos with compact projections.
-func (s *Store) QueryRepos(filter domain.RepoQueryFilter, _ time.Time) (domain.RepoQueryResponse, error) {
+func (s *Store) QueryRepos(filter domain.RepoQueryFilter) (domain.RepoQueryResponse, error) {
 	limit := filter.Limit
 	if limit <= 0 {
 		limit = defaultQueryLimit

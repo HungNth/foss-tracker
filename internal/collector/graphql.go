@@ -468,18 +468,11 @@ func convertRepoNode(node gqlRepoNode) *domain.FetchedRepo {
 		fr.Language = node.PrimaryLanguage.Name
 	}
 	if node.RepositoryTopics != nil {
-		seenTopics := make(map[string]struct{}, len(node.RepositoryTopics.Nodes))
+		rawTopics := make([]string, 0, len(node.RepositoryTopics.Nodes))
 		for _, tn := range node.RepositoryTopics.Nodes {
-			tok := strings.ToLower(strings.TrimSpace(tn.Topic.Name))
-			if tok == "" {
-				continue
-			}
-			if _, dup := seenTopics[tok]; dup {
-				continue
-			}
-			seenTopics[tok] = struct{}{}
-			fr.Topics = append(fr.Topics, tok)
+			rawTopics = append(rawTopics, tn.Topic.Name)
 		}
+		fr.Topics = domain.NormalizeTopics(rawTopics)
 	}
 	if node.Releases != nil {
 		for _, r := range node.Releases.Nodes {

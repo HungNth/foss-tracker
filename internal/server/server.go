@@ -539,7 +539,7 @@ func (s *Server) handleQueryRepos(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	res, err := s.store.QueryRepos(filter, s.now())
+	res, err := s.store.QueryRepos(filter)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

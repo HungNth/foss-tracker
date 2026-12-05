@@ -230,12 +230,12 @@ func isValidRepoSlug(s string) bool {
 		!strings.ContainsAny(s, " \t\r\n")
 }
 
-func validateAndNormalizeConfigYAML(cfg *domain.ConfigYAML) (fallbackGroup string, err error) {
+func validateAndNormalizeConfigYAML(cfg *domain.ConfigYAML) error {
 	if cfg.ScheduleHours < 0 {
-		return "", fmt.Errorf("%w: schedule_hours cannot be negative", ErrConflict)
+		return fmt.Errorf("%w: schedule_hours cannot be negative", ErrConflict)
 	}
 	if len(cfg.Groups) == 0 {
-		return "", fmt.Errorf("%w: config.yaml must define at least one group", ErrConflict)
+		return fmt.Errorf("%w: config.yaml must define at least one group", ErrConflict)
 	}
 
 	groupIDs := make(map[string]struct{}, len(cfg.Groups))
@@ -246,38 +246,28 @@ func validateAndNormalizeConfigYAML(cfg *domain.ConfigYAML) (fallbackGroup strin
 		g.Color = strings.TrimSpace(g.Color)
 		g.Description = strings.TrimSpace(g.Description)
 		if g.ID == "" || g.Name == "" {
-			return "", fmt.Errorf("%w: group id and name are required", ErrConflict)
+			return fmt.Errorf("%w: group id and name are required", ErrConflict)
 		}
 		if _, dup := groupIDs[g.ID]; dup {
-			return "", fmt.Errorf("%w: duplicate group id %q", ErrConflict, g.ID)
+			return fmt.Errorf("%w: duplicate group id %q", ErrConflict, g.ID)
 		}
 		groupIDs[g.ID] = struct{}{}
 	}
 
-	if _, hasStars := groupIDs["stars"]; hasStars {
-		fallbackGroup = "stars"
-	} else {
-		best := cfg.Groups[0]
-		for _, g := range cfg.Groups[1:] {
-			if g.Order < best.Order || (g.Order == best.Order && g.ID < best.ID) {
-				best = g
-			}
-		}
-		fallbackGroup = best.ID
-	}
-
 	cfg.Stars.DefaultGroup = strings.TrimSpace(cfg.Stars.DefaultGroup)
 	if cfg.Stars.DefaultGroup == "" {
-		cfg.Stars.DefaultGroup = fallbackGroup
+		if _, hasStars := groupIDs["stars"]; hasStars {
+			cfg.Stars.DefaultGroup = "stars"
+		}
 	}
 	if _, ok := groupIDs[cfg.Stars.DefaultGroup]; !ok {
-		return "", fmt.Errorf("%w: stars.default_group %q does not match any group", ErrConflict, cfg.Stars.DefaultGroup)
+		return fmt.Errorf("%w: stars.default_group %q does not match any group", ErrConflict, cfg.Stars.DefaultGroup)
 	}
 	if cfg.Stars.DefaultPriority == 0 {
 		cfg.Stars.DefaultPriority = domain.PriorityLow
 	}
 	if cfg.Stars.DefaultPriority < domain.PriorityHigh || cfg.Stars.DefaultPriority > domain.PriorityLow {
-		return "", fmt.Errorf("%w: stars.default_priority must be 1, 2, or 3", ErrConflict)
+		return fmt.Errorf("%w: stars.default_priority must be 1, 2, or 3", ErrConflict)
 	}
 
 	for i, ex := range cfg.Stars.ExcludeRepos {
@@ -287,7 +277,7 @@ func validateAndNormalizeConfigYAML(cfg *domain.ConfigYAML) (fallbackGroup strin
 			continue
 		}
 		if !isValidRepoSlug(trimmed) {
-			return "", fmt.Errorf("%w: invalid excluded repo %q", ErrConflict, ex)
+			return fmt.Errorf("%w: invalid excluded repo %q", ErrConflict, ex)
 		}
 		cfg.Stars.ExcludeRepos[i] = trimmed
 	}
@@ -296,20 +286,20 @@ func validateAndNormalizeConfigYAML(cfg *domain.ConfigYAML) (fallbackGroup strin
 		r := &cfg.Repos[i]
 		r.Repo = strings.TrimSpace(r.Repo)
 		if !isValidRepoSlug(r.Repo) {
-			return "", fmt.Errorf("%w: invalid repo %q (expected owner/name)", ErrConflict, r.Repo)
+			return fmt.Errorf("%w: invalid repo %q (expected owner/name)", ErrConflict, r.Repo)
 		}
 		r.Group = strings.TrimSpace(r.Group)
 		if r.Group == "" {
 			r.Group = cfg.Stars.DefaultGroup
 		}
 		if _, ok := groupIDs[r.Group]; !ok {
-			return "", fmt.Errorf("%w: repo %q references unknown group %q", ErrConflict, r.Repo, r.Group)
+			return fmt.Errorf("%w: repo %q references unknown group %q", ErrConflict, r.Repo, r.Group)
 		}
 		if r.Priority == 0 {
 			r.Priority = domain.PriorityMedium
 		}
 		if r.Priority < domain.PriorityHigh || r.Priority > domain.PriorityLow {
-			return "", fmt.Errorf("%w: repo %q priority must be 1, 2, or 3", ErrConflict, r.Repo)
+			return fmt.Errorf("%w: repo %q priority must be 1, 2, or 3", ErrConflict, r.Repo)
 		}
 		r.TrackMode = domain.TrackMode(strings.TrimSpace(string(r.TrackMode)))
 		if r.TrackMode == "" {
@@ -318,13 +308,13 @@ func validateAndNormalizeConfigYAML(cfg *domain.ConfigYAML) (fallbackGroup strin
 		switch r.TrackMode {
 		case domain.TrackAuto, domain.TrackRelease, domain.TrackTag, domain.TrackCommit:
 		default:
-			return "", fmt.Errorf("%w: repo %q has invalid track_mode %q", ErrConflict, r.Repo, r.TrackMode)
+			return fmt.Errorf("%w: repo %q has invalid track_mode %q", ErrConflict, r.Repo, r.TrackMode)
 		}
 		r.Branch = strings.TrimSpace(r.Branch)
 		r.UpdateCmd = strings.TrimSpace(r.UpdateCmd)
 		r.Note = strings.TrimSpace(r.Note)
 	}
-	return fallbackGroup, nil
+	return nil
 }
 
 // ImportConfigYAML parses and validates a config.yaml payload and atomically reconciles groups, settings, exclusions, and custom Tracked Repos inside a single SQLite transaction.
@@ -333,8 +323,7 @@ func (s *Store) ImportConfigYAML(raw []byte, now time.Time) error {
 	if err := yaml.Unmarshal(raw, &cfg); err != nil {
 		return fmt.Errorf("%w: invalid yaml: %v", ErrConflict, err)
 	}
-	fallbackGroup, err := validateAndNormalizeConfigYAML(&cfg)
-	if err != nil {
+	if err := validateAndNormalizeConfigYAML(&cfg); err != nil {
 		return err
 	}
 
@@ -381,10 +370,10 @@ func (s *Store) ImportConfigYAML(raw []byte, now time.Time) error {
 		return err
 	}
 	for _, omittedID := range existingGroupIDs {
-		if _, err := tx.Exec(`UPDATE tracked_repos SET group_id = ? WHERE group_id = ?`, fallbackGroup, omittedID); err != nil {
+		if _, err := tx.Exec(`UPDATE tracked_repos SET group_id = ? WHERE group_id = ?`, cfg.Stars.DefaultGroup, omittedID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE settings SET stars_default_group = ? WHERE id = 1 AND stars_default_group = ?`, fallbackGroup, omittedID); err != nil {
+		if _, err := tx.Exec(`UPDATE settings SET stars_default_group = ? WHERE id = 1 AND stars_default_group = ?`, cfg.Stars.DefaultGroup, omittedID); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`DELETE FROM groups WHERE id = ?`, omittedID); err != nil {
