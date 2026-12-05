@@ -50,10 +50,10 @@ Displayed in a single hairline-divided strip (`grid-cols-2 md:grid-cols-4`), cli
      - **Main Feed Column (`flex-1 min-w-0`):**
        - **Toolbar:** Search input (`/` shortcut, `Esc` clears) · Filter pills (`Priority: All/P1/P2/P3`, `Kind: All/Release/Tag/Commit`, `Unread only`, `Time: 24h/7d/30d/All`, `Show archived stars`) · Sort toggle (`Priority | Recent`) · `+ Repo` · `Mark filtered seen`.
        - **Tracked Repo List:**
-         - **Cards mode (`daily.dev`-inspired):** Responsive grid (`grid-cols-1 md:grid-cols-2 xl:grid-cols-3 min-[112.5rem]:grid-cols-4 gap-4`). Compact card anatomy: header (`owner/name`, Group pill, Priority pill `P1/P2/P3`, `Unread` dot) → `Latest Update` row (`Release`/`Tag`/`Commit` shape+colour badge, `label`, relative time + exact local-time tooltip, `Pre-release`/`Stale`/`Archived`/`Error` status chips) → 2–3 line `summary` or commit headline → subtle `Default Branch Activity` line if newer → footer actions (`Copy cmd` if `update_cmd` present, `✓ Seen` / `Seen`, `Open Drawer`).
-         - **Compact mode:** Dense table/list rows (`h-11`–`h-12`, hairline separators, zero tinted row blocks): `Unread` dot · `P1/P2/P3` · `owner/name` · Group dot · Kind icon + `label` · `summary`/headline truncated · relative time · `Copy cmd` + `✓ Seen`.
+         - **Cards mode (`daily.dev`-inspired):** Responsive grid (`grid-cols-1 md:grid-cols-2 xl:grid-cols-3 min-[112.5rem]:grid-cols-4 gap-4`). Compact card anatomy: header (`owner/name` + always-visible `ExternalLink` icon opening `html_url` in a new tab, Group pill, Priority pill `P1/P2/P3`, `Unread` dot) → `Latest Update` row (`Release`/`Tag`/`Commit` shape+colour badge, `label`, relative time + exact local-time tooltip, `Pre-release`/`Stale`/`Archived`/`Error` status chips) → 2–3 line `summary` or commit headline → subtle `Default Branch Activity` line if newer → footer actions (`Copy cmd` if `update_cmd` present, `✓ Seen` / `Seen`, `Open Drawer`).
+         - **Compact mode:** Dense table/list rows (`h-11`–`h-12`, hairline separators, zero tinted row blocks): `Unread` dot · `P1/P2/P3` · `owner/name` + `ExternalLink` icon · Group dot · Kind icon + `label` · `summary`/headline truncated · relative time · `Copy cmd` + `✓ Seen`.
      - **Right Detail Drawer (`440px` slide-over on desktop; full-screen sheet on `375px` phone):**
-       - Opens when selecting any Tracked Repo; keeps list scroll position intact and returns focus on `Esc`.
+       - Opens when selecting any Tracked Repo; closes via `Esc`, `X`, or direct backdrop click (ignoring drags started inside the panel); keeps list scroll position intact and returns focus on close.
        - Displays metadata + inline edit controls (`Group`, `Priority`, `Track Mode`, `branch`, `include_prereleases`, `update_cmd`, `note`, `Refresh`, `Exclude` / `Delete`), plus chronological `Update` history timeline with XSS-sanitized Markdown release notes (`https://`-only links).
 - **Phone (`375px`) Folding Rules:**
   - Zero horizontal overflow (`document.documentElement.scrollWidth === innerWidth`).
@@ -131,7 +131,7 @@ Every colour is defined as a semantic token with both Light and Dark values. Dar
 - **Calm settled screen:** No pulsing/shimmering on settled screens; only the `Sync Run` pill shows a subtle dot while actively syncing.
 - **Hold order on hover:** While the user hovers or focuses inside the repository list, incoming background refresh data queues behind a `"Updates available · Refresh"` pill instead of jumping rows under the pointer.
 - **Reduced motion:** `@media (prefers-reduced-motion: reduce)` forces transitions to `1ms` and disables animations.
-- **Keyboard shortcuts:** `/` focuses search (ignored inside inputs), `r` triggers `Sync Run`, `Esc` clears active search/filters or closes the Detail Drawer / popover menu.
+- **Keyboard & overlay shortcuts:** `/` focuses search (ignored inside inputs), `r` triggers `Sync Run`, `Esc` clears active search/filters or closes the Detail Drawer / active modal / popover menu. Clicking directly on the dimmed backdrop of the Detail Drawer or any modal (`AddRepo`, `Manage Groups`, `Settings`) closes it when both pointer press and click target the backdrop (preventing accidental closes on text-selection drags).
 
 ### Required UI States
 1. **Loading (first load without cache):** Skeleton KPI strip + skeleton cards matching final dimensions (Extension never hits this on normal tab open because `chrome.storage.local` renders in `<50ms`).

@@ -5,6 +5,7 @@ import {
   Check,
   Clock,
   Copy,
+  ExternalLink,
   FlaskConical,
   GitCommitHorizontal,
   RefreshCw,
@@ -88,6 +89,25 @@ function CopyCmdButton({ cmd }: { cmd: string }) {
       {copied ? <Check size={13} className="text-up" /> : <Copy size={13} strokeWidth={1.3} />}
       <span>{copied ? "Copied" : "Copy cmd"}</span>
     </button>
+  );
+}
+
+function RepoExternalLink({ repo }: { repo: TrackedRepo }) {
+  const repoUrl = safeHttpsUrl(repo.html_url);
+  if (!repoUrl) return null;
+  const label = `Open ${repo.full_name} on GitHub`;
+  return (
+    <a
+      href={repoUrl}
+      target="_blank"
+      rel="noopener noreferrer"
+      onClick={(e) => e.stopPropagation()}
+      aria-label={label}
+      title={label}
+      className="inline-flex shrink-0 items-center rounded p-0.5 text-muted hover:text-accent focus-visible:text-accent"
+    >
+      <ExternalLink size={14} strokeWidth={1.4} />
+    </a>
   );
 }
 
@@ -195,10 +215,11 @@ export function RepoList({
                   <button
                     type="button"
                     onClick={() => onSelectRepo(repo)}
-                    className="truncate text-left text-[13px] font-medium text-ink hover:text-accent"
+                    className="min-w-0 truncate text-left text-[13px] font-medium text-ink hover:text-accent"
                   >
                     {repo.full_name}
                   </button>
+                  <RepoExternalLink repo={repo} />
                   {grp && (
                     <span className="hidden items-center gap-1 text-[12px] text-muted sm:inline-flex">
                       <span className="h-2 w-2 rounded-full" style={{ backgroundColor: grp.color || "var(--token-muted)" }} />
@@ -308,7 +329,7 @@ export function RepoList({
               {/* Top row: repo name + priority + unread dot */}
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
+                  <div className="flex min-w-0 items-center gap-1.5">
                     <span
                       aria-label={repo.unread ? "Unread" : "Seen"}
                       className={`h-2 w-2 shrink-0 rounded-full ${repo.unread ? "bg-accent" : "bg-line-strong"}`}
@@ -316,10 +337,11 @@ export function RepoList({
                     <button
                       type="button"
                       onClick={() => onSelectRepo(repo)}
-                      className="truncate text-left text-[15px] font-semibold text-ink hover:text-accent"
+                      className="min-w-0 truncate text-left text-[15px] font-semibold text-ink hover:text-accent"
                     >
                       {repo.full_name}
                     </button>
+                    <RepoExternalLink repo={repo} />
                   </div>
                   <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-muted">
                     {grp && (

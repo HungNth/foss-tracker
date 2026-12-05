@@ -19,7 +19,7 @@ services:
       # CONFIG_SEED_PATH: "/config/config.yaml"
     volumes:
       - foss_tracker_data:/data
-      # - ./config.yaml:/config/config.yaml:ro
+      # - ./config/config.yaml:/config/config.yaml:ro
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:8080/api/health"]
       interval: 30s

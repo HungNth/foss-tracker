@@ -3,6 +3,7 @@ import { AlertTriangle, Ban, Check, Clock, ExternalLink, RefreshCw, Trash2, X } 
 import { renderSafeMarkdown } from "../markdown";
 import type { Group, Priority, RuntimeAdapter, TrackMode, TrackedRepo, Update } from "../types";
 import { formatLocalDateTime, formatRelativeTime, safeHttpsUrl } from "../utils";
+import { useBackdropDismiss } from "./useBackdropDismiss";
 
 interface DetailDrawerProps {
   repo: TrackedRepo;
@@ -60,6 +61,7 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onUpdated }:
   }, [adapter, repo.id]);
 
   const safeRepoUrl = safeHttpsUrl(repo.html_url);
+  const backdropHandlers = useBackdropDismiss(onClose);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -136,7 +138,7 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onUpdated }:
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/45">
+    <div {...backdropHandlers} className="fixed inset-0 z-50 flex justify-end bg-black/45">
       <div
         role="dialog"
         aria-label={`${repo.full_name} details`}

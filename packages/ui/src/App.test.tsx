@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { App } from "./components/App";
@@ -514,5 +514,106 @@ describe("Ticket 08: Detail Drawer XSS Sanitization, Inline Editing, Settings & 
     expect(await screen.findByTestId("repo-card-1")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Sign out" }));
     expect(await screen.findByText("FOSS Tracker Sign In")).toBeInTheDocument();
+  });
+
+  it("closes Detail Drawer and all modals on direct backdrop click without closing on drag-selection releases", async () => {
+    const user = userEvent.setup();
+    const { adapter } = createTestAdapter();
+    render(<App adapter={adapter} now={FIXTURE_NOW} />);
+
+    // 1. Detail Drawer: open via Devolutions/UniGetUI button
+    const opener = await screen.findByRole("button", { name: "Devolutions/UniGetUI" });
+    await user.click(opener);
+    const drawer = await screen.findByRole("dialog", { name: "Devolutions/UniGetUI details" });
+    const drawerBackdrop = drawer.parentElement as HTMLElement;
+
+    // Clicking inside drawer keeps it open
+    await user.click(drawer);
+    expect(screen.getByRole("dialog", { name: "Devolutions/UniGetUI details" })).toBeInTheDocument();
+
+    // Dragging text selection from inside drawer onto backdrop keeps it open
+    fireEvent.mouseDown(drawer);
+    fireEvent.mouseUp(drawerBackdrop);
+    fireEvent.click(drawerBackdrop);
+    expect(screen.getByRole("dialog", { name: "Devolutions/UniGetUI details" })).toBeInTheDocument();
+
+    // Pressing backdrop and dragging inward onto drawer keeps it open
+    fireEvent.mouseDown(drawerBackdrop);
+    fireEvent.mouseUp(drawer);
+    fireEvent.click(drawer);
+    expect(screen.getByRole("dialog", { name: "Devolutions/UniGetUI details" })).toBeInTheDocument();
+
+    // Direct backdrop click closes drawer and restores focus to opener
+    await user.click(drawerBackdrop);
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Devolutions/UniGetUI details" })).not.toBeInTheDocument();
+    });
+    await waitFor(() => expect(opener).toHaveFocus());
+
+    // 2. AddRepoModal, GroupManagerModal, and SettingsModal backdrop dismissal + drag guard
+    const sidebar = screen.getByRole("complementary", { name: "Feed navigation" });
+    const modalCases = [
+      { open: () => user.click(screen.getByRole("button", { name: "Add repo" })), dialogName: "Add Tracked Repo" },
+      { open: () => user.click(within(sidebar).getByRole("button", { name: "Edit" })), dialogName: "Manage Groups" },
+      { open: () => user.click(screen.getByRole("button", { name: "Settings" })), dialogName: "Settings" },
+    ];
+    for (const mc of modalCases) {
+      await mc.open();
+      const modal = await screen.findByRole("dialog", { name: mc.dialogName });
+      const backdrop = modal.parentElement as HTMLElement;
+
+      fireEvent.mouseDown(modal);
+      fireEvent.mouseUp(backdrop);
+      fireEvent.click(backdrop);
+      expect(screen.getByRole("dialog", { name: mc.dialogName })).toBeInTheDocument();
+
+      await user.click(backdrop);
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog", { name: mc.dialogName })).not.toBeInTheDocument();
+      });
+    }
+  });
+
+  it("renders always-visible GitHub external repo link in Cards and Compact views without triggering drawer, and omits unsafe URLs", async () => {
+    const user = userEvent.setup();
+    const customFeed = cloneFeed(KNOWN_TOTALS_FEED);
+    // Inject an unsafe html_url on repo 2 to verify omission
+    customFeed.repos[1] = { ...customFeed.repos[1], html_url: "javascript:alert(1)" };
+    const { adapter } = createTestAdapter(customFeed);
+
+    render(<App adapter={adapter} now={FIXTURE_NOW} />);
+
+    const assertRepoLinks = async () => {
+      const extLink = await screen.findByRole("link", { name: "Open Devolutions/UniGetUI on GitHub" });
+      expect(extLink).toHaveAttribute("href", "https://github.com/Devolutions/UniGetUI");
+      expect(extLink).toHaveAttribute("target", "_blank");
+      expect(extLink).toHaveAttribute("rel", "noopener noreferrer");
+
+      // Prevent navigation in jsdom and assert clicking external link does NOT open Detail Drawer
+      extLink.addEventListener("click", (e) => e.preventDefault(), { once: true });
+      await user.click(extLink);
+      expect(screen.queryByRole("dialog", { name: "Devolutions/UniGetUI details" })).not.toBeInTheDocument();
+
+      // Latest Update version link inside the Tracked Repo still points to release URL
+      expect(screen.getByRole("link", { name: "v2026.3.6" })).toHaveAttribute(
+        "href",
+        "https://github.com/Devolutions/UniGetUI/releases/tag/v2026.3.6"
+      );
+
+      // Unsafe javascript: URL omits the external link completely
+      expect(screen.queryByRole("link", { name: "Open jdx/mise on GitHub" })).not.toBeInTheDocument();
+    };
+
+    // Verify in Cards mode
+    await screen.findByTestId("repo-card-1");
+    await assertRepoLinks();
+
+    // Verify in Compact mode as well
+    await user.click(screen.getByRole("button", { name: "Compact" }));
+    await assertRepoLinks();
+
+    // Clicking owner/name itself still opens the Detail Drawer
+    await user.click(screen.getByRole("button", { name: "Devolutions/UniGetUI" }));
+    expect(await screen.findByRole("dialog", { name: "Devolutions/UniGetUI details" })).toBeInTheDocument();
   });
 });
