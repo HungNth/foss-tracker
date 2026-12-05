@@ -55,6 +55,9 @@ Displayed in a single hairline-divided strip (`grid-cols-2 md:grid-cols-4`), cli
      - **Right Detail Drawer (`440px` slide-over on desktop; full-screen sheet on `375px` phone):**
        - Opens when selecting any Tracked Repo; closes via `Esc`, `X`, or direct backdrop click (ignoring drags started inside the panel); keeps list scroll position intact and returns focus on close.
        - Displays metadata + inline edit controls (`Group`, `Priority`, `Track Mode`, `branch`, `include_prereleases`, `update_cmd`, `note`, `Refresh`, `Exclude` / `Delete`), plus chronological `Update` history timeline with XSS-sanitized Markdown release notes (`https://`-only links).
+     - **Settings Modal (`SettingsModal`):**
+       - Includes optional Extension Connection (Extension runtime only), Sync & Stars preferences, Excluded Repos, **MCP Server (AI Agents)** panel, and `config.yaml` Import/Export.
+       - **MCP Server (AI Agents) panel:** Displays the resolved Streamable HTTP `/mcp` URL (`window.location.origin + /mcp` in Web mode; configured `serverUrl + /mcp` in Extension mode), a copy-ready JSON client configuration snippet, and one-click `Copy URL` / `Copy Config` buttons. When server authentication is active, the JSON snippet inserts a non-secret `"Authorization": "Bearer <YOUR_AUTH_TOKEN>"` placeholder without ever revealing a real secret token in API responses or DOM.
 - **Phone (`375px`) Folding Rules:**
   - Zero horizontal overflow (`document.documentElement.scrollWidth === innerWidth`).
   - Sidebar collapses to `Menu` button opening a 3-column grid popover (closes on tap, `Esc`, outside click, or route change).

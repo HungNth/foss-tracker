@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Download, KeyRound, Plus, RotateCcw, Trash2, Upload, X } from "lucide-react";
+import { Check, Copy, Download, KeyRound, Plus, RotateCcw, Trash2, Upload, X } from "lucide-react";
 import type {
   ExcludedRepo,
   ExtensionConnectionSettings,
@@ -361,11 +361,13 @@ export function GroupManagerModal({
 export function SettingsModal({
   groups,
   adapter,
+  authEnabled = false,
   onClose,
   onUpdated,
 }: {
   groups: Group[];
   adapter: RuntimeAdapter;
+  authEnabled?: boolean;
   onClose: () => void;
   onUpdated: () => Promise<void>;
 }) {
@@ -375,7 +377,37 @@ export function SettingsModal({
   const [yamlText, setYamlText] = useState("");
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [copiedMCP, setCopiedMCP] = useState<"url" | "config" | null>(null);
   const backdropHandlers = useBackdropDismiss(onClose);
+
+  const resolvedOrigin =
+    adapter.kind === "extension"
+      ? (extCfg?.serverUrl ?? "").trim().replace(/\/+$/, "")
+      : (typeof window !== "undefined" ? window.location.origin : "").replace(/\/+$/, "");
+  const mcpUrl = resolvedOrigin ? `${resolvedOrigin}/mcp` : "";
+  const mcpConfigSnippet = JSON.stringify(
+    {
+      mcpServers: {
+        "github-foss-tracker": {
+          url: mcpUrl || "http://localhost:8080/mcp",
+          ...(authEnabled ? { headers: { Authorization: "Bearer <YOUR_AUTH_TOKEN>" } } : {}),
+        },
+      },
+    },
+    null,
+    2
+  );
+
+  const handleCopyMCP = async (kind: "url" | "config", value: string) => {
+    if (!value) return;
+    try {
+      await navigator.clipboard?.writeText(value);
+      setCopiedMCP(kind);
+      setTimeout(() => setCopiedMCP((cur) => (cur === kind ? null : cur)), 1600);
+    } catch {
+      // Clipboard API unavailable
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -613,6 +645,58 @@ export function SettingsModal({
                   </div>
                 ))}
               </div>
+            )}
+          </div>
+
+          {/* MCP Server (AI Agents) */}
+          <div className="space-y-2.5 rounded-xl border border-line bg-page p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-[13px] font-semibold text-ink">MCP Server (AI Agents)</h3>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!mcpUrl}
+                  onClick={() => void handleCopyMCP("url", mcpUrl)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-line bg-card px-2.5 py-1 text-[12px] text-ink hover:bg-soft disabled:opacity-50"
+                >
+                  {copiedMCP === "url" ? <Check size={13} className="text-up" /> : <Copy size={13} />}
+                  <span>{copiedMCP === "url" ? "Copied URL" : "Copy URL"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyMCP("config", mcpConfigSnippet)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-accent px-2.5 py-1 text-[12px] font-medium text-on-accent hover:opacity-90"
+                >
+                  {copiedMCP === "config" ? <Check size={13} /> : <Copy size={13} />}
+                  <span>{copiedMCP === "config" ? "Copied Config" : "Copy Config"}</span>
+                </button>
+              </div>
+            </div>
+            {mcpUrl ? (
+              <div className="flex flex-col gap-1">
+                <span className="text-[11px] text-muted">Streamable HTTP Endpoint</span>
+                <input
+                  readOnly
+                  aria-label="MCP Server URL"
+                  value={mcpUrl}
+                  className="h-8 rounded-lg border border-line bg-card px-2 font-mono text-[12px] text-ink"
+                />
+              </div>
+            ) : (
+              <p className="text-[12px] text-muted">
+                Configure your Server URL above to resolve the Streamable HTTP `/mcp` endpoint.
+              </p>
+            )}
+            <pre
+              aria-label="MCP client configuration JSON"
+              className="overflow-x-auto rounded-lg border border-line bg-card p-2.5 font-mono text-[11px] leading-relaxed text-ink-2"
+            >
+              {mcpConfigSnippet}
+            </pre>
+            {authEnabled && (
+              <p className="text-[11px] text-muted">
+                Authentication is enabled: replace <code>&lt;YOUR_AUTH_TOKEN&gt;</code> with your server <code>AUTH_TOKEN</code>.
+              </p>
             )}
           </div>
 

@@ -44,6 +44,7 @@ export interface TrackedRepo {
   html_url: string;
   stars: number;
   language?: string;
+  topics?: string[];
   archived: boolean;
   is_private: boolean;
   group: string;
