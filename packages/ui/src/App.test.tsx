@@ -584,18 +584,17 @@ describe("Ticket 08: Detail Drawer XSS Sanitization, Inline Editing, Settings & 
     render(<App adapter={adapter} now={FIXTURE_NOW} />);
 
     const assertRepoLinks = async () => {
-      const card1 = await screen.findByTestId("repo-card-1");
-      const cardLink = screen.getByRole("link", { name: "Open Devolutions/UniGetUI on GitHub" });
-      expect(cardLink).toHaveAttribute("href", "https://github.com/Devolutions/UniGetUI");
-      expect(cardLink).toHaveAttribute("target", "_blank");
-      expect(cardLink).toHaveAttribute("rel", "noopener noreferrer");
+      const extLink = await screen.findByRole("link", { name: "Open Devolutions/UniGetUI on GitHub" });
+      expect(extLink).toHaveAttribute("href", "https://github.com/Devolutions/UniGetUI");
+      expect(extLink).toHaveAttribute("target", "_blank");
+      expect(extLink).toHaveAttribute("rel", "noopener noreferrer");
 
       // Prevent navigation in jsdom and assert clicking external link does NOT open Detail Drawer
-      cardLink.addEventListener("click", (e) => e.preventDefault(), { once: true });
-      await user.click(cardLink);
+      extLink.addEventListener("click", (e) => e.preventDefault(), { once: true });
+      await user.click(extLink);
       expect(screen.queryByRole("dialog", { name: "Devolutions/UniGetUI details" })).not.toBeInTheDocument();
 
-      // Latest Update version link inside the item still points to release URL
+      // Latest Update version link inside the Tracked Repo still points to release URL
       expect(screen.getByRole("link", { name: "v2026.3.6" })).toHaveAttribute(
         "href",
         "https://github.com/Devolutions/UniGetUI/releases/tag/v2026.3.6"
@@ -603,23 +602,15 @@ describe("Ticket 08: Detail Drawer XSS Sanitization, Inline Editing, Settings & 
 
       // Unsafe javascript: URL omits the external link completely
       expect(screen.queryByRole("link", { name: "Open jdx/mise on GitHub" })).not.toBeInTheDocument();
-
-      expect(card1).toBeInTheDocument();
     };
 
     // Verify in Cards mode
+    await screen.findByTestId("repo-card-1");
     await assertRepoLinks();
 
     // Verify in Compact mode as well
     await user.click(screen.getByRole("button", { name: "Compact" }));
-    const compactExtLink = await screen.findByRole("link", { name: "Open Devolutions/UniGetUI on GitHub" });
-    expect(compactExtLink).toHaveAttribute("href", "https://github.com/Devolutions/UniGetUI");
-    expect(compactExtLink).toHaveAttribute("target", "_blank");
-    expect(compactExtLink).toHaveAttribute("rel", "noopener noreferrer");
-    compactExtLink.addEventListener("click", (e) => e.preventDefault(), { once: true });
-    await user.click(compactExtLink);
-    expect(screen.queryByRole("dialog", { name: "Devolutions/UniGetUI details" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "Open jdx/mise on GitHub" })).not.toBeInTheDocument();
+    await assertRepoLinks();
 
     // Clicking owner/name itself still opens the Detail Drawer
     await user.click(screen.getByRole("button", { name: "Devolutions/UniGetUI" }));

@@ -12,7 +12,7 @@ stars:
   default_group: stars
   default_priority: 3
   exclude_private: true
-  # Starred repositories to ignore without unstarring on GitHub.
+  # Starred Tracked Repos to exclude without unstarring on GitHub.
   exclude_repos:
     - example-org/noisy-repo
 
