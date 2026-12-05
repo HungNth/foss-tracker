@@ -7,7 +7,7 @@ A personal tracker that monitors updates across selected and starred GitHub repo
 ### Tracking & Organization
 
 **Tracked Repo**:
-A GitHub repository actively monitored for updates, together with its Group, Priority, Track Mode, and personal metadata such as notes or a local update command.
+A GitHub repository actively monitored for updates, together with synced repository metadata (such as description, language, and GitHub topics) and personal curation (Group, Priority, Track Mode, notes, and optional local update command).
 _Avoid_: Project, package, item, entry
 
 **Repo Origin**:
