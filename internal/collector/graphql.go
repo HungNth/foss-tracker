@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nth/github-foss-tracker/internal/domain"
 	"github.com/nth/github-foss-tracker/internal/store"
@@ -16,14 +19,19 @@ import (
 
 const (
 	DefaultGitHubGraphQLURL = "https://api.github.com/graphql"
-	DefaultBatchSize        = 50
+	DefaultBatchSize        = 15
+	DefaultTagBatchSize     = 10
+	maxSingleRetries        = 2
+	defaultRetryBaseDelay   = 500 * time.Millisecond
 )
 
-// RepoTarget specifies a repository and optional branch override to fetch.
+// RepoTarget specifies a repository, optional branch override, and Track Mode hints to fetch.
 type RepoTarget struct {
-	RepoID         int64
-	FullName       string
-	BranchOverride string
+	RepoID             int64
+	FullName           string
+	BranchOverride     string
+	TrackMode          domain.TrackMode
+	IncludePrereleases bool
 }
 
 // RepoFetchResult carries either a fetched snapshot or an isolated error for one target.
@@ -35,10 +43,12 @@ type RepoFetchResult struct {
 
 // Client queries the GitHub GraphQL API.
 type Client struct {
-	endpoint   string
-	token      string
-	httpClient *http.Client
-	batchSize  int
+	endpoint       string
+	token          string
+	httpClient     *http.Client
+	batchSize      int
+	tagBatchSize   int
+	retryBaseDelay time.Duration
 }
 
 // NewClient constructs a GitHub GraphQL client.
@@ -50,10 +60,12 @@ func NewClient(endpoint, token string, httpClient *http.Client) *Client {
 		httpClient = &http.Client{Timeout: 30 * time.Second}
 	}
 	return &Client{
-		endpoint:   endpoint,
-		token:      token,
-		httpClient: httpClient,
-		batchSize:  DefaultBatchSize,
+		endpoint:       endpoint,
+		token:          token,
+		httpClient:     httpClient,
+		batchSize:      DefaultBatchSize,
+		tagBatchSize:   DefaultTagBatchSize,
+		retryBaseDelay: defaultRetryBaseDelay,
 	}
 }
 
@@ -132,7 +144,8 @@ type gqlTagRef struct {
 	} `json:"target"`
 }
 
-// FetchRepos fetches repository snapshots in batches of DefaultBatchSize with per-repo fault isolation.
+// FetchRepos fetches repository snapshots in two passes (metadata+releases, then refs/tags only where needed)
+// with per-repo fault isolation and transient batch splitting/retries.
 func (c *Client) FetchRepos(ctx context.Context, targets []RepoTarget) []RepoFetchResult {
 	results := make([]RepoFetchResult, 0, len(targets))
 	bs := c.batchSize
@@ -140,17 +153,137 @@ func (c *Client) FetchRepos(ctx context.Context, targets []RepoTarget) []RepoFet
 		bs = DefaultBatchSize
 	}
 	for i := 0; i < len(targets); i += bs {
-		end := i + bs
-		if end > len(targets) {
-			end = len(targets)
-		}
-		batchRes := c.fetchBatch(ctx, targets[i:end])
+		end := min(i+bs, len(targets))
+		batchRes := c.fetchBatchWithFallback(ctx, targets[i:end], c.execPass1Batch)
 		results = append(results, batchRes...)
+	}
+
+	type tagWorkItem struct {
+		origIdx int
+		target  RepoTarget
+	}
+	var tagWork []tagWorkItem
+	for i, res := range results {
+		if res.Err != nil || res.Repo == nil {
+			continue
+		}
+		if !needsTagsFetch(res.Target, res.Repo) {
+			continue
+		}
+		t := res.Target
+		if canonical := strings.TrimSpace(res.Repo.FullName); canonical != "" {
+			t.FullName = canonical
+		}
+		tagWork = append(tagWork, tagWorkItem{origIdx: i, target: t})
+	}
+	if len(tagWork) == 0 {
+		return results
+	}
+
+	tbs := c.tagBatchSize
+	if tbs <= 0 {
+		tbs = DefaultTagBatchSize
+	}
+	for i := 0; i < len(tagWork); i += tbs {
+		end := min(i+tbs, len(tagWork))
+		chunkTargets := make([]RepoTarget, end-i)
+		for j, item := range tagWork[i:end] {
+			chunkTargets[j] = item.target
+		}
+		tagResults := c.fetchBatchWithFallback(ctx, chunkTargets, c.execPass2TagsBatch)
+		for j, tagRes := range tagResults {
+			origIdx := tagWork[i+j].origIdx
+			if tagRes.Err != nil {
+				results[origIdx].Err = tagRes.Err
+				results[origIdx].Repo = nil
+				continue
+			}
+			if tagRes.Repo != nil {
+				baseURL := results[origIdx].Repo.HTMLURL
+				tags := tagRes.Repo.Tags
+				for k := range tags {
+					if strings.HasPrefix(tags[k].URL, "/releases/tag/") && baseURL != "" {
+						tags[k].URL = baseURL + tags[k].URL
+					}
+				}
+				results[origIdx].Repo.Tags = tags
+			}
+		}
 	}
 	return results
 }
 
-func (c *Client) fetchBatch(ctx context.Context, batch []RepoTarget) []RepoFetchResult {
+func needsTagsFetch(t RepoTarget, repo *domain.FetchedRepo) bool {
+	if repo == nil {
+		return false
+	}
+	mode := t.TrackMode
+	if mode == "" {
+		mode = domain.TrackAuto
+	}
+	switch mode {
+	case domain.TrackTag:
+		return true
+	case domain.TrackAuto:
+		return !hasQualifyingRelease(repo.Releases, t.IncludePrereleases)
+	default:
+		return false
+	}
+}
+
+func hasQualifyingRelease(releases []domain.FetchedRelease, includePrereleases bool) bool {
+	for _, r := range releases {
+		if r.IsDraft || (r.IsPrerelease && !includePrereleases) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+func (c *Client) fetchBatchWithFallback(
+	ctx context.Context,
+	batch []RepoTarget,
+	exec func(context.Context, []RepoTarget) ([]RepoFetchResult, error),
+) []RepoFetchResult {
+	res, err := exec(ctx, batch)
+	if err == nil {
+		return res
+	}
+	if !isTransientGraphQLErr(ctx, err) {
+		return uniformBatchErrors(batch, err)
+	}
+	if len(batch) > 1 {
+		mid := len(batch) / 2
+		left := c.fetchBatchWithFallback(ctx, batch[:mid], exec)
+		right := c.fetchBatchWithFallback(ctx, batch[mid:], exec)
+		return append(left, right...)
+	}
+	for attempt := 0; attempt < maxSingleRetries; attempt++ {
+		delay := c.retryBaseDelay * time.Duration(1<<attempt)
+		if !sleepWithContext(ctx, delay) {
+			return uniformBatchErrors(batch, ctx.Err())
+		}
+		res, err = exec(ctx, batch)
+		if err == nil {
+			return res
+		}
+		if !isTransientGraphQLErr(ctx, err) {
+			break
+		}
+	}
+	return uniformBatchErrors(batch, err)
+}
+
+func uniformBatchErrors(batch []RepoTarget, err error) []RepoFetchResult {
+	out := make([]RepoFetchResult, len(batch))
+	for i, t := range batch {
+		out[i] = RepoFetchResult{Target: t, Err: err}
+	}
+	return out
+}
+
+func (c *Client) execPass1Batch(ctx context.Context, batch []RepoTarget) ([]RepoFetchResult, error) {
 	out := make([]RepoFetchResult, len(batch))
 	for i, t := range batch {
 		out[i] = RepoFetchResult{Target: t}
@@ -167,6 +300,23 @@ func (c *Client) fetchBatch(ctx context.Context, batch []RepoTarget) []RepoFetch
 		}
 		alias := fmt.Sprintf("r%d", i)
 		aliasToIdx[alias] = i
+
+		releasesClause := ""
+		mode := t.TrackMode
+		if mode == "" || mode == domain.TrackAuto || mode == domain.TrackRelease {
+			releasesClause = `releases(first: 10, orderBy: {field: CREATED_AT, direction: DESC}) {
+					nodes {
+						tagName
+						name
+						description
+						url
+						isDraft
+						isPrerelease
+						publishedAt
+						createdAt
+					}
+				}`
+		}
 
 		branchClause := ""
 		if b := strings.TrimSpace(t.BranchOverride); b != "" {
@@ -185,18 +335,50 @@ func (c *Client) fetchBatch(ctx context.Context, batch []RepoTarget) []RepoFetch
 				isArchived
 				isPrivate
 				primaryLanguage { name }
-				releases(first: 10, orderBy: {field: CREATED_AT, direction: DESC}) {
-					nodes {
-						tagName
-						name
-						description
-						url
-						isDraft
-						isPrerelease
-						publishedAt
-						createdAt
-					}
+				%s
+				defaultBranchRef {
+					name
+					target { ... on Commit { oid abbreviatedOid messageHeadline committedDate commitUrl } }
 				}
+				%s
+			}
+		`, alias, owner, name, releasesClause, branchClause)
+	}
+	qb.WriteString("\n}")
+
+	if len(aliasToIdx) == 0 {
+		return out, nil
+	}
+
+	resp, err := c.doGraphQL(ctx, qb.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	populateBatchResults(aliasToIdx, out, resp)
+	return out, nil
+}
+
+func (c *Client) execPass2TagsBatch(ctx context.Context, batch []RepoTarget) ([]RepoFetchResult, error) {
+	out := make([]RepoFetchResult, len(batch))
+	for i, t := range batch {
+		out[i] = RepoFetchResult{Target: t}
+	}
+
+	var qb strings.Builder
+	qb.WriteString("query BatchReposTags {")
+	aliasToIdx := make(map[string]int, len(batch))
+	for i, t := range batch {
+		owner, name, ok := strings.Cut(t.FullName, "/")
+		if !ok {
+			out[i].Err = fmt.Errorf("invalid repo name %q", t.FullName)
+			continue
+		}
+		alias := fmt.Sprintf("r%d", i)
+		aliasToIdx[alias] = i
+
+		fmt.Fprintf(&qb, `
+			%s: repository(owner: %q, name: %q) {
+				url
 				refs(refPrefix: "refs/tags/", first: 10, orderBy: {field: TAG_COMMIT_DATE, direction: DESC}) {
 					nodes {
 						name
@@ -210,36 +392,30 @@ func (c *Client) fetchBatch(ctx context.Context, batch []RepoTarget) []RepoFetch
 						}
 					}
 				}
-				defaultBranchRef {
-					name
-					target { ... on Commit { oid abbreviatedOid messageHeadline committedDate commitUrl } }
-				}
-				%s
 			}
-		`, alias, owner, name, branchClause)
+		`, alias, owner, name)
 	}
 	qb.WriteString("\n}")
 
 	if len(aliasToIdx) == 0 {
-		return out
+		return out, nil
 	}
 
 	resp, err := c.doGraphQL(ctx, qb.String(), nil)
 	if err != nil {
-		for idx := range aliasToIdx {
-			i := aliasToIdx[idx]
-			out[i].Err = err
-		}
-		return out
+		return nil, err
 	}
+	populateBatchResults(aliasToIdx, out, resp)
+	return out, nil
+}
 
+func populateBatchResults(aliasToIdx map[string]int, out []RepoFetchResult, resp *graphQLResponse) {
 	aliasErrs := make(map[int]string)
 	for _, gerr := range resp.Errors {
 		if len(gerr.Path) > 0 {
 			if alias, ok := gerr.Path[0].(string); ok {
 				if idx, found := aliasToIdx[alias]; found {
 					aliasErrs[idx] = gerr.Message
-					continue
 				}
 			}
 		}
@@ -262,7 +438,6 @@ func (c *Client) fetchBatch(ctx context.Context, batch []RepoTarget) []RepoFetch
 		}
 		out[idx].Repo = convertRepoNode(node)
 	}
-	return out
 }
 
 func normalizeBranchRef(branch string) string {
@@ -344,6 +519,97 @@ func convertRepoNode(node gqlRepoNode) *domain.FetchedRepo {
 	return fr
 }
 
+type graphQLStatusError struct {
+	StatusCode int
+	Body       string
+}
+
+func (e *graphQLStatusError) Error() string {
+	return fmt.Sprintf("github graphql status %d: %s", e.StatusCode, summarizeErrorBody(e.StatusCode, e.Body))
+}
+
+func summarizeErrorBody(statusCode int, raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.HasPrefix(trimmed, "<") || strings.Contains(strings.ToLower(trimmed), "<html") {
+		if text := http.StatusText(statusCode); text != "" {
+			return text
+		}
+		return "upstream error"
+	}
+	collapsed := strings.Join(strings.Fields(trimmed), " ")
+	const maxRunes = 240
+	if utf8.RuneCountInString(collapsed) <= maxRunes {
+		return collapsed
+	}
+	runes := []rune(collapsed)
+	return string(runes[:maxRunes]) + "..."
+}
+
+func isTransientGraphQLErr(ctx context.Context, err error) bool {
+	if err == nil || ctx.Err() != nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var se *graphQLStatusError
+	if errors.As(err, &se) {
+		switch se.StatusCode {
+		case http.StatusTooManyRequests,
+			http.StatusInternalServerError,
+			http.StatusBadGateway,
+			http.StatusServiceUnavailable,
+			http.StatusGatewayTimeout:
+			return true
+		default:
+			return false
+		}
+	}
+	var ne net.Error
+	if errors.As(err, &ne) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {
+		return true
+	}
+	return false
+}
+
+func sleepWithContext(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}
+
+func (c *Client) doGraphQLWithRetry(ctx context.Context, query string, vars map[string]any) (*graphQLResponse, error) {
+	var lastErr error
+	for attempt := 0; attempt <= maxSingleRetries; attempt++ {
+		if attempt > 0 {
+			delay := c.retryBaseDelay * time.Duration(1<<(attempt-1))
+			if !sleepWithContext(ctx, delay) {
+				return nil, ctx.Err()
+			}
+		}
+		resp, err := c.doGraphQL(ctx, query, vars)
+		if err == nil {
+			return resp, nil
+		}
+		lastErr = err
+		if !isTransientGraphQLErr(ctx, err) {
+			return nil, err
+		}
+	}
+	return nil, lastErr
+}
+
 func (c *Client) doGraphQL(ctx context.Context, query string, vars map[string]any) (*graphQLResponse, error) {
 	bodyBytes, err := json.Marshal(graphQLRequest{Query: query, Variables: vars})
 	if err != nil {
@@ -370,7 +636,10 @@ func (c *Client) doGraphQL(ctx context.Context, query string, vars map[string]an
 		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("github graphql status %d: %s", resp.StatusCode, strings.TrimSpace(string(rawBody)))
+		return nil, &graphQLStatusError{
+			StatusCode: resp.StatusCode,
+			Body:       string(rawBody),
+		}
 	}
 
 	var parsed graphQLResponse
@@ -408,7 +677,7 @@ func (c *Client) FetchStarredRepos(ctx context.Context) ([]store.StarredRepoInpu
 		if cursor != nil {
 			vars["cursor"] = *cursor
 		}
-		resp, err := c.doGraphQL(ctx, query, vars)
+		resp, err := c.doGraphQLWithRetry(ctx, query, vars)
 		if err != nil {
 			return nil, err
 		}

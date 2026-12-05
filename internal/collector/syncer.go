@@ -145,9 +145,11 @@ func (s *Syncer) executeFullSync(ctx context.Context, trigger string) (*domain.S
 	repoByID := make(map[int64]domain.TrackedRepo, len(repos))
 	for i, r := range repos {
 		targets[i] = RepoTarget{
-			RepoID:         r.ID,
-			FullName:       r.FullName,
-			BranchOverride: r.BranchOverride,
+			RepoID:             r.ID,
+			FullName:           r.FullName,
+			BranchOverride:     r.BranchOverride,
+			TrackMode:          r.TrackMode,
+			IncludePrereleases: r.IncludePrereleases,
 		}
 		repoByID[r.ID] = r
 	}
@@ -199,9 +201,11 @@ func (s *Syncer) RefreshRepo(ctx context.Context, repoID int64) (domain.TrackedR
 		return domain.TrackedRepo{}, err
 	}
 	results := s.client.FetchRepos(ctx, []RepoTarget{{
-		RepoID:         repo.ID,
-		FullName:       repo.FullName,
-		BranchOverride: repo.BranchOverride,
+		RepoID:             repo.ID,
+		FullName:           repo.FullName,
+		BranchOverride:     repo.BranchOverride,
+		TrackMode:          repo.TrackMode,
+		IncludePrereleases: repo.IncludePrereleases,
 	}})
 	if len(results) == 0 {
 		return domain.TrackedRepo{}, fmt.Errorf("empty fetch result")

@@ -448,7 +448,7 @@ func TestTicket01_BatchingAndSingleFlight(t *testing.T) {
 	if err := st.UpsertGroup(domain.Group{ID: "bulk", Name: "Bulk", Order: 1}); err != nil {
 		t.Fatal(err)
 	}
-	// Seed 60 repos -> batch size 50 => 2 GraphQL requests per Sync Run.
+	// Seed 60 release-less repos -> 4 Pass 1 batches (60/15) + 6 Pass 2 tag batches (60/10) + 1 stars call = 11 GraphQL requests.
 	for i := 0; i < 60; i++ {
 		name := fmt.Sprintf("org/repo-%02d", i)
 		gh.repos[name] = map[string]any{
@@ -495,9 +495,9 @@ func TestTicket01_BatchingAndSingleFlight(t *testing.T) {
 	}
 	wg.Wait()
 
-	// Single-flight coalescing: only 2 batch GraphQL calls total (60 repos / 50 per batch) + 1 stars call = 3.
-	if got := gh.requestCount.Load(); got != 3 {
-		t.Fatalf("expected 3 GraphQL requests from single-flight run (1 stars + 2 repo batches), got %d", got)
+	// Single-flight coalescing: 1 stars call + 4 Pass 1 batches (60 / 15) + 6 Pass 2 tag batches (60 / 10) = 11.
+	if got := gh.requestCount.Load(); got != 11 {
+		t.Fatalf("expected 11 GraphQL requests from single-flight run (1 stars + 4 pass1 + 6 pass2), got %d", got)
 	}
 	firstID := runs[0].ID
 	for i, r := range runs {
