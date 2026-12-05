@@ -2,11 +2,14 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { FeedResponse, NotificationChannel, RuntimeAdapter, ThemeMode, TrackedRepo, ViewMode } from "../types";
 import {
   DEFAULT_FILTER,
+  applyRepoRestoreToFeed,
   applyRepoUpdateToFeed,
+  excludeRepoFromFeed,
   filterAndSortRepos,
   removeRepoFromFeed,
   type ClientFilterState,
 } from "../utils";
+import { ExcludedReposView } from "./ExcludedReposView";
 import { FeedToolbar } from "./FeedToolbar";
 import { Header } from "./Header";
 import { KpiStrip, type KpiFilterKey } from "./KpiStrip";
@@ -47,6 +50,7 @@ export function App({ adapter, now }: AppProps) {
   const [groupsOpen, setGroupsOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [excludedRevision, setExcludedRevision] = useState(0);
   const [notificationChannels, setNotificationChannels] = useState<NotificationChannel[]>([]);
   const [unfilteredRepos, setUnfilteredRepos] = useState<TrackedRepo[]>([]);
 
@@ -262,12 +266,35 @@ export function App({ adapter, now }: AppProps) {
     setErrorBanner(null);
   }, []);
 
-  const handleRepoRemovedInPlace = useCallback((repoId: number) => {
+  const handleRepoRemovedInPlace = useCallback((repoId: number, reason: "deleted" | "excluded") => {
     if (typeof window !== "undefined") {
       pendingScrollYRef.current = window.scrollY;
     }
-    setFeed((prev) => (prev ? removeRepoFromFeed(prev, repoId, latestFilterRef.current.showArchivedStars) : prev));
+    setFeed((prev) =>
+      prev
+        ? reason === "excluded"
+          ? excludeRepoFromFeed(prev, repoId, latestFilterRef.current.showArchivedStars)
+          : removeRepoFromFeed(prev, repoId, latestFilterRef.current.showArchivedStars)
+        : prev
+    );
+    if (reason === "excluded") {
+      setExcludedRevision((v) => v + 1);
+    }
     setUnfilteredRepos((prev) => prev.filter((r) => r.id !== repoId));
+    setErrorBanner(null);
+  }, []);
+
+  const handleRepoRestoredInPlace = useCallback((restored: TrackedRepo) => {
+    if (typeof window !== "undefined") {
+      pendingScrollYRef.current = window.scrollY;
+    }
+    setFeed((prev) =>
+      prev ? applyRepoRestoreToFeed(prev, restored, latestFilterRef.current.showArchivedStars) : prev
+    );
+    setUnfilteredRepos((prev) => {
+      const idx = prev.findIndex((r) => r.id === restored.id);
+      return idx === -1 ? [...prev, restored] : prev.map((r, i) => (i === idx ? restored : r));
+    });
     setErrorBanner(null);
   }, []);
 
@@ -322,6 +349,9 @@ export function App({ adapter, now }: AppProps) {
         }
         if (settingsOpen) {
           setSettingsOpen(false);
+          return;
+        }
+        if (latestFilterRef.current.sidebarView === "excluded") {
           return;
         }
         handleResetFilters();
@@ -453,6 +483,7 @@ export function App({ adapter, now }: AppProps) {
     total_repos: 0,
     visible_repos: 0,
     archived_hidden: 0,
+    excluded_count: 0,
     unread_total: 0,
     p1_total: 0,
     p1_unread: 0,
@@ -528,40 +559,53 @@ export function App({ adapter, now }: AppProps) {
           />
 
           <main className="flex min-w-0 flex-1 flex-col gap-3">
-            <FeedToolbar
-              filter={filter}
-              filteredCount={filteredRepos.length}
-              filteredUnreadCount={filteredUnreadIds.length}
-              searchInputRef={searchInputRef}
-              onChangeFilter={(patch) => {
-                const nextArchived = patch.showArchivedStars;
-                setFilter((prev) => ({ ...prev, ...patch }));
-                if (typeof nextArchived === "boolean" && nextArchived !== filter.showArchivedStars) {
-                  void loadFeed(nextArchived);
-                }
-              }}
-              onResetFilters={handleResetFilters}
-              onOpenAddRepo={() => setAddRepoOpen(true)}
-              onMarkFilteredSeen={() => void handleMarkFilteredSeen()}
-            />
+            {filter.sidebarView === "excluded" ? (
+              <ExcludedReposView
+                adapter={adapter}
+                now={now}
+                refreshRevision={excludedRevision}
+                overlayOpen={selectedRepo !== null || addRepoOpen || groupsOpen || notificationsOpen || settingsOpen}
+                onRepoRestored={handleRepoRestoredInPlace}
+                onOpenRepo={handleSelectRepo}
+              />
+            ) : (
+              <>
+                <FeedToolbar
+                  filter={filter}
+                  filteredCount={filteredRepos.length}
+                  filteredUnreadCount={filteredUnreadIds.length}
+                  searchInputRef={searchInputRef}
+                  onChangeFilter={(patch) => {
+                    const nextArchived = patch.showArchivedStars;
+                    setFilter((prev) => ({ ...prev, ...patch }));
+                    if (typeof nextArchived === "boolean" && nextArchived !== filter.showArchivedStars) {
+                      void loadFeed(nextArchived);
+                    }
+                  }}
+                  onResetFilters={handleResetFilters}
+                  onOpenAddRepo={() => setAddRepoOpen(true)}
+                  onMarkFilteredSeen={() => void handleMarkFilteredSeen()}
+                />
 
-            <RepoList
-              repos={filteredRepos}
-              groupsById={groupsById}
-              viewMode={viewMode}
-              selectedRepoId={selectedRepo?.id ?? null}
-              loading={loading}
-              stale={stale}
-              hasAnyReposInFeed={(feed?.stats.total_repos ?? 0) > 0}
-              now={now}
-              onSelectRepo={handleSelectRepo}
-              onMarkSeen={handleMarkSeenAction}
-              onRefreshRepo={handleRefreshRepoAction}
-              onOpenAddRepo={handleOpenAddRepo}
-              onOpenSettings={handleOpenSettings}
-              onResetFilters={handleResetFilters}
-              onHoverListChange={handleHoverListChange}
-            />
+                <RepoList
+                  repos={filteredRepos}
+                  groupsById={groupsById}
+                  viewMode={viewMode}
+                  selectedRepoId={selectedRepo?.id ?? null}
+                  loading={loading}
+                  stale={stale}
+                  hasAnyReposInFeed={(feed?.stats.total_repos ?? 0) > 0}
+                  now={now}
+                  onSelectRepo={handleSelectRepo}
+                  onMarkSeen={handleMarkSeenAction}
+                  onRefreshRepo={handleRefreshRepoAction}
+                  onOpenAddRepo={handleOpenAddRepo}
+                  onOpenSettings={handleOpenSettings}
+                  onResetFilters={handleResetFilters}
+                  onHoverListChange={handleHoverListChange}
+                />
+              </>
+            )}
           </main>
         </div>
       </div>
@@ -589,6 +633,7 @@ export function App({ adapter, now }: AppProps) {
         adapter={adapter}
         onClose={() => setAddRepoOpen(false)}
         onSaved={async () => {
+          setExcludedRevision((v) => v + 1);
           await loadFeed(filter.showArchivedStars, filter.query);
         }}
       />

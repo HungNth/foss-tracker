@@ -82,7 +82,7 @@ func (s *Store) AddExcludedRepo(fullName, reason string, now time.Time) error {
 	return tx.Commit()
 }
 
-// ExcludeRepoByID mutes a Tracked Repo by ID, removing it from active tracking so it is skipped in Stars syncs.
+// ExcludeRepoByID mutes a starred Tracked Repo by ID, removing it from active tracking so it is skipped in Stars syncs.
 func (s *Store) ExcludeRepoByID(id int64, reason string, now time.Time) error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -90,12 +90,15 @@ func (s *Store) ExcludeRepoByID(id int64, reason string, now time.Time) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var fullName string
-	if err := tx.QueryRow(`SELECT full_name FROM tracked_repos WHERE id = ?`, id).Scan(&fullName); err != nil {
+	var fullName, origin string
+	if err := tx.QueryRow(`SELECT full_name, origin FROM tracked_repos WHERE id = ?`, id).Scan(&fullName, &origin); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
 		return err
+	}
+	if origin == string(domain.OriginCustom) {
+		return ErrOriginNotExcludable
 	}
 
 	if _, err := tx.Exec(`
@@ -110,6 +113,73 @@ func (s *Store) ExcludeRepoByID(id int64, reason string, now time.Time) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// RestoreExcludedRepo atomically removes an Excluded Repo and creates a starred Tracked Repo
+// with configured defaults and bootstrapped=0 so immediate fetch will not spam notifications.
+func (s *Store) RestoreExcludedRepo(fullName string) (domain.TrackedRepo, error) {
+	trimmed := strings.TrimSpace(fullName)
+	if trimmed == "" {
+		return domain.TrackedRepo{}, fmt.Errorf("%w: full_name is required", ErrConflict)
+	}
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return domain.TrackedRepo{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var storedFullName string
+	if err := tx.QueryRow(`SELECT full_name FROM excluded_repos WHERE full_name = ? COLLATE NOCASE`, trimmed).Scan(&storedFullName); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return domain.TrackedRepo{}, ErrNotFound
+		}
+		return domain.TrackedRepo{}, err
+	}
+
+	if _, err := tx.Exec(`DELETE FROM excluded_repos WHERE full_name = ? COLLATE NOCASE`, storedFullName); err != nil {
+		return domain.TrackedRepo{}, err
+	}
+
+	var id int64
+	err = tx.QueryRow(`SELECT id FROM tracked_repos WHERE full_name = ? COLLATE NOCASE`, storedFullName).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		var defaultGroup string
+		var defaultPrio domain.Priority
+		if err := tx.QueryRow(`SELECT stars_default_group, stars_default_priority FROM settings WHERE id = 1`).Scan(&defaultGroup, &defaultPrio); err != nil {
+			return domain.TrackedRepo{}, err
+		}
+		if defaultPrio < 1 || defaultPrio > 3 {
+			defaultPrio = domain.PriorityLow
+		}
+		var groupExists int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM groups WHERE id = ?`, defaultGroup).Scan(&groupExists); err != nil {
+			return domain.TrackedRepo{}, err
+		}
+		if groupExists == 0 {
+			defaultGroup = "stars"
+		}
+
+		res, err := tx.Exec(`
+			INSERT INTO tracked_repos (
+				full_name, html_url, is_private, group_id, priority, origin, track_mode, status
+			) VALUES (?, ?, 0, ?, ?, 'starred', 'auto', 'pending')
+		`, storedFullName, "https://github.com/"+storedFullName, defaultGroup, int(defaultPrio))
+		if err != nil {
+			return domain.TrackedRepo{}, err
+		}
+		id, err = res.LastInsertId()
+		if err != nil {
+			return domain.TrackedRepo{}, err
+		}
+	} else if err != nil {
+		return domain.TrackedRepo{}, err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return domain.TrackedRepo{}, err
+	}
+	return s.GetTrackedRepo(id)
 }
 
 // RemoveExcludedRepo un-mutes a repository so future Stars syncs can track it again.

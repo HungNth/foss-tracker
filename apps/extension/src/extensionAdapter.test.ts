@@ -146,8 +146,33 @@ describe("Ticket 09: Manifest V3 Extension Adapter & Background Cache", () => {
       note: "Updated via drawer",
     };
 
-    const fetchFn = vi.fn(async (input: RequestInfo | URL) => {
+    const restoredRepo = {
+      ...KNOWN_TOTALS_FEED.repos.find((r) => r.id === 9)!,
+      id: 99,
+      origin: "starred" as const,
+      unread: false,
+      status: "ok",
+    };
+
+    const createdRepo = {
+      ...KNOWN_TOTALS_FEED.repos.find((r) => r.id === 1)!,
+      id: 100,
+      full_name: "BurntSushi/ripgrep",
+      origin: "custom" as const,
+      group: "dev",
+      priority: 1 as const,
+      unread: false,
+      status: "pending",
+    };
+
+    const fetchFn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      if (url.endsWith("/api/repos") && init?.method === "POST") {
+        return new Response(JSON.stringify(createdRepo), {
+          status: 201,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
       if (url.endsWith("/api/repos/7/refresh")) {
         return new Response(
           JSON.stringify({
@@ -160,6 +185,12 @@ describe("Ticket 09: Manifest V3 Extension Adapter & Background Cache", () => {
       }
       if (url.endsWith("/api/repos/9")) {
         return new Response(JSON.stringify(patchedRepo), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/api/excluded/restore")) {
+        return new Response(JSON.stringify(restoredRepo), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
@@ -188,11 +219,38 @@ describe("Ticket 09: Manifest V3 Extension Adapter & Background Cache", () => {
     snap = await adapter.readCachedFeed!();
     expect(snap.feed?.repos.find((r) => r.id === 9)).toBeUndefined();
     expect(snap.feed?.stats.visible_repos).toBe(8);
+    expect(snap.feed?.stats.excluded_count).toBe(1);
     expect(snap.feed?.stats.p1_unread).toBe(2);
+
+    const out = await adapter.restoreExcluded("owner/fresh-star");
+    expect(out.id).toBe(99);
+    snap = await adapter.readCachedFeed!();
+    expect(snap.feed?.repos.find((r) => r.id === 99)?.full_name).toBe("owner/fresh-star");
+    expect(snap.feed?.stats.excluded_count).toBe(0);
+    expect(snap.feed?.stats.visible_repos).toBe(9);
+    expect(fetchFn).toHaveBeenCalledWith(
+      "https://tracker.local/api/excluded/restore",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ full_name: "owner/fresh-star" }),
+      })
+    );
 
     await adapter.deleteRepo(8);
     snap = await adapter.readCachedFeed!();
     expect(snap.feed?.repos.find((r) => r.id === 8)).toBeUndefined();
-    expect(snap.feed?.stats.visible_repos).toBe(7);
+    expect(snap.feed?.stats.visible_repos).toBe(8);
+
+    const added = await adapter.createRepo({
+      repo: "BurntSushi/ripgrep",
+      group: "dev",
+      priority: 1,
+      track_mode: "auto",
+      include_prereleases: false,
+    });
+    expect(added.id).toBe(100);
+    snap = await adapter.readCachedFeed!();
+    expect(snap.feed?.repos.find((r) => r.id === 100)?.full_name).toBe("BurntSushi/ripgrep");
+    expect(snap.feed?.stats.visible_repos).toBe(9);
   });
 });

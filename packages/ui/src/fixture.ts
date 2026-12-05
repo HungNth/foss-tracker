@@ -81,6 +81,7 @@ export const KNOWN_TOTALS_FEED: FeedResponse = {
     total_repos: 10,
     visible_repos: 9,
     archived_hidden: 1,
+    excluded_count: 0,
     unread_total: 5,
     p1_total: 3,
     p1_unread: 2,

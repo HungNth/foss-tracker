@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
-import { Check, Copy, Download, Plus, RotateCcw, Trash2, Upload, X } from "lucide-react";
+import { Check, Copy, Download, Plus, Trash2, Upload, X } from "lucide-react";
 import type {
-  ExcludedRepo,
   ExtensionConnectionSettings,
   Group,
   Priority,
@@ -453,7 +452,6 @@ export function SettingsModal({
   onUpdated: () => Promise<void>;
 }) {
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [excluded, setExcluded] = useState<ExcludedRepo[]>([]);
   const [extCfg, setExtCfg] = useState<ExtensionConnectionSettings | null>(null);
   const [yamlText, setYamlText] = useState("");
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -518,11 +516,11 @@ export function SettingsModal({
         })
         .catch(() => undefined);
     }
-    Promise.all([adapter.fetchSettings(), adapter.fetchExcluded()])
-      .then(([s, ex]) => {
+    adapter
+      .fetchSettings()
+      .then((s) => {
         if (!active) return;
         setSettings(s);
-        setExcluded(ex);
       })
       .catch((err) => {
         if (active) setErrorMsg(err instanceof Error ? err.message : "Failed to load settings");
@@ -739,33 +737,6 @@ export function SettingsModal({
               </div>
             </form>
           )}
-
-          {/* Excluded Repos */}
-          <div className="space-y-2 rounded-xl border border-line bg-page p-3.5">
-            <h3 className="text-[13px] font-semibold text-ink">Excluded Repos ({excluded.length})</h3>
-            {excluded.length === 0 ? (
-              <p className="text-[12px] text-muted">No muted repositories.</p>
-            ) : (
-              <div className="divide-y divide-line rounded-lg border border-line bg-card">
-                {excluded.map((ex) => (
-                  <div key={ex.full_name} className="flex items-center justify-between px-3 py-2 text-[12px]">
-                    <span className="font-medium text-ink">{ex.full_name}</span>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await adapter.removeExcluded(ex.full_name);
-                        setExcluded((prev) => prev.filter((x) => x.full_name !== ex.full_name));
-                      }}
-                      className="inline-flex items-center gap-1 rounded border border-line px-2 py-0.5 text-[11px] text-ink-2 transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft hover:text-ink active:scale-[0.97]"
-                    >
-                      <RotateCcw size={11} />
-                      <span>Restore</span>
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
 
           {/* MCP Server (AI Agents) */}
           <div className="space-y-2.5 rounded-xl border border-line bg-page p-3.5">

@@ -100,6 +100,7 @@ export interface FeedStats {
   total_repos: number;
   visible_repos: number;
   archived_hidden: number;
+  excluded_count: number;
   unread_total: number;
   p1_total: number;
   p1_unread: number;
@@ -270,7 +271,7 @@ export interface RuntimeAdapter {
   deleteRepo: (repoId: number) => Promise<void>;
   excludeRepo: (repoId: number, reason?: string) => Promise<void>;
   fetchExcluded: () => Promise<ExcludedRepo[]>;
-  removeExcluded: (fullName: string) => Promise<void>;
+  restoreExcluded: (fullName: string) => Promise<TrackedRepo>;
   createGroup: (group: Pick<Group, "id" | "name" | "order" | "color" | "description">) => Promise<Group>;
   patchGroup: (id: string, patch: Partial<Pick<Group, "name" | "order" | "color" | "description">>) => Promise<Group>;
   deleteGroup: (id: string, reassignTo?: string) => Promise<void>;

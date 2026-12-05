@@ -32,7 +32,7 @@ function cloneFeed(feed: FeedResponse): FeedResponse {
   return JSON.parse(JSON.stringify(feed)) as FeedResponse;
 }
 
-function recomputeStats(feed: FeedResponse): FeedResponse {
+function recomputeStats(feed: FeedResponse, excludedCount?: number): FeedResponse {
   const groups = feed.groups.map((g) => ({ ...g, unread_count: 0, total_count: 0 }));
   const byId = Object.fromEntries(groups.map((g) => [g.id, g]));
   let visible = 0;
@@ -70,6 +70,7 @@ function recomputeStats(feed: FeedResponse): FeedResponse {
       total_repos: feed.repos.length,
       visible_repos: visible,
       archived_hidden: archivedHidden,
+      excluded_count: excludedCount ?? feed.stats.excluded_count ?? 0,
       unread_total: unread,
       p1_total: p1Total,
       p1_unread: p1Unread,
@@ -135,7 +136,7 @@ export function createTestAdapter(initial: FeedResponse = KNOWN_TOTALS_FEED): {
       if (includeArchivedStars && !f.repos.some((r) => r.id === ARCHIVED_STAR_FIXTURE_REPO.id)) {
         f.repos.push(JSON.parse(JSON.stringify(ARCHIVED_STAR_FIXTURE_REPO)) as TrackedRepo);
       }
-      return recomputeStats(f);
+      return recomputeStats(f, state.excluded.length);
     },
     async fetchUpdates(repoId) {
       return state.updates[repoId] ?? [];
@@ -204,7 +205,9 @@ export function createTestAdapter(initial: FeedResponse = KNOWN_TOTALS_FEED): {
         unread: false,
         status: "pending",
       };
+      state.excluded = state.excluded.filter((e) => e.full_name.toLowerCase() !== input.repo.toLowerCase());
       state.feed.repos.push(created);
+      state.feed = recomputeStats(state.feed, state.excluded.length);
       return created;
     },
     async patchRepo(repoId, patch: PatchRepoInput) {
@@ -240,12 +243,43 @@ export function createTestAdapter(initial: FeedResponse = KNOWN_TOTALS_FEED): {
       if (!repo) return;
       state.excluded.push({ full_name: repo.full_name, reason, excluded_at: FIXTURE_NOW.toISOString() });
       state.feed.repos = state.feed.repos.filter((r) => r.id !== repoId);
+      state.feed = recomputeStats(state.feed, state.excluded.length);
     },
     async fetchExcluded() {
       return state.excluded;
     },
-    async removeExcluded(fullName) {
-      state.excluded = state.excluded.filter((e) => e.full_name !== fullName);
+    async restoreExcluded(fullName) {
+      const target = state.excluded.find((e) => e.full_name.toLowerCase() === fullName.toLowerCase());
+      if (!target) throw new Error("not found");
+      state.excluded = state.excluded.filter((e) => e.full_name.toLowerCase() !== fullName.toLowerCase());
+      const nextId = Math.max(0, ...state.feed.repos.map((r) => r.id)) + 1;
+      const restored: TrackedRepo = {
+        id: nextId,
+        full_name: target.full_name,
+        html_url: `https://github.com/${target.full_name}`,
+        stars: 120,
+        archived: false,
+        is_private: false,
+        group: state.settings.stars_default_group,
+        priority: state.settings.stars_default_priority,
+        origin: "starred",
+        track_mode: "auto",
+        include_prereleases: false,
+        stale_release: false,
+        unread: false,
+        status: "ok",
+        latest: {
+          kind: "release",
+          label: "v1.0.3",
+          title: `${target.full_name} v1.0.3`,
+          published_at: FIXTURE_NOW.toISOString(),
+          url: `https://github.com/${target.full_name}/releases/tag/v1.0.3`,
+          is_prerelease: false,
+        },
+      };
+      state.feed.repos.push(restored);
+      state.feed = recomputeStats(state.feed, state.excluded.length);
+      return restored;
     },
     async createGroup(g) {
       const created: Group = { ...g, unread_count: 0, total_count: 0 };
@@ -580,18 +614,27 @@ describe("Ticket 08: Detail Drawer XSS Sanitization, Inline Editing, Settings & 
     await user.click(within(drawer).getByRole("button", { name: "Exclude" }));
     await waitFor(() => expect(screen.queryByTestId("repo-card-9")).not.toBeInTheDocument());
 
-    // 2. Open Settings -> verify Excluded Repos contains owner/fresh-star and restore it; test Export/Import YAML
+    // 2. Open Settings -> verify Excluded Repos section was removed; test Export/Import YAML
     await user.click(screen.getByRole("button", { name: "Settings" }));
     const settingsDialog = await screen.findByRole("dialog", { name: "Settings" });
-    expect(within(settingsDialog).getByText("owner/fresh-star")).toBeInTheDocument();
-    await user.click(within(settingsDialog).getByRole("button", { name: "Restore" }));
-    await waitFor(() => expect(within(settingsDialog).queryByText("owner/fresh-star")).not.toBeInTheDocument());
+    expect(within(settingsDialog).queryByText(/Excluded Repos/i)).not.toBeInTheDocument();
 
     await user.click(within(settingsDialog).getByRole("button", { name: "Export YAML" }));
     await waitFor(() => expect(within(settingsDialog).getByLabelText("config.yaml content")).toHaveValue("schedule_hours: 3\n"));
     await user.click(within(settingsDialog).getByRole("button", { name: "Import YAML" }));
     await waitFor(() => expect(importSpy).toHaveBeenCalledWith("schedule_hours: 3\n"));
     await user.click(within(settingsDialog).getByRole("button", { name: "Close" }));
+
+    // Restore owner/fresh-star from Sidebar Excluded view
+    const sidebarNav = screen.getByRole("complementary", { name: "Feed navigation" });
+    expect(within(sidebarNav).getByRole("button", { name: /Excluded/i })).toHaveTextContent("1");
+    await user.click(within(sidebarNav).getByRole("button", { name: /Excluded/i }));
+    const exRegion = await screen.findByRole("region", { name: "Excluded Repos" });
+    expect(within(exRegion).getByText("owner/fresh-star")).toBeInTheDocument();
+    await user.click(within(exRegion).getByRole("button", { name: "Restore owner/fresh-star" }));
+    await waitFor(() => expect(within(exRegion).queryByRole("button", { name: "Restore owner/fresh-star" })).not.toBeInTheDocument());
+    await user.click(within(sidebarNav).getByRole("button", { name: /^All/i }));
+    await waitFor(() => expect(screen.getByText("owner/fresh-star")).toBeInTheDocument());
 
     // 3. Add Repo modal
     await user.click(screen.getByRole("button", { name: "Add repo" }));
@@ -621,7 +664,6 @@ describe("Ticket 08: Detail Drawer XSS Sanitization, Inline Editing, Settings & 
     const { adapter } = createTestAdapter();
     adapter.kind = "extension";
     adapter.fetchSettings = vi.fn().mockRejectedValue(new Error("Offline"));
-    adapter.fetchExcluded = vi.fn().mockRejectedValue(new Error("Offline"));
     const saveExt = vi.fn().mockResolvedValue(undefined);
     adapter.getExtensionSettings = vi.fn().mockResolvedValue({
       serverUrl: "http://localhost:8080",
@@ -1068,11 +1110,11 @@ describe("In-Place Detail Drawer Save & Scroll Preservation (Ticket 02)", () => 
     await waitFor(() => expect(screen.queryByTestId("repo-card-4")).not.toBeInTheDocument());
     expect(within(kpiSection).getByRole("button", { name: /Stale Releases/i })).toHaveTextContent("0");
 
-    // 5. Exclude inside drawer removes repo & decrements Total Unread (4->3)
-    await user.click(within(screen.getByTestId("repo-card-5")).getByRole("button", { name: "Details" }));
-    drawer = await screen.findByRole("dialog", { name: "owner/commit-agent details" });
+    // 5. Exclude inside drawer on starred repo (owner/fresh-star, id=9, Unread) removes repo & decrements Total Unread (4->3)
+    await user.click(within(screen.getByTestId("repo-card-9")).getByRole("button", { name: "Details" }));
+    drawer = await screen.findByRole("dialog", { name: "owner/fresh-star details" });
     await user.click(within(drawer).getByRole("button", { name: "Exclude" }));
-    await waitFor(() => expect(screen.queryByTestId("repo-card-5")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByTestId("repo-card-9")).not.toBeInTheDocument());
     expect(within(kpiSection).getByRole("button", { name: /Total Unread/i })).toHaveTextContent("3");
 
     expect(fetchFeedSpy).toHaveBeenCalledTimes(1);
@@ -1615,5 +1657,89 @@ describe("Notifications Workspace (List and detail) & Header Indicator", () => {
     drawer = await screen.findByRole("dialog", { name: "owner/commit-agent details" });
     expect(within(drawer).getByLabelText("Mute notifications")).not.toBeChecked();
     expect(within(within(drawer).getByLabelText("Matched notification channels")).getByText("AI Topic")).toBeInTheDocument();
+  });
+});
+
+describe("Excluded Repos View & Instant Restore (Ticket 02)", () => {
+  it("hides Exclude for pure custom repos, updates Sidebar Excluded count, filters excluded repos, restores with 1 click, and opens restored repo in DetailDrawer", async () => {
+    const user = userEvent.setup();
+    const { adapter } = createTestAdapter();
+    const excludeSpy = vi.spyOn(adapter, "excludeRepo");
+    const restoreSpy = vi.spyOn(adapter, "restoreExcluded");
+
+    render(<App adapter={adapter} now={FIXTURE_NOW} />);
+    await screen.findByTestId("repo-card-2");
+
+    // 1. Pure custom repo (jdx/mise, id=2) must NOT show Exclude button; Delete stays visible.
+    await user.click(within(screen.getByTestId("repo-card-2")).getByRole("button", { name: "Details" }));
+    let drawer = await screen.findByRole("dialog", { name: "jdx/mise details" });
+    expect(within(drawer).queryByRole("button", { name: "Exclude" })).not.toBeInTheDocument();
+    expect(within(drawer).getByRole("button", { name: "Delete" })).toBeInTheDocument();
+    await user.click(within(drawer).getByRole("button", { name: "Close drawer" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "jdx/mise details" })).not.toBeInTheDocument());
+
+    // 2. Exclude starred repo (owner/fresh-star, id=9) and custom+starred (astral-sh/uv, id=3)
+    const sidebar = screen.getByRole("complementary", { name: "Feed navigation" });
+    expect(within(sidebar).getByRole("button", { name: /Excluded/i })).toHaveTextContent("0");
+
+    await user.click(within(screen.getByTestId("repo-card-9")).getByRole("button", { name: "Details" }));
+    drawer = await screen.findByRole("dialog", { name: "owner/fresh-star details" });
+    await user.click(within(drawer).getByRole("button", { name: "Exclude" }));
+    await waitFor(() => expect(screen.queryByTestId("repo-card-9")).not.toBeInTheDocument());
+    expect(excludeSpy).toHaveBeenCalledWith(9, "Muted from detail drawer");
+    expect(within(sidebar).getByRole("button", { name: /Excluded/i })).toHaveTextContent("1");
+
+    await user.click(within(screen.getByTestId("repo-card-3")).getByRole("button", { name: "Details" }));
+    drawer = await screen.findByRole("dialog", { name: "astral-sh/uv details" });
+    await user.click(within(drawer).getByRole("button", { name: "Exclude" }));
+    await waitFor(() => expect(screen.queryByTestId("repo-card-3")).not.toBeInTheDocument());
+    expect(within(sidebar).getByRole("button", { name: /Excluded/i })).toHaveTextContent("2");
+
+    // 3. Switch to Excluded view (and check mobile Menu also lists Excluded with count)
+    await user.click(screen.getByRole("button", { name: "Menu" }));
+    const mobileMenu = await screen.findByRole("dialog", { name: "Navigation menu" });
+    expect(within(mobileMenu).getByRole("button", { name: /Excluded/i })).toHaveTextContent("2");
+    await user.click(within(mobileMenu).getByRole("button", { name: /Excluded/i }));
+
+    const excludedView = await screen.findByRole("region", { name: "Excluded Repos" });
+    expect(within(excludedView).getByText("owner/fresh-star")).toBeInTheDocument();
+    expect(within(excludedView).getByText("astral-sh/uv")).toBeInTheDocument();
+    expect(within(excludedView).getAllByText("Muted from detail drawer")).toHaveLength(2);
+
+    // 4. Client-side search filters by name and clears via both Clear search button and Escape
+    const searchInput = within(excludedView).getByLabelText("Search excluded repositories");
+    await user.type(searchInput, "nope-missing");
+    expect(within(excludedView).getByText("No excluded repositories match filters")).toBeInTheDocument();
+    await user.click(within(excludedView).getByRole("button", { name: "Clear search" }));
+    await user.type(searchInput, "fresh-star");
+    expect(within(excludedView).getByText("owner/fresh-star")).toBeInTheDocument();
+    expect(within(excludedView).queryByText("astral-sh/uv")).not.toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(searchInput).toHaveValue("");
+    expect(within(excludedView).getByText("astral-sh/uv")).toBeInTheDocument();
+    await user.type(searchInput, "fresh-star");
+
+    // 5. Restore failure keeps row in list and surfaces alert without decrementing count
+    restoreSpy.mockRejectedValueOnce(new Error("GitHub unavailable"));
+    await user.click(within(excludedView).getByRole("button", { name: "Restore owner/fresh-star" }));
+    expect(await within(excludedView).findByRole("alert")).toHaveTextContent("GitHub unavailable");
+    expect(within(excludedView).getByText("owner/fresh-star")).toBeInTheDocument();
+    expect(within(sidebar).getByRole("button", { name: /Excluded/i })).toHaveTextContent("2");
+
+    // 6. Successful 1-click Restore removes row, decrements Excluded count, and lets Open launch DetailDrawer
+    await user.click(within(excludedView).getByRole("button", { name: "Restore owner/fresh-star" }));
+    await waitFor(() => expect(within(excludedView).queryByRole("button", { name: "Restore owner/fresh-star" })).not.toBeInTheDocument());
+    expect(restoreSpy).toHaveBeenLastCalledWith("owner/fresh-star");
+    expect(within(sidebar).getByRole("button", { name: /Excluded/i })).toHaveTextContent("1");
+
+    const notice = await within(excludedView).findByRole("status");
+    expect(notice).toHaveTextContent("Restored owner/fresh-star (v1.0.3)");
+    await user.click(within(notice).getByRole("button", { name: "Open" }));
+    const restoredDrawer = await screen.findByRole("dialog", { name: "owner/fresh-star details" });
+    expect(within(restoredDrawer).getByText("starred")).toBeInTheDocument();
+
+    await user.click(within(restoredDrawer).getByRole("button", { name: "Close drawer" }));
+    await user.click(within(sidebar).getByRole("button", { name: /^All/i }));
+    await waitFor(() => expect(screen.getByText("owner/fresh-star")).toBeInTheDocument());
   });
 });

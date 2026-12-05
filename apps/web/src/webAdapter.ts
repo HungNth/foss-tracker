@@ -108,8 +108,11 @@ export function createWebAdapter(): RuntimeAdapter {
       const res = await apiFetch<{ excluded: ExcludedRepo[] }>("/api/excluded");
       return res.excluded;
     },
-    async removeExcluded(fullName: string) {
-      await apiFetch(`/api/excluded?full_name=${encodeURIComponent(fullName)}`, { method: "DELETE" });
+    restoreExcluded(fullName: string) {
+      return apiFetch<TrackedRepo>("/api/excluded/restore", {
+        method: "POST",
+        body: JSON.stringify({ full_name: fullName }),
+      });
     },
     createGroup(group) {
       return apiFetch<Group>("/api/groups", {

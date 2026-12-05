@@ -85,6 +85,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/repos/{id}/exclude", s.handleExcludeRepo)
 	s.mux.HandleFunc("GET /api/excluded", s.handleListExcluded)
 	s.mux.HandleFunc("POST /api/excluded", s.handleAddExcluded)
+	s.mux.HandleFunc("POST /api/excluded/restore", s.handleRestoreExcluded)
 	s.mux.HandleFunc("DELETE /api/excluded", s.handleDeleteExcluded)
 	s.mux.HandleFunc("GET /api/settings", s.handleGetSettings)
 	s.mux.HandleFunc("PATCH /api/settings", s.handlePatchSettings)
@@ -219,6 +220,8 @@ func mapStoreError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, store.ErrOriginNotExcludable):
+		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, store.ErrConflict):
 		writeError(w, http.StatusBadRequest, err.Error())
 	default:
@@ -274,6 +277,38 @@ func (s *Server) handleAddExcluded(w http.ResponseWriter, r *http.Request) {
 	}
 	s.notifyConfigMutated()
 	writeJSON(w, http.StatusCreated, map[string]string{"status": "excluded", "full_name": body.FullName})
+}
+
+func (s *Server) handleRestoreExcluded(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		FullName string `json:"full_name"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	fullName := strings.TrimSpace(body.FullName)
+	if fullName == "" {
+		writeError(w, http.StatusBadRequest, "full_name is required")
+		return
+	}
+	repo, err := s.store.RestoreExcludedRepo(fullName)
+	if err != nil {
+		mapStoreError(w, err)
+		return
+	}
+	s.notifyConfigMutated()
+
+	if refreshed, err := s.syncer.RefreshRepo(r.Context(), repo.ID); err == nil {
+		writeJSON(w, http.StatusOK, refreshed)
+		return
+	}
+	latest, err := s.store.GetTrackedRepo(repo.ID)
+	if err == nil {
+		writeJSON(w, http.StatusOK, latest)
+		return
+	}
+	writeJSON(w, http.StatusOK, repo)
 }
 
 func (s *Server) handleDeleteExcluded(w http.ResponseWriter, r *http.Request) {

@@ -19,6 +19,8 @@ var (
 	ErrNotFound = errors.New("not found")
 	// ErrConflict indicates an invalid state or uniqueness conflict.
 	ErrConflict = errors.New("conflict")
+	// ErrOriginNotExcludable indicates a pure custom Tracked Repo cannot be excluded.
+	ErrOriginNotExcludable = errors.New("only starred repositories can be excluded; delete custom repositories instead")
 )
 
 func boolToInt(b bool) int {
@@ -153,7 +155,8 @@ type CreateRepoInput struct {
 	Note               string
 }
 
-// UpsertCustomRepo inserts a manual Tracked Repo or upgrades an existing starred repo to custom+starred.
+// UpsertCustomRepo inserts a manual Tracked Repo or upgrades an existing starred repo to custom+starred,
+// clearing any matching Excluded Repo entry atomically.
 func (s *Store) UpsertCustomRepo(in CreateRepoInput) (domain.TrackedRepo, error) {
 	fullName := strings.TrimSpace(in.FullName)
 	if !strings.Contains(fullName, "/") || strings.Count(fullName, "/") != 1 {
@@ -169,15 +172,25 @@ func (s *Store) UpsertCustomRepo(in CreateRepoInput) (domain.TrackedRepo, error)
 		in.GroupID = "stars"
 	}
 
+	tx, err := s.db.Begin()
+	if err != nil {
+		return domain.TrackedRepo{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.Exec(`DELETE FROM excluded_repos WHERE full_name = ? COLLATE NOCASE`, fullName); err != nil {
+		return domain.TrackedRepo{}, err
+	}
+
 	var id int64
 	var existingOrigin string
-	err := s.db.QueryRow(`SELECT id, origin FROM tracked_repos WHERE full_name = ? COLLATE NOCASE`, fullName).Scan(&id, &existingOrigin)
+	err = tx.QueryRow(`SELECT id, origin FROM tracked_repos WHERE full_name = ? COLLATE NOCASE`, fullName).Scan(&id, &existingOrigin)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return domain.TrackedRepo{}, err
 	}
 
 	if errors.Is(err, sql.ErrNoRows) {
-		res, err := s.db.Exec(`
+		res, err := tx.Exec(`
 			INSERT INTO tracked_repos (
 				full_name, html_url, group_id, priority, origin, track_mode,
 				include_prereleases, branch_override, update_cmd, note, status
@@ -196,7 +209,7 @@ func (s *Store) UpsertCustomRepo(in CreateRepoInput) (domain.TrackedRepo, error)
 		if existingOrigin == string(domain.OriginStarred) || existingOrigin == string(domain.OriginCustomStarred) {
 			newOrigin = string(domain.OriginCustomStarred)
 		}
-		_, err := s.db.Exec(`
+		_, err := tx.Exec(`
 			UPDATE tracked_repos
 			SET group_id = ?, priority = ?, origin = ?, track_mode = ?,
 				include_prereleases = ?, branch_override = ?, update_cmd = ?, note = ?
@@ -206,6 +219,10 @@ func (s *Store) UpsertCustomRepo(in CreateRepoInput) (domain.TrackedRepo, error)
 		if err != nil {
 			return domain.TrackedRepo{}, err
 		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return domain.TrackedRepo{}, err
 	}
 	return s.GetTrackedRepo(id)
 }
@@ -559,8 +576,14 @@ func (s *Store) GetFeed(filter domain.FeedFilter, now time.Time) (domain.FeedRes
 		return domain.FeedResponse{}, "", err
 	}
 
+	var excludedCount int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM excluded_repos`).Scan(&excludedCount); err != nil {
+		return domain.FeedResponse{}, "", err
+	}
+
 	stats := domain.FeedStats{
-		TotalRepos: len(allRepos),
+		TotalRepos:    len(allRepos),
+		ExcludedCount: excludedCount,
 		ByKind: map[string]int{
 			string(domain.KindRelease): 0,
 			string(domain.KindTag):     0,
