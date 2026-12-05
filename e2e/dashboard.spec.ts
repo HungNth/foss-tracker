@@ -482,6 +482,9 @@ repos:
     expect(kpiText).not.toMatch(/[.!?]\s/);
 
     const sidebar = page.getByRole("complementary", { name: "Feed navigation" });
+    const sidebarBox = await sidebar.boundingBox();
+    expect(sidebarBox).not.toBeNull();
+    expect(Math.round(sidebarBox!.width)).toBe(300);
     await expect(sidebar.getByRole("button", { name: /Core Apps/i })).toContainText("1");
     await expect(sidebar.getByRole("button", { name: /Dev & CLI/i })).toContainText("1");
     await expect(sidebar.getByRole("button", { name: /AI & Agents/i })).toContainText("2");
@@ -720,6 +723,34 @@ repos:
     await page.reload();
     await expect(page.getByTestId("filtered-count")).toContainText("8 shown");
     await expect(archivedRepoBtn).toBeHidden();
+
+    // 5. Verify 300px sidebar displays real-world 27-char group names without ellipsis truncation
+    const longGroups = [
+      { id: "ai-skills-content", name: "AI Skills: Content & Growth", order: 10, color: "#f59e0b" },
+      { id: "browser-bots", name: "Browsers, Extensions & Bots", order: 11, color: "#f97316" },
+    ];
+    for (const grp of longGroups) {
+      const resp = await fetch(`${baseUrl}/api/groups`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer e2e-secret",
+        },
+        body: JSON.stringify(grp),
+      });
+      expect(resp.ok).toBe(true);
+    }
+
+    await page.reload();
+    const wideSidebar = page.getByRole("complementary", { name: "Feed navigation" });
+    for (const grp of longGroups) {
+      const labelSpan = wideSidebar.locator("span.truncate", { hasText: grp.name });
+      await expect(labelSpan).toBeVisible();
+      await expect(labelSpan).toHaveAttribute("title", grp.name);
+      const isTruncated = await labelSpan.evaluate((el) => el.scrollWidth > el.clientWidth);
+      expect(isTruncated).toBe(false);
+    }
+    await page.screenshot({ path: path.join(QA_DIR, "sidebar-wide-1440-dark.png") });
 
     await context.close();
   });

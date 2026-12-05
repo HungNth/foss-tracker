@@ -113,7 +113,9 @@ export function Sidebar({ groups, stats, activeView, onSelectView, onManageGroup
                       className="h-2.5 w-2.5 rounded-full"
                       style={{ backgroundColor: g.color || "var(--token-muted)" }}
                     />
-                    <span className="max-w-full truncate text-[12px] font-medium">{g.name}</span>
+                    <span className="max-w-full truncate text-[12px] font-medium" title={g.name}>
+                      {g.name}
+                    </span>
                     <span className="tnum text-[11px] text-muted">{g.unread_count}</span>
                   </button>
                 );
@@ -124,7 +126,7 @@ export function Sidebar({ groups, stats, activeView, onSelectView, onManageGroup
       </div>
 
       {/* Desktop left sidebar */}
-      <aside aria-label="Feed navigation" className="hidden w-60 shrink-0 flex-col gap-4 lg:flex">
+      <aside aria-label="Feed navigation" className="hidden w-[300px] shrink-0 flex-col gap-4 lg:flex">
         <nav className="flex flex-col gap-1 rounded-2xl border border-line bg-side p-2">
           {smartViews.map((item) => {
             const Icon = item.icon;
@@ -186,7 +188,9 @@ export function Sidebar({ groups, stats, activeView, onSelectView, onManageGroup
                     className="h-2.5 w-2.5 shrink-0 rounded-full"
                     style={{ backgroundColor: g.color || "var(--token-muted)" }}
                   />
-                  <span className="truncate">{g.name}</span>
+                  <span className="truncate" title={g.name}>
+                    {g.name}
+                  </span>
                 </span>
                 <span
                   title={`${g.unread_count} unread / ${g.total_count} repos`}

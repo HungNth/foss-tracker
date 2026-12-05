@@ -44,7 +44,7 @@ Displayed in a single hairline-divided strip (`grid-cols-2 md:grid-cols-4`), cli
   2. **Page-Level Status Banner (conditional):** Shown only for sync/offline errors (`"Couldn't refresh. Showing cached data…"` + `Retry`) or initial empty state — never repeated inside individual cards.
   3. **KPI Strip (4 tiles):** Single `rounded-2xl border border-line bg-card` container with `border-r border-line` hairline dividers. Selected KPI filter tile takes `rounded-xl bg-accent/[.06] ring-1 ring-inset ring-accent/20`.
   4. **Workspace Split (fits above the fold at `1440×900`):**
-     - **Left Sidebar (`240px` desktop; `Menu` 3-column popover grid on `375px` phone — never sideways scroll):**
+     - **Left Sidebar (`300px` desktop; `Menu` 3-column popover grid on `375px` phone — never sideways scroll):**
        - Smart views: `All`, `Unread`, `Priority 1` (each with right-aligned tabular count).
        - Ordered `Groups` (`order` asc) with group colour dot + name + tabular Unread count + `+ Group` action.
      - **Main Feed Column (`flex-1 min-w-0`):**
