@@ -17,8 +17,9 @@ func (s *Store) searchRepoIDs(raw string) (map[int64]struct{}, error) {
 			SELECT id FROM tracked_repos
 			WHERE full_name LIKE ? COLLATE NOCASE
 			   OR description LIKE ? COLLATE NOCASE
+			   OR topics LIKE ? COLLATE NOCASE
 			   OR note LIKE ? COLLATE NOCASE
-		`, like, like, like)
+		`, like, like, like, like)
 		if err != nil {
 			return nil, err
 		}

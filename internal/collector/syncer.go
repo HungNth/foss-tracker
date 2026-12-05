@@ -253,6 +253,7 @@ func (s *Syncer) persistFetchedRepo(repo domain.TrackedRepo, fetched *domain.Fet
 		HTMLURL:       fetched.HTMLURL,
 		Stars:         fetched.Stars,
 		Language:      fetched.Language,
+		Topics:        fetched.Topics,
 		Archived:      fetched.Archived,
 		IsPrivate:     fetched.IsPrivate,
 		Latest:        latest,

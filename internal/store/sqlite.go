@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 
 	_ "modernc.org/sqlite"
 )
@@ -63,6 +64,7 @@ func (s *Store) migrate() error {
 			html_url TEXT NOT NULL DEFAULT '',
 			stars INTEGER NOT NULL DEFAULT 0,
 			language TEXT NOT NULL DEFAULT '',
+			topics TEXT NOT NULL DEFAULT '',
 			archived INTEGER NOT NULL DEFAULT 0,
 			is_private INTEGER NOT NULL DEFAULT 0,
 			group_id TEXT NOT NULL REFERENCES groups(id) ON UPDATE CASCADE,
@@ -134,23 +136,24 @@ func (s *Store) migrate() error {
 		`CREATE VIRTUAL TABLE IF NOT EXISTS tracked_repos_fts USING fts5(
 			full_name,
 			description,
+			topics,
 			note,
 			content='tracked_repos',
 			content_rowid='id'
 		);`,
 		`CREATE TRIGGER IF NOT EXISTS tracked_repos_ai AFTER INSERT ON tracked_repos BEGIN
-			INSERT INTO tracked_repos_fts(rowid, full_name, description, note)
-			VALUES (new.id, new.full_name, new.description, new.note);
+			INSERT INTO tracked_repos_fts(rowid, full_name, description, topics, note)
+			VALUES (new.id, new.full_name, new.description, new.topics, new.note);
 		END;`,
 		`CREATE TRIGGER IF NOT EXISTS tracked_repos_ad AFTER DELETE ON tracked_repos BEGIN
-			INSERT INTO tracked_repos_fts(tracked_repos_fts, rowid, full_name, description, note)
-			VALUES ('delete', old.id, old.full_name, old.description, old.note);
+			INSERT INTO tracked_repos_fts(tracked_repos_fts, rowid, full_name, description, topics, note)
+			VALUES ('delete', old.id, old.full_name, old.description, old.topics, old.note);
 		END;`,
-		`CREATE TRIGGER IF NOT EXISTS tracked_repos_au AFTER UPDATE OF full_name, description, note ON tracked_repos BEGIN
-			INSERT INTO tracked_repos_fts(tracked_repos_fts, rowid, full_name, description, note)
-			VALUES ('delete', old.id, old.full_name, old.description, old.note);
-			INSERT INTO tracked_repos_fts(rowid, full_name, description, note)
-			VALUES (new.id, new.full_name, new.description, new.note);
+		`CREATE TRIGGER IF NOT EXISTS tracked_repos_au AFTER UPDATE OF full_name, description, topics, note ON tracked_repos BEGIN
+			INSERT INTO tracked_repos_fts(tracked_repos_fts, rowid, full_name, description, topics, note)
+			VALUES ('delete', old.id, old.full_name, old.description, old.topics, old.note);
+			INSERT INTO tracked_repos_fts(rowid, full_name, description, topics, note)
+			VALUES (new.id, new.full_name, new.description, new.topics, new.note);
 		END;`,
 		`INSERT OR IGNORE INTO groups (id, name, sort_order, color, description)
 			VALUES ('stars', 'GitHub Stars', 99, '#6b7280', 'Synced from GitHub Stars');`,
@@ -163,5 +166,84 @@ func (s *Store) migrate() error {
 			return fmt.Errorf("ddl failed: %w\nsql: %s", err, stmt)
 		}
 	}
+	if err := s.ensureTopicsAndFTS5(); err != nil {
+		return err
+	}
 	return nil
+}
+
+func (s *Store) ensureTopicsAndFTS5() error {
+	hasTopics, err := s.columnExists("tracked_repos", "topics")
+	if err != nil {
+		return err
+	}
+	if !hasTopics {
+		if _, err := s.db.Exec(`ALTER TABLE tracked_repos ADD COLUMN topics TEXT NOT NULL DEFAULT '';`); err != nil {
+			return fmt.Errorf("add tracked_repos.topics: %w", err)
+		}
+	}
+
+	var ftsSQL string
+	err = s.db.QueryRow(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'tracked_repos_fts'`).Scan(&ftsSQL)
+	if err != nil && err != sql.ErrNoRows {
+		return err
+	}
+	if !strings.Contains(strings.ToLower(ftsSQL), "topics") {
+		upgrade := []string{
+			`DROP TRIGGER IF EXISTS tracked_repos_ai;`,
+			`DROP TRIGGER IF EXISTS tracked_repos_ad;`,
+			`DROP TRIGGER IF EXISTS tracked_repos_au;`,
+			`DROP TABLE IF EXISTS tracked_repos_fts;`,
+			`CREATE VIRTUAL TABLE tracked_repos_fts USING fts5(
+				full_name,
+				description,
+				topics,
+				note,
+				content='tracked_repos',
+				content_rowid='id'
+			);`,
+			`CREATE TRIGGER tracked_repos_ai AFTER INSERT ON tracked_repos BEGIN
+				INSERT INTO tracked_repos_fts(rowid, full_name, description, topics, note)
+				VALUES (new.id, new.full_name, new.description, new.topics, new.note);
+			END;`,
+			`CREATE TRIGGER tracked_repos_ad AFTER DELETE ON tracked_repos BEGIN
+				INSERT INTO tracked_repos_fts(tracked_repos_fts, rowid, full_name, description, topics, note)
+				VALUES ('delete', old.id, old.full_name, old.description, old.topics, old.note);
+			END;`,
+			`CREATE TRIGGER tracked_repos_au AFTER UPDATE OF full_name, description, topics, note ON tracked_repos BEGIN
+				INSERT INTO tracked_repos_fts(tracked_repos_fts, rowid, full_name, description, topics, note)
+				VALUES ('delete', old.id, old.full_name, old.description, old.topics, old.note);
+				INSERT INTO tracked_repos_fts(rowid, full_name, description, topics, note)
+				VALUES (new.id, new.full_name, new.description, new.topics, new.note);
+			END;`,
+			`INSERT INTO tracked_repos_fts(tracked_repos_fts) VALUES ('rebuild');`,
+		}
+		for _, stmt := range upgrade {
+			if _, err := s.db.Exec(stmt); err != nil {
+				return fmt.Errorf("upgrade fts5: %w\nsql: %s", err, stmt)
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Store) columnExists(table, col string) (bool, error) {
+	rows, err := s.db.Query(fmt.Sprintf(`PRAGMA table_info(%s)`, table))
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			return false, err
+		}
+		if strings.EqualFold(name, col) {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }

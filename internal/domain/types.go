@@ -80,6 +80,7 @@ type TrackedRepo struct {
 	HTMLURL             string                 `json:"html_url"`
 	Stars               int                    `json:"stars"`
 	Language            string                 `json:"language,omitempty"`
+	Topics              []string               `json:"topics,omitempty"`
 	Archived            bool                   `json:"archived"`
 	IsPrivate           bool                   `json:"is_private"`
 	GroupID             string                 `json:"group"`
@@ -200,6 +201,7 @@ type FetchedRepo struct {
 	HTMLURL       string
 	Stars         int
 	Language      string
+	Topics        []string
 	Archived      bool
 	IsPrivate     bool
 	Releases      []FetchedRelease
