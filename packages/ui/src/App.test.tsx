@@ -795,3 +795,62 @@ describe("Compact Row Index & Active Selection Highlight (Ticket 01)", () => {
     expect(screen.getByTestId("repo-row-index-8")).toHaveTextContent("4");
   });
 });
+
+describe("In-Place Detail Drawer Save & Scroll Preservation (Ticket 02)", () => {
+  it("updates repo, KPIs, and Group counts in place without fetchFeed reload, stale dim, or queued banner, shows Saved, and restores focus without scrolling", async () => {
+    const user = userEvent.setup();
+    const { adapter } = createTestAdapter();
+    const fetchFeedSpy = vi.spyOn(adapter, "fetchFeed");
+    const patchSpy = vi.spyOn(adapter, "patchRepo");
+
+    render(<App adapter={adapter} now={FIXTURE_NOW} />);
+    await screen.findByTestId("repo-card-9");
+    expect(fetchFeedSpy).toHaveBeenCalledTimes(1);
+
+    // Switch to Compact mode and hover over the list before opening drawer (simulates real mouse triage)
+    await user.click(screen.getByRole("button", { name: "Compact" }));
+    const row9 = await screen.findByTestId("repo-row-9");
+    fireEvent.mouseEnter(row9.closest(".card-surface")!);
+
+    const triggerBtn = within(row9).getByRole("button", { name: "owner/fresh-star" });
+    const focusSpy = vi.spyOn(triggerBtn, "focus");
+    await user.click(triggerBtn);
+
+    const drawer = await screen.findByRole("dialog", { name: "owner/fresh-star details" });
+
+    // Upgrade owner/fresh-star (id=9) from Group stars (P3 Unread) -> Group dev, P1
+    await user.selectOptions(within(drawer).getByLabelText("Group"), "dev");
+    await user.selectOptions(within(drawer).getByLabelText("Priority"), "1");
+    await user.type(within(drawer).getByLabelText("Note"), "Keep at top");
+
+    // Verify failure does not show Saved and preserves edited inputs
+    patchSpy.mockRejectedValueOnce(new Error("Validation error"));
+    await user.click(within(drawer).getByRole("button", { name: "Save changes" }));
+    expect(await within(drawer).findByRole("alert")).toHaveTextContent("Validation error");
+    expect(within(drawer).queryByRole("button", { name: "Saved" })).not.toBeInTheDocument();
+    expect(within(drawer).getByLabelText("Note")).toHaveValue("Keep at top");
+
+    // Succeed save -> updates in place without calling fetchFeed again or showing queued banner or stale dim
+    await user.click(within(drawer).getByRole("button", { name: "Save changes" }));
+    expect(await within(drawer).findByRole("button", { name: "Saved" })).toBeInTheDocument();
+    expect(fetchFeedSpy).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("New feed snapshot available")).not.toBeInTheDocument();
+
+    // Drawer remains open and upgrades origin + updates KPI (P1 Unread 2->3) & Group counts (dev 1->2, stars 1->0)
+    expect(screen.getByRole("dialog", { name: "owner/fresh-star details" })).toBeInTheDocument();
+    expect(within(drawer).getByText("custom+starred")).toBeInTheDocument();
+    const kpiSection = screen.getByRole("region", { name: "Key metrics" });
+    expect(within(kpiSection).getByRole("button", { name: /P1 Unread/i })).toHaveTextContent("3");
+    const sidebar = screen.getByRole("complementary", { name: "Feed navigation" });
+    expect(within(sidebar).getByRole("button", { name: /Dev & CLI/i })).toHaveTextContent("2");
+    expect(within(sidebar).getByRole("button", { name: /GitHub Stars/i })).toHaveTextContent("0");
+
+    // Editing any field clears transient Saved state back to Save changes
+    await user.type(within(drawer).getByLabelText("Note"), "!");
+    expect(within(drawer).getByRole("button", { name: "Save changes" })).toBeInTheDocument();
+
+    // Closing drawer restores focus with preventScroll: true
+    await user.click(within(drawer).getByRole("button", { name: "Close drawer" }));
+    await waitFor(() => expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true }));
+  });
+});

@@ -128,4 +128,52 @@ describe("Ticket 09: Manifest V3 Extension Adapter & Background Cache", () => {
     expect(mem.syncData).not.toHaveProperty("repos");
     expect(mem.syncData).not.toHaveProperty("seen_map");
   });
+
+  it("updates cached_feed and derived counts in place on patchRepo, excludeRepo, and deleteRepo", async () => {
+    const mem = createMemoryStorage();
+    mem.localData.cached_feed = JSON.parse(JSON.stringify(KNOWN_TOTALS_FEED));
+    mem.syncData.serverUrl = "https://tracker.local";
+
+    const patchedRepo = {
+      ...KNOWN_TOTALS_FEED.repos.find((r) => r.id === 9)!,
+      group: "dev",
+      priority: 1 as const,
+      origin: "custom+starred" as const,
+      note: "Updated via drawer",
+    };
+
+    const fetchFn = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/api/repos/9")) {
+        return new Response(JSON.stringify(patchedRepo), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ status: "ok" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    const adapter = createExtensionAdapter({ storage: mem.storage, fetchFn });
+
+    await adapter.patchRepo(9, { group: "dev", priority: 1, note: "Updated via drawer" });
+    let snap = await adapter.readCachedFeed!();
+    expect(snap.feed?.repos.find((r) => r.id === 9)?.note).toBe("Updated via drawer");
+    expect(snap.feed?.stats.p1_unread).toBe(3);
+    expect(snap.feed?.groups.find((g) => g.id === "dev")?.unread_count).toBe(2);
+    expect(snap.feed?.groups.find((g) => g.id === "stars")?.unread_count).toBe(0);
+
+    await adapter.excludeRepo(9, "No longer needed");
+    snap = await adapter.readCachedFeed!();
+    expect(snap.feed?.repos.find((r) => r.id === 9)).toBeUndefined();
+    expect(snap.feed?.stats.visible_repos).toBe(8);
+    expect(snap.feed?.stats.p1_unread).toBe(2);
+
+    await adapter.deleteRepo(8);
+    snap = await adapter.readCachedFeed!();
+    expect(snap.feed?.repos.find((r) => r.id === 8)).toBeUndefined();
+    expect(snap.feed?.stats.visible_repos).toBe(7);
+  });
 });

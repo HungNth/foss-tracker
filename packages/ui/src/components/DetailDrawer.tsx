@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Ban, Check, Clock, ExternalLink, RefreshCw, Trash2, X } from "lucide-react";
 import { renderSafeMarkdown } from "../markdown";
 import type { Group, Priority, RuntimeAdapter, TrackMode, TrackedRepo, Update } from "../types";
@@ -11,10 +11,11 @@ interface DetailDrawerProps {
   adapter: RuntimeAdapter;
   now?: Date;
   onClose: () => void;
-  onUpdated: () => Promise<void>;
+  onRepoUpdated: (updated: TrackedRepo) => void;
+  onRepoRemoved: (repoId: number) => void;
 }
 
-export function DetailDrawer({ repo, groups, adapter, now, onClose, onUpdated }: DetailDrawerProps) {
+export function DetailDrawer({ repo, groups, adapter, now, onClose, onRepoUpdated, onRepoRemoved }: DetailDrawerProps) {
   const [updates, setUpdates] = useState<Update[]>([]);
   const [loadingUpdates, setLoadingUpdates] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -27,6 +28,28 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onUpdated }:
   const [updateCmd, setUpdateCmd] = useState(repo.update_cmd ?? "");
   const [note, setNote] = useState(repo.note ?? "");
   const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearSaved = useCallback(() => {
+    if (savedTimerRef.current) {
+      clearTimeout(savedTimerRef.current);
+      savedTimerRef.current = null;
+    }
+    setSaved(false);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (savedTimerRef.current) {
+        clearTimeout(savedTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    clearSaved();
+  }, [clearSaved, repo.id]);
 
   useEffect(() => {
     setGroupId(repo.group);
@@ -66,8 +89,10 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onUpdated }:
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
+    setErrorMsg(null);
+    clearSaved();
     try {
-      await adapter.patchRepo(repo.id, {
+      const updated = await adapter.patchRepo(repo.id, {
         group: groupId,
         priority,
         track_mode: trackMode,
@@ -76,7 +101,12 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onUpdated }:
         update_cmd: updateCmd,
         note,
       });
-      await onUpdated();
+      onRepoUpdated(updated);
+      setSaved(true);
+      savedTimerRef.current = setTimeout(() => {
+        savedTimerRef.current = null;
+        setSaved(false);
+      }, 1500);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Save failed");
     } finally {
@@ -86,10 +116,12 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onUpdated }:
 
   const handleSwitchToCommit = async () => {
     setBusy(true);
+    setErrorMsg(null);
+    clearSaved();
     try {
       await adapter.patchRepo(repo.id, { track_mode: "commit" });
-      await adapter.refreshRepo(repo.id);
-      await onUpdated();
+      const refreshed = await adapter.refreshRepo(repo.id);
+      onRepoUpdated(refreshed);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to switch mode");
     } finally {
@@ -99,13 +131,27 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onUpdated }:
 
   const handleRefresh = async () => {
     setBusy(true);
+    setErrorMsg(null);
     try {
-      await adapter.refreshRepo(repo.id);
+      const refreshed = await adapter.refreshRepo(repo.id);
       const nextUpdates = await adapter.fetchUpdates(repo.id);
       setUpdates(nextUpdates);
-      await onUpdated();
+      onRepoUpdated(refreshed);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Refresh failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleMarkSeenInDrawer = async () => {
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const updated = await adapter.markSeen(repo.id);
+      onRepoUpdated(updated);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to mark seen");
     } finally {
       setBusy(false);
     }
@@ -115,7 +161,7 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onUpdated }:
     setBusy(true);
     try {
       await adapter.excludeRepo(repo.id, "Muted from detail drawer");
-      await onUpdated();
+      onRepoRemoved(repo.id);
       onClose();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Exclude failed");
@@ -128,7 +174,7 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onUpdated }:
     setBusy(true);
     try {
       await adapter.deleteRepo(repo.id);
-      await onUpdated();
+      onRepoRemoved(repo.id);
       onClose();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Delete failed");
@@ -203,10 +249,7 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onUpdated }:
               <button
                 type="button"
                 disabled={busy}
-                onClick={async () => {
-                  await adapter.markSeen(repo.id);
-                  await onUpdated();
-                }}
+                onClick={() => void handleMarkSeenInDrawer()}
                 className="inline-flex items-center gap-1 rounded-lg border border-line bg-page px-2.5 py-1.5 text-[12px] font-medium text-ink hover:bg-soft"
               >
                 <Check size={13} />
@@ -251,7 +294,10 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onUpdated }:
                 <span>Group</span>
                 <select
                   value={groupId}
-                  onChange={(e) => setGroupId(e.target.value)}
+                  onChange={(e) => {
+                    clearSaved();
+                    setGroupId(e.target.value);
+                  }}
                   className="h-8 rounded-lg border border-line bg-card px-2 text-[13px] text-ink"
                 >
                   {groups.map((g) => (
@@ -266,7 +312,10 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onUpdated }:
                 <span>Priority</span>
                 <select
                   value={priority}
-                  onChange={(e) => setPriority(Number(e.target.value) as Priority)}
+                  onChange={(e) => {
+                    clearSaved();
+                    setPriority(Number(e.target.value) as Priority);
+                  }}
                   className="h-8 rounded-lg border border-line bg-card px-2 text-[13px] text-ink"
                 >
                   <option value={1}>P1 — High</option>
@@ -279,7 +328,10 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onUpdated }:
                 <span>Track Mode</span>
                 <select
                   value={trackMode}
-                  onChange={(e) => setTrackMode(e.target.value as TrackMode)}
+                  onChange={(e) => {
+                    clearSaved();
+                    setTrackMode(e.target.value as TrackMode);
+                  }}
                   className="h-8 rounded-lg border border-line bg-card px-2 text-[13px] text-ink"
                 >
                   <option value="auto">auto (Release → Tag → Commit)</option>
@@ -294,7 +346,10 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onUpdated }:
                 <input
                   type="text"
                   value={branchOverride}
-                  onChange={(e) => setBranchOverride(e.target.value)}
+                  onChange={(e) => {
+                    clearSaved();
+                    setBranchOverride(e.target.value);
+                  }}
                   placeholder="default"
                   className="h-8 rounded-lg border border-line bg-card px-2 text-[13px] text-ink"
                 />
@@ -305,7 +360,10 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onUpdated }:
               <input
                 type="checkbox"
                 checked={includePre}
-                onChange={(e) => setIncludePre(e.target.checked)}
+                onChange={(e) => {
+                  clearSaved();
+                  setIncludePre(e.target.checked);
+                }}
               />
               <span>Include pre-releases</span>
             </label>
@@ -315,7 +373,10 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onUpdated }:
               <input
                 type="text"
                 value={updateCmd}
-                onChange={(e) => setUpdateCmd(e.target.value)}
+                onChange={(e) => {
+                  clearSaved();
+                  setUpdateCmd(e.target.value);
+                }}
                 placeholder="winget upgrade ... / mise up ..."
                 className="h-8 rounded-lg border border-line bg-card px-2 font-mono text-[12px] text-ink"
               />
@@ -326,7 +387,10 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onUpdated }:
               <textarea
                 rows={2}
                 value={note}
-                onChange={(e) => setNote(e.target.value)}
+                onChange={(e) => {
+                  clearSaved();
+                  setNote(e.target.value);
+                }}
                 placeholder="Personal notes..."
                 className="rounded-lg border border-line bg-card px-2 py-1.5 text-[13px] text-ink"
               />
@@ -336,9 +400,12 @@ export function DetailDrawer({ repo, groups, adapter, now, onClose, onUpdated }:
               <button
                 type="submit"
                 disabled={busy}
-                className="rounded-lg bg-accent px-3 py-1.5 text-[12px] font-medium text-on-accent hover:opacity-90 disabled:opacity-50"
+                className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-[12px] font-medium transition-colors disabled:opacity-50 ${
+                  saved ? "bg-up text-on-accent" : "bg-accent text-on-accent hover:opacity-90"
+                }`}
               >
-                Save changes
+                {saved && <Check size={13} strokeWidth={2} />}
+                <span>{saved ? "Saved" : "Save changes"}</span>
               </button>
             </div>
           </form>
