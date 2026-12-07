@@ -11,12 +11,11 @@ import {
 import {
   DOCKER_QUICKSTART_SNIPPET,
   EXTENSION_BUILD_SNIPPET,
-  MCP_CLI_SNIPPET,
-  MCP_JSON_SNIPPET,
   MCP_TOOLS,
   REPO_URL,
 } from "../data/siteContent";
 import { CodeSnippetBlock } from "./CodeSnippetBlock";
+import { McpClientTabs } from "./McpClientTabs";
 import { McpToolsTable } from "./McpToolsTable";
 
 interface DocsViewProps {
@@ -144,8 +143,7 @@ export function DocsView({ sectionId, onSelectSection, onBackToOverview }: DocsV
 
           {activeId === "mcp" && (
             <div className="space-y-6">
-              <CodeSnippetBlock label="Antigravity / Cursor / Claude Desktop (mcpServers JSON)" code={MCP_JSON_SNIPPET} />
-              <CodeSnippetBlock label="Claude Code CLI" code={MCP_CLI_SNIPPET} />
+              <McpClientTabs />
               <McpToolsTable heading={`Embedded MCP Server Tools (${MCP_TOOLS.length})`} />
             </div>
           )}

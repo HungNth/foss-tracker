@@ -126,7 +126,56 @@ test.describe("Seam 1: Canonical 12-Shot HiDPI Asset Verification", () => {
     const foundImages = verifyTwoColTable(galleryTableMatch![1], 6, SCREENSHOTS_DIR);
     expect(foundImages).toEqual(EXPECTED_SCREENSHOTS.map((s) => s.file));
   });
+
+  test("main README wraps all 4 MCP client setups inside one collapsible <details> toggle", () => {
+    const mainMd = fs.readFileSync(path.join(REPO_ROOT, "README.md"), "utf8");
+    const mcpSectionMatch = mainMd.match(/## AI Agent Integration \(MCP Server\)([\s\S]*?)(?=\n## )/);
+    expect(mcpSectionMatch, "Missing AI Agent Integration (MCP Server) section").not.toBeNull();
+    const mcpSection = mcpSectionMatch![1];
+
+    const detailsMatches = mcpSection.match(/<details>[\s\S]*?<\/details>/g) ?? [];
+    expect(detailsMatches, "MCP Client Setup must have exactly 1 <details> toggle").toHaveLength(1);
+    const detailsBlock = detailsMatches[0];
+    expect(detailsBlock).toContain("<summary>");
+    expect(detailsBlock).not.toMatch(/<details\s+open/);
+
+    const detailsStart = mcpSection.indexOf("<details>");
+    const detailsEnd = mcpSection.indexOf("</details>");
+    const toolsIdx = mcpSection.indexOf("### Available MCP Tools");
+    expect(mcpSection.slice(0, detailsStart)).toContain("Settings → MCP Server (AI Agents)");
+    expect(toolsIdx).toBeGreaterThan(detailsEnd);
+
+    expect(detailsBlock).toContain('"mcpServers"');
+    expect(detailsBlock).toContain("Bearer <YOUR_AUTH_TOKEN>");
+    expect(detailsBlock).toContain("claude mcp add --transport http foss-tracker http://localhost:8080/mcp");
+    expect(detailsBlock).toContain("codex mcp add foss-tracker --url http://localhost:8080/mcp");
+    expect(detailsBlock).toContain("--bearer-token-env-var FOSS_TRACKER_AUTH_TOKEN");
+    expect(detailsBlock).toContain("agy mcp add foss-tracker http://localhost:8080/mcp");
+    expect(detailsBlock).toContain('agy mcp add --header "Authorization: Bearer <YOUR_AUTH_TOKEN>" foss-tracker http://localhost:8080/mcp');
+  });
 });
+
+async function verifyMcpClientTabs(scope: import("@playwright/test").Locator) {
+  const tablist = scope.getByRole("tablist", { name: "MCP client setup format" });
+  const tabs = tablist.getByRole("tab");
+  await expect(tabs).toHaveCount(4);
+
+  const expected = [
+    ["JSON Config", '"mcpServers"'],
+    ["Claude Code CLI", "claude mcp add --transport http foss-tracker http://localhost:8080/mcp"],
+    ["Codex CLI", "--bearer-token-env-var FOSS_TRACKER_AUTH_TOKEN"],
+    ["AGY CLI", 'agy mcp add --header "Authorization: Bearer <YOUR_AUTH_TOKEN>" foss-tracker http://localhost:8080/mcp'],
+  ] as const;
+
+  for (const [label, snippet] of expected) {
+    const tab = tablist.getByRole("tab", { name: label, exact: true });
+    await tab.click();
+    await expect(tab).toHaveAttribute("aria-selected", "true");
+    await expect(scope).toContainText(snippet);
+    await scope.getByRole("button", { name: /^Copy / }).click();
+    await expect(scope.getByText("Copied").first()).toBeVisible();
+  }
+}
 
 test.describe("Seam 2: Showcase Website Build & Browser E2E under /foss-tracker/", () => {
   let siteUrl = "";
@@ -210,10 +259,9 @@ test.describe("Seam 2: Showcase Website Build & Browser E2E under /foss-tracker/
     await page.keyboard.press("Escape");
     await expect(lightbox).toBeHidden();
 
-    // MCP copy snippet & 8 tools listed
+    // MCP 4-tab client setup (JSON, Claude Code CLI, Codex CLI, AGY CLI) & 8 tools listed
     const mcpSection = page.locator("#mcp");
-    await mcpSection.getByRole("button", { name: /Copy/i }).first().click();
-    await expect(mcpSection.getByText("Copied").first()).toBeVisible();
+    await verifyMcpClientTabs(mcpSection);
     for (const tool of [
       "list_groups",
       "search_repos",
@@ -230,11 +278,16 @@ test.describe("Seam 2: Showcase Website Build & Browser E2E under /foss-tracker/
     expect(errors).toEqual([]);
     await context.close();
 
-    // Mobile 375x812 responsive check: menu button + zero horizontal overflow
-    const mobileCtx = await browser.newContext({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 2 });
+    // Mobile 375x812 responsive check: menu button, all 4 MCP tabs, and zero horizontal overflow
+    const mobileCtx = await browser.newContext({
+      viewport: { width: 375, height: 812 },
+      deviceScaleFactor: 2,
+      permissions: ["clipboard-read", "clipboard-write"],
+    });
     const mobilePage = await mobileCtx.newPage();
     await mobilePage.goto(siteUrl);
     await expect(mobilePage.getByRole("heading", { level: 1 })).toBeVisible();
+    await verifyMcpClientTabs(mobilePage.locator("#mcp"));
     const overflow = await mobilePage.evaluate(() => ({
       scrollWidth: document.documentElement.scrollWidth,
       innerWidth: window.innerWidth,
@@ -250,7 +303,11 @@ test.describe("Seam 2: Showcase Website Build & Browser E2E under /foss-tracker/
   test("integrated Docs view handles all 6 sections, survives reload on #docs/mcp under /foss-tracker/, holds 375px mobile, and has valid Pages workflow", async ({
     browser,
   }) => {
-    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+    const context = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      deviceScaleFactor: 2,
+      permissions: ["clipboard-read", "clipboard-write"],
+    });
     const page = await context.newPage();
 
     // Favicon served cleanly under /foss-tracker/
@@ -288,19 +345,29 @@ test.describe("Seam 2: Showcase Website Build & Browser E2E under /foss-tracker/
     await page.goto(`${siteUrl}#docs/mcp`);
     await page.reload();
     await expect(page.getByRole("heading", { name: "Embedded MCP Server (/mcp)" })).toBeVisible();
+    await verifyMcpClientTabs(main);
 
     await context.close();
 
-    // Mobile 375x812 check inside Docs view
-    const mobileCtx = await browser.newContext({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 2 });
+    // Mobile 375x812 check inside Docs view (env & all 4 mcp tabs)
+    const mobileCtx = await browser.newContext({
+      viewport: { width: 375, height: 812 },
+      deviceScaleFactor: 2,
+      permissions: ["clipboard-read", "clipboard-write"],
+    });
     const mobilePage = await mobileCtx.newPage();
-    await mobilePage.goto(`${siteUrl}#docs/env`);
-    await expect(mobilePage.getByRole("heading", { name: "Environment Variables" })).toBeVisible();
-    const overflow = await mobilePage.evaluate(() => ({
-      scrollWidth: document.documentElement.scrollWidth,
-      innerWidth: window.innerWidth,
-    }));
-    expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.innerWidth);
+    for (const mobileDocsRoute of ["#docs/env", "#docs/mcp"]) {
+      await mobilePage.goto(`${siteUrl}${mobileDocsRoute}`);
+      await expect(mobilePage.getByRole("heading", { level: 1 })).toBeVisible();
+      if (mobileDocsRoute === "#docs/mcp") {
+        await verifyMcpClientTabs(mobilePage.getByRole("main"));
+      }
+      const overflow = await mobilePage.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+      }));
+      expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.innerWidth);
+    }
     await mobileCtx.close();
 
     // Verify GitHub Actions Pages workflow file exists and configures deploy-pages
