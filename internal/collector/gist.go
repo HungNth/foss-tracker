@@ -301,63 +301,34 @@ func (c *Client) doREST(ctx context.Context, path string, out any) (int, error) 
 	return remaining, lastErr
 }
 
-// FetchStarredGists paginates viewer.starredGists from the GitHub GraphQL API.
+// FetchStarredGists lists the viewer's starred gists over REST; GraphQL has no starred-gist connection.
 func (c *Client) FetchStarredGists(ctx context.Context) ([]store.StarredRepoInput, error) {
-	const query = `query StarredGists($cursor: String) {
-		viewer {
-			starredGists(first: 100, after: $cursor) {
-				pageInfo { hasNextPage endCursor }
-				nodes {
-					name
-					isPublic
-					owner { login }
-				}
-			}
-		}
-	}`
-
+	const perPage = 100
 	var out []store.StarredRepoInput
-	var cursor *string
-	for {
-		vars := map[string]any{}
-		if cursor != nil {
-			vars["cursor"] = *cursor
+	for page := 1; ; page++ {
+		var gists []struct {
+			ID     string `json:"id"`
+			Public bool   `json:"public"`
+			Owner  struct {
+				Login string `json:"login"`
+			} `json:"owner"`
 		}
-		resp, err := c.doGraphQLWithRetry(ctx, query, vars)
-		if err != nil {
-			return nil, err
+		path := fmt.Sprintf("/gists/starred?per_page=%d&page=%d", perPage, page)
+		if _, err := c.doREST(ctx, path, &gists); err != nil {
+			return nil, fmt.Errorf("list starred gists: %w", err)
 		}
-		rawViewer, ok := resp.Data["viewer"]
-		if !ok || len(bytes.TrimSpace(rawViewer)) == 0 {
-			return nil, fmt.Errorf("missing viewer in starredGists response")
-		}
-		var viewer struct {
-			StarredGists struct {
-				PageInfo struct {
-					HasNextPage bool   `json:"hasNextPage"`
-					EndCursor   string `json:"endCursor"`
-				} `json:"pageInfo"`
-				Nodes []gqlGistNode `json:"nodes"`
-			} `json:"starredGists"`
-		}
-		if err := json.Unmarshal(rawViewer, &viewer); err != nil {
-			return nil, fmt.Errorf("decode starredGists: %w", err)
-		}
-		for _, n := range viewer.StarredGists.Nodes {
-			if n.Name == "" || n.Owner.Login == "" {
+		for _, g := range gists {
+			if g.ID == "" || g.Owner.Login == "" {
 				continue
 			}
 			out = append(out, store.StarredRepoInput{
 				Kind:      domain.ItemGist,
-				FullName:  n.fullName(),
-				IsPrivate: !n.IsPublic,
+				FullName:  g.Owner.Login + "/" + g.ID,
+				IsPrivate: !g.Public,
 			})
 		}
-		page := viewer.StarredGists.PageInfo
-		if !page.HasNextPage || page.EndCursor == "" {
+		if len(gists) < perPage {
 			return out, nil
 		}
-		next := page.EndCursor
-		cursor = &next
 	}
 }
