@@ -117,7 +117,10 @@ FOSS Tracker embeds a Streamable HTTP [Model Context Protocol](https://modelcont
 
 ### Client Setup
 
-Open **Settings → MCP Server (AI Agents)** in the Web UI or Browser Extension to copy your resolved `/mcp` URL and ready-made JSON config, or configure your client directly:
+Open **Settings → MCP Server (AI Agents)** in the Web UI or Browser Extension to copy your resolved `/mcp` URL and ready-made JSON config, or expand the client setup guides below:
+
+<details>
+<summary><strong>Client Setup Instructions (JSON Config, Claude Code CLI, Codex CLI, AGY CLI)</strong></summary>
 
 **Antigravity / Claude Desktop / Cursor (`mcpServers` JSON):**
 
@@ -153,6 +156,25 @@ claude mcp add --transport http foss-tracker http://localhost:8080/mcp
 # Or with AUTH_TOKEN:
 # claude mcp add --transport http foss-tracker http://localhost:8080/mcp --header "Authorization: Bearer <YOUR_AUTH_TOKEN>"
 ```
+
+**Codex CLI (`codex`):**
+
+```bash
+codex mcp add foss-tracker --url http://localhost:8080/mcp
+# Or with AUTH_TOKEN (uses an environment variable rather than writing the secret inline):
+# export FOSS_TRACKER_AUTH_TOKEN="<YOUR_AUTH_TOKEN>"
+# codex mcp add foss-tracker --url http://localhost:8080/mcp --bearer-token-env-var FOSS_TRACKER_AUTH_TOKEN
+```
+
+**AGY CLI (`agy`):**
+
+```bash
+agy mcp add foss-tracker http://localhost:8080/mcp
+# Or with AUTH_TOKEN (place flags strictly before the server name):
+# agy mcp add --header "Authorization: Bearer <YOUR_AUTH_TOKEN>" foss-tracker http://localhost:8080/mcp
+```
+
+</details>
 
 ### Available MCP Tools
 

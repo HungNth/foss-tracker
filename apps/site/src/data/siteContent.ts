@@ -58,7 +58,22 @@ export const FEATURE_ITEMS = [
   },
 ] as const;
 
-export const MCP_JSON_SNIPPET = `{
+export type McpClientId = "json" | "claude" | "codex" | "agy";
+
+export interface McpClientTab {
+  id: McpClientId;
+  tabLabel: string;
+  snippetLabel: string;
+  code: string;
+  authNote: string;
+}
+
+export const MCP_CLIENT_TABS: McpClientTab[] = [
+  {
+    id: "json",
+    tabLabel: "JSON Config",
+    snippetLabel: "mcpServers JSON (Antigravity / Claude Desktop / Cursor)",
+    code: `{
   "mcpServers": {
     "foss-tracker": {
       "url": "http://localhost:8080/mcp",
@@ -67,10 +82,38 @@ export const MCP_JSON_SNIPPET = `{
       }
     }
   }
-}`;
-
-export const MCP_CLI_SNIPPET = `claude mcp add --transport http foss-tracker http://localhost:8080/mcp \\
-  --header "Authorization: Bearer <YOUR_AUTH_TOKEN>"`;
+}`,
+    authNote: "Protected by AUTH_TOKEN when enabled; omit the headers object on trusted LAN deployments.",
+  },
+  {
+    id: "claude",
+    tabLabel: "Claude Code CLI",
+    snippetLabel: "Claude Code CLI",
+    code: `claude mcp add --transport http foss-tracker http://localhost:8080/mcp
+# Or with AUTH_TOKEN:
+# claude mcp add --transport http foss-tracker http://localhost:8080/mcp --header "Authorization: Bearer <YOUR_AUTH_TOKEN>"`,
+    authNote: "Uses --transport http against the embedded Streamable HTTP /mcp endpoint.",
+  },
+  {
+    id: "codex",
+    tabLabel: "Codex CLI",
+    snippetLabel: "OpenAI Codex CLI",
+    code: `codex mcp add foss-tracker --url http://localhost:8080/mcp
+# Or with AUTH_TOKEN (uses an environment variable instead of inline secrets):
+# export FOSS_TRACKER_AUTH_TOKEN="<YOUR_AUTH_TOKEN>"
+# codex mcp add foss-tracker --url http://localhost:8080/mcp --bearer-token-env-var FOSS_TRACKER_AUTH_TOKEN`,
+    authNote: "Pass --bearer-token-env-var with your exported shell variable name when AUTH_TOKEN is enabled.",
+  },
+  {
+    id: "agy",
+    tabLabel: "AGY CLI",
+    snippetLabel: "Antigravity CLI (agy)",
+    code: `agy mcp add foss-tracker http://localhost:8080/mcp
+# Or with AUTH_TOKEN (place flags strictly before the server name):
+# agy mcp add --header "Authorization: Bearer <YOUR_AUTH_TOKEN>" foss-tracker http://localhost:8080/mcp`,
+    authNote: "AGY CLI requires flags such as --header to precede the server name (foss-tracker).",
+  },
+];
 
 export const MCP_TOOLS = [
   { name: "list_groups", purpose: "List ordered Groups with total_count and unread_count." },
