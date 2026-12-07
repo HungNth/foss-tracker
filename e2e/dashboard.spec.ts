@@ -1105,13 +1105,14 @@ repos:
     await customDrawer.getByRole("button", { name: "Close drawer" }).click();
     await expect(customDrawer).toBeHidden();
 
-    // 2. Exclude starred repo (owner/fresh-star, id=9) -> removed from feed & Sidebar Excluded count increments to 1
-    await page.getByTestId("repo-card-9").getByRole("button", { name: "Details" }).click();
+    // 2. Exclude starred repo (owner/fresh-star) -> removed from feed & Sidebar Excluded count increments to 1
+    const freshStarCard = page.locator('[data-testid^="repo-card-"]').filter({ hasText: "owner/fresh-star" });
+    await freshStarCard.getByRole("button", { name: "Details" }).click();
     const starDrawer = page.getByRole("dialog", { name: "owner/fresh-star details" });
     await expect(starDrawer).toBeVisible();
     await starDrawer.getByRole("button", { name: "Exclude" }).click();
     await expect(starDrawer).toBeHidden();
-    await expect(page.getByTestId("repo-card-9")).toHaveCount(0);
+    await expect(freshStarCard).toHaveCount(0);
     await expect(sidebar.getByRole("button", { name: /Excluded/i })).toContainText("1");
 
     // 3. Switch to Excluded view, verify row & reason, filter search, and clear search
@@ -1268,6 +1269,159 @@ repos:
       innerWidth: window.innerWidth,
     }));
     expect(addOverflow.scrollWidth).toBe(addOverflow.innerWidth);
+
+    await context.close();
+  });
+
+  test("6. Server-side pagination: 300 default, 50/page navigation, ?page=2 reload, Compact continuity, cross-page bulk seen, lazy Notifications projection & mobile overflow", async ({
+    browser,
+  }) => {
+    // Seed 45 extra repos in fake GitHub so total visible items exceed 50 (spans 2 pages at 50/page)
+    for (let i = 1; i <= 45; i++) {
+      const slug = `acme/paged-${String(i).padStart(3, "0")}`;
+      repoNodes[slug] = {
+        nameWithOwner: slug,
+        description: `Paginated test repo ${i}`,
+        url: `https://github.com/${slug}`,
+        stargazerCount: 50 + i,
+        isArchived: false,
+        isPrivate: false,
+        primaryLanguage: { name: "Go" },
+        releases: {
+          nodes: [
+            {
+              tagName: `v1.0.${i}`,
+              name: `Paged ${i}`,
+              description: "## Notes\n\n- Detailed release markdown that /api/feed must strip",
+              url: `https://github.com/${slug}/releases/tag/v1.0.${i}`,
+              isDraft: false,
+              isPrerelease: false,
+              publishedAt: hoursAgo(2),
+              createdAt: hoursAgo(2),
+            },
+          ],
+        },
+        defaultBranchRef: {
+          name: "main",
+          target: {
+            abbreviatedOid: "def5678",
+            messageHeadline: "chore: init",
+            committedDate: hoursAgo(2),
+            commitUrl: `https://github.com/${slug}/commit/def5678`,
+          },
+        },
+      };
+    }
+
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await context.newPage();
+
+    // Create the 45 extra P3 repos via authenticated API
+    for (let i = 1; i <= 45; i++) {
+      const slug = `acme/paged-${String(i).padStart(3, "0")}`;
+      const res = await context.request.post(`${baseUrl}/api/repos`, {
+        headers: { Authorization: "Bearer e2e-secret", "Content-Type": "application/json" },
+        data: {
+          repo: slug,
+          group: "dev",
+          priority: i === 1 ? 1 : 3,
+          track_mode: "auto",
+          include_prereleases: false,
+        },
+      });
+      expect(res.ok()).toBe(true);
+    }
+
+    const syncRes = await context.request.post(`${baseUrl}/api/sync`, {
+      headers: { Authorization: "Bearer e2e-secret" },
+    });
+    expect(syncRes.ok()).toBe(true);
+
+    // Verify /api/feed defaults to page_size=300 and omits latest.body
+    const rawFeedRes = await context.request.get(`${baseUrl}/api/feed`, {
+      headers: { Authorization: "Bearer e2e-secret" },
+    });
+    expect(rawFeedRes.ok()).toBe(true);
+    const rawFeed = (await rawFeedRes.json()) as {
+      pagination: { page: number; page_size: number; total_items: number; total_pages: number };
+      repos: Array<{ full_name: string; latest?: { body?: string } }>;
+    };
+    expect(rawFeed.pagination.page).toBe(1);
+    expect(rawFeed.pagination.page_size).toBe(300);
+    expect(rawFeed.pagination.total_items).toBeGreaterThan(50);
+    for (const r of rawFeed.repos) {
+      expect(r.latest?.body ?? "").toBe("");
+    }
+    const totalVisible = rawFeed.pagination.total_items;
+
+    await page.goto(baseUrl);
+    await page.getByPlaceholder("Enter AUTH_TOKEN").fill("e2e-secret");
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.getByRole("region", { name: "Key metrics" })).toBeVisible();
+
+    const perPageSelect = page.getByLabel("Items per page");
+    await expect(perPageSelect).toHaveValue("300");
+    await expect(page.getByTestId("pagination-summary")).toContainText(`Showing 1–${totalVisible} of ${totalVisible}`);
+
+    // Switch to 50 per page -> Showing 1–50 of N, go to Page 2 (?page=2)
+    await perPageSelect.selectOption("50");
+    await expect(page.getByTestId("pagination-summary")).toContainText(`Showing 1–50 of ${totalVisible}`);
+    await page.getByRole("button", { name: "Page 2" }).click();
+    await expect(page).toHaveURL(/\?page=2/);
+    await expect(page.getByTestId("pagination-summary")).toContainText(`Showing 51–${totalVisible} of ${totalVisible}`);
+
+    // Switch to Compact mode and verify continuous global index starts at 51
+    await page.getByRole("button", { name: "Compact" }).click();
+    const firstPage2Index = page.locator('[data-testid^="repo-row-index-"]').first();
+    await expect(firstPage2Index).toHaveText("51");
+
+    // Reload browser -> persists ?page=2 and page_size=50
+    await page.reload();
+    await expect(page).toHaveURL(/\?page=2/);
+    await expect(page.getByLabel("Items per page")).toHaveValue("50");
+    await expect(page.getByTestId("pagination-summary")).toContainText(`Showing 51–${totalVisible} of ${totalVisible}`);
+
+    // Applying a filter resets back to page 1 and removes ?page=2
+    await page.getByRole("button", { name: "P1", exact: true }).click();
+    await expect(page).not.toHaveURL(/\?page=/);
+    await page.getByRole("button", { name: "Reset" }).click();
+    await expect(page.getByTestId("pagination-summary")).toContainText(`Showing 1–50 of ${totalVisible}`);
+
+    // DetailDrawer still renders full Markdown body from /api/repos/:id/updates
+    await page.getByRole("button", { name: "acme/paged-001", exact: true }).click();
+    const drawer = page.getByRole("dialog", { name: "acme/paged-001 details" });
+    await expect(drawer.getByText(/Detailed release markdown that \/api\/feed must strip/i)).toBeVisible();
+    await drawer.getByRole("button", { name: "Close drawer" }).click();
+    await expect(drawer).toBeHidden();
+
+    // Open NotificationsModal while on page 1 -> can find and pin acme/paged-045 from page 2
+    await page.getByRole("button", { name: "Notifications" }).click();
+    const notifDialog = page.getByRole("dialog", { name: "Notifications" });
+    await notifDialog.getByRole("button", { name: "Add channel" }).click();
+    await notifDialog.getByRole("button", { name: "Filtered" }).click();
+    await notifDialog.getByLabel("Filter specific repos").fill("paged-045");
+    const page2Pin = notifDialog.getByRole("checkbox", { name: /acme\/paged-045/i });
+    await expect(page2Pin).toBeVisible();
+    await page2Pin.check();
+    await expect(notifDialog.getByText(/Matches 1 repo\b/i)).toBeVisible();
+    await notifDialog.getByRole("button", { name: "Close" }).click();
+    await expect(notifDialog).toBeHidden();
+
+    // Cross-page Mark filtered seen marks all unread across both pages
+    const markAllBtn = page.getByRole("button", { name: /Mark seen \(\d+\)/i });
+    await markAllBtn.click();
+    await expect(page.getByRole("button", { name: "Mark seen (0)" })).toBeDisabled();
+    const kpiSection = page.getByRole("region", { name: "Key metrics" });
+    await expect(kpiSection.getByRole("button", { name: /Total Unread/i })).toContainText("0");
+
+    // Phone 375x812 viewport with PaginationBar visible has zero horizontal overflow
+    await page.setViewportSize({ width: 375, height: 812 });
+    await expect(page.getByTestId("pagination-summary")).toBeVisible();
+    const phoneOverflow = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+    }));
+    expect(phoneOverflow.scrollWidth).toBe(phoneOverflow.innerWidth);
 
     await context.close();
   });

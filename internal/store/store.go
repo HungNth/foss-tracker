@@ -641,12 +641,10 @@ func (s *Store) GetFeed(filter domain.FeedFilter, now time.Time) (domain.FeedRes
 	// First pass: compute global and group visibility counts (default excludes archived starred).
 	visibleRepos := make([]domain.TrackedRepo, 0, len(allRepos))
 	for _, r := range allRepos {
-		isArchivedStarred := r.Archived && r.Origin == domain.OriginStarred
-		if isArchivedStarred && filter.Archived != "all" && filter.Archived != "true" {
-			stats.ArchivedHidden++
-			continue
-		}
-		if filter.Archived == "true" && !r.Archived {
+		if !feedArchivedVisible(r, filter.Archived) {
+			if r.Archived && r.Origin == domain.OriginStarred {
+				stats.ArchivedHidden++
+			}
 			continue
 		}
 
@@ -678,45 +676,8 @@ func (s *Store) GetFeed(filter domain.FeedFilter, now time.Time) (domain.FeedRes
 		}
 	}
 
-	// Second pass: apply query filters (group, priority, kind, unread, since, FTS query).
-	var cutoff time.Time
-	switch filter.Since {
-	case "24h":
-		cutoff = now.Add(-24 * time.Hour)
-	case "7d":
-		cutoff = now.Add(-7 * 24 * time.Hour)
-	case "30d":
-		cutoff = now.Add(-30 * 24 * time.Hour)
-	}
-
-	filtered := make([]domain.TrackedRepo, 0, len(visibleRepos))
-	for _, r := range visibleRepos {
-		if filter.Group != "" && r.GroupID != filter.Group {
-			continue
-		}
-		if filter.Priority > 0 && int(r.Priority) != filter.Priority {
-			continue
-		}
-		if filter.Kind != "" {
-			if r.Latest == nil || string(r.Latest.Kind) != filter.Kind {
-				continue
-			}
-		}
-		if filter.Unread != nil && r.Unread != *filter.Unread {
-			continue
-		}
-		if !cutoff.IsZero() {
-			if r.Latest == nil || r.Latest.PublishedAt.Before(cutoff) {
-				continue
-			}
-		}
-		if ftsMatchedIDs != nil {
-			if _, ok := ftsMatchedIDs[r.ID]; !ok {
-				continue
-			}
-		}
-		filtered = append(filtered, r)
-	}
+	// Second pass: apply query filters (group, priority, kind, item_kind, unread, stale, status, since, FTS query).
+	filtered := filterReposForFeed(visibleRepos, filter, ftsMatchedIDs, now)
 
 	sort.SliceStable(filtered, func(i, j int) bool {
 		a, b := filtered[i], filtered[j]
@@ -736,6 +697,47 @@ func (s *Store) GetFeed(filter domain.FeedFilter, now time.Time) (domain.FeedRes
 		return strings.ToLower(a.FullName) < strings.ToLower(b.FullName)
 	})
 
+	filteredUnreadCount := 0
+	for _, r := range filtered {
+		if r.Unread {
+			filteredUnreadCount++
+		}
+	}
+
+	pageSize := filter.PageSize
+	if pageSize <= 0 {
+		pageSize = domain.DefaultFeedPageSize
+	} else if pageSize > domain.MaxFeedPageSize {
+		pageSize = domain.MaxFeedPageSize
+	}
+
+	totalItems := len(filtered)
+	totalPages := 0
+	page := max(filter.Page, 1)
+	if totalItems > 0 {
+		totalPages = (totalItems + pageSize - 1) / pageSize
+		if page > totalPages {
+			page = totalPages
+		}
+	} else {
+		page = 1
+	}
+
+	pageRepos := []domain.TrackedRepo{}
+	if totalItems > 0 {
+		start := (page - 1) * pageSize
+		end := min(start+pageSize, totalItems)
+		pageRepos = make([]domain.TrackedRepo, end-start)
+		for i, r := range filtered[start:end] {
+			if r.Latest != nil {
+				latestCopy := *r.Latest
+				latestCopy.Body = ""
+				r.Latest = &latestCopy
+			}
+			pageRepos[i] = r
+		}
+	}
+
 	generatedAt := time.Unix(0, 0).UTC()
 	if syncRun != nil {
 		if syncRun.FinishedAt != nil {
@@ -747,9 +749,6 @@ func (s *Store) GetFeed(filter domain.FeedFilter, now time.Time) (domain.FeedRes
 
 	if groups == nil {
 		groups = []domain.Group{}
-	}
-	if filtered == nil {
-		filtered = []domain.TrackedRepo{}
 	}
 	notifSummary, err := s.GetNotificationsSummary()
 	if err != nil {
@@ -764,7 +763,14 @@ func (s *Store) GetFeed(filter domain.FeedFilter, now time.Time) (domain.FeedRes
 		Stats:                stats,
 		NotificationsSummary: notifSummary,
 		Groups:               groups,
-		Repos:                filtered,
+		Pagination: domain.FeedPagination{
+			Page:                page,
+			PageSize:            pageSize,
+			TotalItems:          totalItems,
+			TotalPages:          totalPages,
+			FilteredUnreadCount: filteredUnreadCount,
+		},
+		Repos: pageRepos,
 	}
 
 	payload, err := json.Marshal(resp)
@@ -774,4 +780,72 @@ func (s *Store) GetFeed(filter domain.FeedFilter, now time.Time) (domain.FeedRes
 	sum := sha256.Sum256(payload)
 	etag := `"` + hex.EncodeToString(sum[:16]) + `"`
 	return resp, etag, nil
+}
+
+func feedArchivedVisible(r domain.TrackedRepo, archivedMode string) bool {
+	isArchivedStarred := r.Archived && r.Origin == domain.OriginStarred
+	if isArchivedStarred && archivedMode != "all" && archivedMode != "true" {
+		return false
+	}
+	if archivedMode == "true" && !r.Archived {
+		return false
+	}
+	return true
+}
+
+func filterReposForFeed(
+	repos []domain.TrackedRepo,
+	filter domain.FeedFilter,
+	ftsMatchedIDs map[int64]struct{},
+	now time.Time,
+) []domain.TrackedRepo {
+	var cutoff time.Time
+	switch filter.Since {
+	case "24h":
+		cutoff = now.Add(-24 * time.Hour)
+	case "7d":
+		cutoff = now.Add(-7 * 24 * time.Hour)
+	case "30d":
+		cutoff = now.Add(-30 * 24 * time.Hour)
+	}
+
+	groupFilter := strings.TrimSpace(filter.Group)
+	kindFilter := strings.TrimSpace(filter.Kind)
+	itemKindFilter := strings.TrimSpace(filter.ItemKind)
+	statusFilter := strings.TrimSpace(filter.Status)
+
+	out := make([]domain.TrackedRepo, 0, len(repos))
+	for _, r := range repos {
+		if groupFilter != "" && r.GroupID != groupFilter {
+			continue
+		}
+		if filter.Priority > 0 && int(r.Priority) != filter.Priority {
+			continue
+		}
+		if kindFilter != "" && (r.Latest == nil || string(r.Latest.Kind) != kindFilter) {
+			continue
+		}
+		if itemKindFilter != "" && string(r.Kind) != itemKindFilter {
+			continue
+		}
+		if filter.Unread != nil && r.Unread != *filter.Unread {
+			continue
+		}
+		if filter.Stale != nil && r.StaleRelease != *filter.Stale {
+			continue
+		}
+		if statusFilter != "" && r.Status != statusFilter {
+			continue
+		}
+		if !cutoff.IsZero() && (r.Latest == nil || r.Latest.PublishedAt.Before(cutoff)) {
+			continue
+		}
+		if ftsMatchedIDs != nil {
+			if _, ok := ftsMatchedIDs[r.ID]; !ok {
+				continue
+			}
+		}
+		out = append(out, r)
+	}
+	return out
 }

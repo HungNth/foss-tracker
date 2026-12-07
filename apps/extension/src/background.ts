@@ -1,4 +1,5 @@
 import type { FeedResponse } from "@foss-tracker/ui";
+import { normalizePageSize } from "@foss-tracker/ui/pageSize";
 import {
   clampRefreshMinutes,
   defaultChromeStorage,
@@ -24,18 +25,26 @@ export async function refreshCachedFeed(
   if (!cfg.serverUrl) {
     return { status: "error", error: "Server URL is not configured" };
   }
+  const pageSize = normalizePageSize(cfg.pageSize);
   const local = await readLocalSnapshot(storage);
+  const etagValidForPageSize =
+    Boolean(local.cached_etag) &&
+    (!local.cached_feed || normalizePageSize(local.cached_feed.pagination?.page_size) === pageSize);
 
   const headers: Record<string, string> = {};
   if (cfg.apiToken) {
     headers.Authorization = `Bearer ${cfg.apiToken}`;
   }
-  if (local.cached_etag) {
+  if (etagValidForPageSize && local.cached_etag) {
     headers["If-None-Match"] = local.cached_etag;
   }
 
   try {
-    const resp = await fetchFn(`${cfg.serverUrl}/api/feed`, { headers });
+    const params = new URLSearchParams({
+      page: "1",
+      page_size: String(pageSize),
+    });
+    const resp = await fetchFn(`${cfg.serverUrl}/api/feed?${params.toString()}`, { headers });
     if (resp.status === 304) {
       if (local.last_fetch_error) {
         await writeLocalSnapshot(storage, { last_fetch_error: "" });

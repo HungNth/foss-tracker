@@ -1,5 +1,13 @@
 import { repository as rootPackageRepository } from "../../../package.json";
+import {
+  DEFAULT_FEED_PAGE_SIZE,
+  normalizePageSize,
+  type FeedPageSize,
+} from "./pageSize";
 import type {
+  FeedFilterParams,
+  FeedPagination,
+  FeedQuery,
   FeedResponse,
   FeedStats,
   Group,
@@ -113,8 +121,6 @@ export interface ClientFilterState {
   sort: SortMode;
 }
 
-const SMART_VIEWS = new Set(["all", "unread", "p1", "stale", "errors", "gists"]);
-
 export const DEFAULT_FILTER: ClientFilterState = {
   sidebarView: "all",
   priority: 0,
@@ -126,58 +132,132 @@ export const DEFAULT_FILTER: ClientFilterState = {
   sort: "priority",
 };
 
-export function filterAndSortRepos(
-  feed: FeedResponse | null,
-  filter: ClientFilterState,
+export function buildFeedFilterParams(filter: ClientFilterState): FeedFilterParams {
+  const params: FeedFilterParams = {};
+  if (filter.sidebarView === "unread") {
+    params.unread = true;
+  } else if (filter.sidebarView === "p1") {
+    params.priority = 1;
+  } else if (filter.sidebarView === "stale") {
+    params.stale = true;
+  } else if (filter.sidebarView === "errors") {
+    params.status = "error";
+  } else if (filter.sidebarView === "gists") {
+    params.item_kind = "gist";
+  } else if (filter.sidebarView !== "all" && filter.sidebarView !== "excluded") {
+    params.group = filter.sidebarView;
+  }
+
+  if (filter.priority !== 0) {
+    params.priority = filter.priority;
+  }
+  if (filter.kind) {
+    params.kind = filter.kind;
+  }
+  if (filter.unreadOnly) {
+    params.unread = true;
+  }
+  if (filter.timeframe !== "all") {
+    params.since = filter.timeframe;
+  }
+  if (filter.showArchivedStars) {
+    params.archived = "all";
+  }
+  const q = filter.query.trim();
+  if (q) {
+    params.q = q;
+  }
+  if (filter.sort && filter.sort !== "priority") {
+    params.sort = filter.sort;
+  }
+  return params;
+}
+
+export function buildFeedQuery(filter: ClientFilterState, page: number, pageSize: FeedPageSize): FeedQuery {
+  return {
+    ...buildFeedFilterParams(filter),
+    page: Math.max(1, Math.floor(page) || 1),
+    page_size: normalizePageSize(pageSize),
+  };
+}
+
+export function isDefaultFeedQuery(query: FeedQuery | undefined, expectedPageSize: FeedPageSize = DEFAULT_FEED_PAGE_SIZE): boolean {
+  if (!query) return true;
+  if (query.page !== undefined && query.page !== 1) return false;
+  if (query.page_size !== undefined && normalizePageSize(query.page_size) !== normalizePageSize(expectedPageSize)) {
+    return false;
+  }
+  if (query.sort && query.sort !== "priority") return false;
+  return !(
+    query.group ||
+    query.priority ||
+    query.kind ||
+    query.item_kind ||
+    query.unread !== undefined ||
+    query.stale !== undefined ||
+    query.status ||
+    query.archived ||
+    query.since ||
+    query.q?.trim()
+  );
+}
+
+export function serializeFeedQueryParams(query?: FeedQuery): URLSearchParams {
+  const params = new URLSearchParams();
+  if (!query) return params;
+  if (query.group) params.set("group", query.group);
+  if (query.priority) params.set("priority", String(query.priority));
+  if (query.kind) params.set("kind", query.kind);
+  if (query.item_kind) params.set("item_kind", query.item_kind);
+  if (query.unread !== undefined) params.set("unread", String(query.unread));
+  if (query.stale !== undefined) params.set("stale", String(query.stale));
+  if (query.status) params.set("status", query.status);
+  if (query.archived) params.set("archived", query.archived);
+  if (query.since) params.set("since", query.since);
+  const q = query.q?.trim();
+  if (q) params.set("q", q);
+  if (query.sort && query.sort !== "priority") params.set("sort", query.sort);
+  if (query.page && query.page > 1) params.set("page", String(query.page));
+  if (query.page_size) params.set("page_size", String(normalizePageSize(query.page_size)));
+  return params;
+}
+
+export function matchesFeedFilter(
+  repo: TrackedRepo,
+  filter?: FeedFilterParams,
   now: Date = new Date()
-): TrackedRepo[] {
-  if (!feed || filter.sidebarView === "excluded") return [];
-  const q = filter.query.trim().toLowerCase();
+): boolean {
+  const includeArchivedStars = filter?.archived === "all";
+  if (repo.archived && repo.origin === "starred" && !includeArchivedStars) {
+    return false;
+  }
+  if (!filter) return true;
+  if (filter.archived === "true" && !repo.archived) return false;
+  if (filter.group && repo.group !== filter.group) return false;
+  if (filter.priority && repo.priority !== filter.priority) return false;
+  if (filter.kind && repo.latest?.kind !== filter.kind) return false;
+  if (filter.item_kind && repo.kind !== filter.item_kind) return false;
+  if (filter.unread !== undefined && repo.unread !== filter.unread) return false;
+  if (filter.stale !== undefined && repo.stale_release !== filter.stale) return false;
+  if (filter.status && repo.status !== filter.status) return false;
 
-  let cutoffMs = 0;
-  if (filter.timeframe === "24h") cutoffMs = now.getTime() - 24 * 3600 * 1000;
-  else if (filter.timeframe === "7d") cutoffMs = now.getTime() - 7 * 24 * 3600 * 1000;
-  else if (filter.timeframe === "30d") cutoffMs = now.getTime() - 30 * 24 * 3600 * 1000;
-
-  const list = feed.repos.filter((r) => {
-    if (!filter.showArchivedStars && r.archived && r.origin === "starred") {
-      return false;
-    }
-    if (filter.sidebarView === "unread" && !r.unread) return false;
-    else if (filter.sidebarView === "p1" && r.priority !== 1) return false;
-    else if (filter.sidebarView === "stale" && !r.stale_release) return false;
-    else if (filter.sidebarView === "errors" && r.status !== "error") return false;
-    else if (filter.sidebarView === "gists" && r.kind !== "gist") return false;
-    else if (
-      !SMART_VIEWS.has(filter.sidebarView) &&
-      r.group !== filter.sidebarView
-    ) {
-      return false;
-    }
-
-    if (filter.priority !== 0 && r.priority !== filter.priority) return false;
-    if (filter.kind && r.latest?.kind !== filter.kind) return false;
-    if (filter.unreadOnly && !r.unread) return false;
+  if (filter.since) {
+    let cutoffMs = 0;
+    if (filter.since === "24h") cutoffMs = now.getTime() - 24 * 3600 * 1000;
+    else if (filter.since === "7d") cutoffMs = now.getTime() - 7 * 24 * 3600 * 1000;
+    else if (filter.since === "30d") cutoffMs = now.getTime() - 30 * 24 * 3600 * 1000;
     if (cutoffMs > 0) {
-      const pubMs = r.latest?.published_at ? Date.parse(r.latest.published_at) : 0;
+      const pubMs = repo.latest?.published_at ? Date.parse(repo.latest.published_at) : 0;
       if (!pubMs || pubMs < cutoffMs) return false;
     }
-    if (q) {
-      const hay = `${r.full_name} ${r.description ?? ""} ${r.note ?? ""} ${r.latest?.title ?? ""} ${r.latest?.summary ?? ""}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    return true;
-  });
+  }
 
-  return [...list].sort((a, b) => {
-    if (filter.sort === "priority" && a.priority !== b.priority) {
-      return a.priority - b.priority;
-    }
-    const ta = a.latest?.published_at ? Date.parse(a.latest.published_at) : 0;
-    const tb = b.latest?.published_at ? Date.parse(b.latest.published_at) : 0;
-    if (tb !== ta) return tb - ta;
-    return a.full_name.toLowerCase().localeCompare(b.full_name.toLowerCase());
-  });
+  const q = filter.q?.trim().toLowerCase();
+  if (q) {
+    const hay = `${repo.full_name} ${repo.description ?? ""} ${repo.note ?? ""} ${repo.latest?.title ?? ""} ${repo.latest?.summary ?? ""}`.toLowerCase();
+    if (!hay.includes(q)) return false;
+  }
+  return true;
 }
 
 export function formatCompactStars(n: number): string {
@@ -279,57 +359,101 @@ function applyRepoDelta(
   }
 }
 
-function cloneFeedCounters(feed: FeedResponse): { stats: FeedStats; groups: Group[] } {
+function cloneFeedCounters(feed: FeedResponse): {
+  stats: FeedStats;
+  groups: Group[];
+  pagination: FeedPagination;
+} {
+  const pageSize = normalizePageSize(feed.pagination.page_size);
+  const totalItems = feed.pagination.total_items;
   return {
     stats: {
       ...feed.stats,
       by_kind: { ...feed.stats.by_kind },
     },
     groups: feed.groups.map((g) => ({ ...g })),
+    pagination: {
+      page: feed.pagination.page,
+      page_size: pageSize,
+      total_items: totalItems,
+      total_pages: feed.pagination.total_pages,
+      filtered_unread_count: feed.pagination.filtered_unread_count,
+    },
   };
+}
+
+function recomputeTotalPages(pagination: FeedPagination): void {
+  pagination.total_pages =
+    pagination.total_items > 0 ? Math.max(1, Math.ceil(pagination.total_items / pagination.page_size)) : 0;
+  if (pagination.total_pages > 0 && pagination.page > pagination.total_pages) {
+    pagination.page = pagination.total_pages;
+  } else if (pagination.total_pages === 0) {
+    pagination.page = 1;
+  }
 }
 
 function upsertRepoInFeed(
   feed: FeedResponse,
   repo: TrackedRepo,
   includeArchivedStars: boolean,
-  options: { requireExisting?: boolean; excludedDelta?: number } = {}
+  options: { requireExisting?: boolean; excludedDelta?: number; activeFilter?: FeedFilterParams } = {}
 ): FeedResponse {
   const existingIdx = feed.repos.findIndex((r) => r.id === repo.id);
   if (options.requireExisting && existingIdx === -1) {
     return feed;
   }
 
-  const { stats, groups } = cloneFeedCounters(feed);
+  const { stats, groups, pagination } = cloneFeedCounters(feed);
   if (options.excludedDelta) {
     stats.excluded_count = Math.max(0, (stats.excluded_count ?? 0) + options.excludedDelta);
   }
+
+  const effectiveFilter = options.activeFilter ?? (includeArchivedStars ? { archived: "all" as const } : undefined);
+  const matchesNow = matchesFeedFilter(repo, effectiveFilter);
 
   if (existingIdx !== -1) {
     const oldRepo = feed.repos[existingIdx];
     applyRepoDelta(stats, groups, oldRepo, -1, includeArchivedStars);
     applyRepoDelta(stats, groups, repo, 1, includeArchivedStars);
-    const nextRepos = isCountedVisible(repo, includeArchivedStars)
+    if (oldRepo.unread) {
+      pagination.filtered_unread_count = Math.max(0, pagination.filtered_unread_count - 1);
+    }
+    if (matchesNow && repo.unread) {
+      pagination.filtered_unread_count += 1;
+    }
+    if (!matchesNow) {
+      pagination.total_items = Math.max(0, pagination.total_items - 1);
+      recomputeTotalPages(pagination);
+    }
+    const nextRepos = matchesNow
       ? feed.repos.map((r, i) => (i === existingIdx ? { ...repo } : r))
       : feed.repos.filter((_, i) => i !== existingIdx);
     return {
       ...feed,
       stats,
       groups,
+      pagination,
       repos: nextRepos,
     };
   }
 
   stats.total_repos += 1;
   applyRepoDelta(stats, groups, repo, 1, includeArchivedStars);
-  const nextRepos = isCountedVisible(repo, includeArchivedStars)
-    ? [...feed.repos, { ...repo }]
-    : feed.repos;
+  if (matchesNow) {
+    pagination.total_items += 1;
+    if (repo.unread) {
+      pagination.filtered_unread_count += 1;
+    }
+    recomputeTotalPages(pagination);
+  }
+  const canAppendToPage = matchesNow && feed.repos.length < pagination.page_size;
+  const nextRepos = canAppendToPage ? [...feed.repos, { ...repo }] : feed.repos;
 
   return {
     ...feed,
     stats,
     groups,
+    pagination,
     repos: nextRepos,
   };
 }
@@ -338,9 +462,10 @@ function upsertRepoInFeed(
 export function applyRepoUpdateToFeed(
   feed: FeedResponse,
   updated: TrackedRepo,
-  includeArchivedStars: boolean
+  includeArchivedStars: boolean,
+  activeFilter?: FeedFilterParams
 ): FeedResponse {
-  return upsertRepoInFeed(feed, updated, includeArchivedStars, { requireExisting: true });
+  return upsertRepoInFeed(feed, updated, includeArchivedStars, { requireExisting: true, activeFilter });
 }
 
 /** Insert or replace a manually added Tracked Repo in FeedResponse and recompute stats & Group counts. */
@@ -398,14 +523,22 @@ export function removeRepoFromFeed(
   const existing = feed.repos.find((r) => r.id === repoId);
   if (!existing) return feed;
 
-  const { stats, groups } = cloneFeedCounters(feed);
+  const { stats, groups, pagination } = cloneFeedCounters(feed);
   applyRepoDelta(stats, groups, existing, -1, includeArchivedStars);
   stats.total_repos = Math.max(0, stats.total_repos - 1);
+  if (isCountedVisible(existing, includeArchivedStars)) {
+    pagination.total_items = Math.max(0, pagination.total_items - 1);
+    if (existing.unread) {
+      pagination.filtered_unread_count = Math.max(0, pagination.filtered_unread_count - 1);
+    }
+    recomputeTotalPages(pagination);
+  }
 
   return {
     ...feed,
     stats,
     groups,
+    pagination,
     repos: feed.repos.filter((r) => r.id !== repoId),
   };
 }

@@ -96,6 +96,13 @@ export const KNOWN_TOTALS_FEED: FeedResponse = {
     { id: "ai", name: "AI & Agents", order: 3, color: "#8b5cf6", unread_count: 2, total_count: 2 },
     { id: "stars", name: "GitHub Stars", order: 99, color: "#6b7280", unread_count: 1, total_count: 1 },
   ],
+  pagination: {
+    page: 1,
+    page_size: 300,
+    total_items: 9,
+    total_pages: 1,
+    filtered_unread_count: 5,
+  },
   repos: [
     {
       id: 1,

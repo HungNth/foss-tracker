@@ -1,3 +1,10 @@
+import {
+  DEFAULT_FEED_PAGE_SIZE,
+  FEED_PAGE_SIZES,
+  type FeedPageSize,
+} from "./pageSize";
+export { DEFAULT_FEED_PAGE_SIZE, FEED_PAGE_SIZES, type FeedPageSize };
+
 export type ItemKind = "repo" | "gist";
 export type RepoOrigin = "custom" | "starred" | "custom+starred";
 export type TrackMode = "auto" | "release" | "tag" | "commit";
@@ -210,6 +217,43 @@ export interface NotificationDelivery {
   created_at: string;
 }
 
+export interface FeedPagination {
+  page: number;
+  page_size: number;
+  total_items: number;
+  total_pages: number;
+  filtered_unread_count: number;
+}
+
+export interface FeedFilterParams {
+  group?: string;
+  priority?: Priority;
+  kind?: UpdateKind;
+  item_kind?: ItemKind;
+  unread?: boolean;
+  stale?: boolean;
+  status?: string;
+  archived?: "all" | "true";
+  since?: Exclude<Timeframe, "all">;
+  q?: string;
+  sort?: SortMode;
+}
+
+export interface FeedQuery extends FeedFilterParams {
+  page?: number;
+  page_size?: FeedPageSize;
+}
+
+export interface NotificationRepoOption {
+  id: number;
+  full_name: string;
+  kind: ItemKind;
+  group: string;
+  priority: Priority;
+  archived: boolean;
+  notifications_muted?: boolean;
+}
+
 export interface FeedResponse {
   schema_version: number;
   generated_at: string;
@@ -218,6 +262,7 @@ export interface FeedResponse {
   stats: FeedStats;
   notifications_summary?: NotificationsSummary;
   groups: Group[];
+  pagination: FeedPagination;
   repos: TrackedRepo[];
 }
 
@@ -252,6 +297,7 @@ export interface PatchRepoInput {
 export interface BulkSeenInput {
   group?: string;
   repo_ids?: number[];
+  filter?: FeedFilterParams;
   all?: boolean;
 }
 
@@ -270,8 +316,9 @@ export interface RuntimeAdapter {
   kind: "web" | "extension";
   /** Optional instant cached snapshot (Extension reads chrome.storage.local in <50ms). */
   readCachedFeed?: () => Promise<InitialSnapshot>;
-  fetchFeed: (includeArchivedStars?: boolean, searchQuery?: string) => Promise<FeedResponse>;
+  fetchFeed: (query?: FeedQuery) => Promise<FeedResponse>;
   fetchUpdates: (repoId: number) => Promise<Update[]>;
+  fetchNotificationRepos: () => Promise<NotificationRepoOption[]>;
   triggerSync: () => Promise<SyncRun>;
   refreshRepo: (repoId: number) => Promise<TrackedRepo>;
   markSeen: (repoId: number) => Promise<TrackedRepo>;
@@ -303,6 +350,9 @@ export interface RuntimeAdapter {
   saveExtensionSettings?: (next: ExtensionConnectionSettings) => Promise<void>;
   openBrowserNewTab?: () => void;
   openBrowserBookmarks?: () => void;
-  loadPreferences?: () => Promise<{ theme?: ThemeMode; viewMode?: ViewMode }>;
-  savePreferences?: (prefs: { theme?: ThemeMode; viewMode?: ViewMode }) => Promise<void>;
+  loadPreferences?: () => Promise<{ theme?: ThemeMode; viewMode?: ViewMode; pageSize?: FeedPageSize }>;
+  savePreferences?: (prefs: { theme?: ThemeMode; viewMode?: ViewMode; pageSize?: FeedPageSize }) => Promise<void>;
+  readPageParam?: () => number;
+  writePageParam?: (page: number, mode: "push" | "replace") => void;
+  subscribePageParam?: (onChange: (page: number) => void) => () => void;
 }

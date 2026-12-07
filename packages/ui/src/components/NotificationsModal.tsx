@@ -18,11 +18,11 @@ import type {
   NotificationDelivery,
   NotificationDeliveryMode,
   NotificationProvider,
+  NotificationRepoOption,
   NotificationScopeMode,
   NotificationTestResult,
   Priority,
   RuntimeAdapter,
-  TrackedRepo,
 } from "../types";
 import { channelRuleMatchesRepo, formatLocalDateTime, formatRelativeTime } from "../utils";
 import { useBackdropDismiss } from "./useBackdropDismiss";
@@ -118,7 +118,6 @@ export interface NotificationsModalProps {
   open: boolean;
   adapter: RuntimeAdapter;
   groups: Group[];
-  repos: TrackedRepo[];
   now?: Date;
   onClose: () => void;
   onChannelsUpdated: (channels: NotificationChannel[]) => void;
@@ -128,7 +127,6 @@ export function NotificationsModal({
   open,
   adapter,
   groups,
-  repos,
   now,
   onClose,
   onChannelsUpdated,
@@ -138,6 +136,7 @@ export function NotificationsModal({
   useBodyScrollLock(open);
 
   const [channels, setChannels] = useState<NotificationChannel[]>([]);
+  const [repos, setRepos] = useState<NotificationRepoOption[]>([]);
   const [selectedId, setSelectedId] = useState<number | "new" | null>(null);
   const selectedIdRef = useRef<number | "new" | null>(selectedId);
   selectedIdRef.current = selectedId;
@@ -218,6 +217,7 @@ export function NotificationsModal({
 
   useEffect(() => {
     if (!open) return;
+    let cancelled = false;
     setErrorMsg(null);
     setStatusMsg(null);
     setTestResult(null);
@@ -225,7 +225,16 @@ export function NotificationsModal({
     setMobileDetailOpen(false);
     setRepoSearch("");
     void loadChannels();
-  }, [open, loadChannels]);
+    void adapter
+      .fetchNotificationRepos()
+      .then((list) => {
+        if (!cancelled) setRepos(list);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [open, adapter, loadChannels]);
 
   const handleSelectChannel = (ch: NotificationChannel) => {
     setSelectedId(ch.id);

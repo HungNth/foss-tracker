@@ -28,6 +28,7 @@ interface RepoListProps {
   groupsById: Record<string, Group>;
   viewMode: ViewMode;
   selectedRepoId?: number | null;
+  pageOffset?: number;
   loading: boolean;
   stale: boolean;
   hasAnyReposInFeed: boolean;
@@ -144,6 +145,7 @@ export const RepoList = memo(function RepoList({
   groupsById,
   viewMode,
   selectedRepoId = null,
+  pageOffset = 0,
   loading,
   stale,
   hasAnyReposInFeed,
@@ -215,8 +217,9 @@ export const RepoList = memo(function RepoList({
   const containerStateClass = stale ? "opacity-40 pointer-events-none" : "";
 
   if (viewMode === "compact") {
+    const maxIndex = pageOffset + repos.length;
     const indexWidthClass =
-      repos.length >= 1000 ? "min-w-[4ch]" : repos.length >= 100 ? "min-w-[3ch]" : "min-w-[2ch]";
+      maxIndex >= 1000 ? "min-w-[4ch]" : maxIndex >= 100 ? "min-w-[3ch]" : "min-w-[2ch]";
 
     return (
       <div
@@ -248,7 +251,7 @@ export const RepoList = memo(function RepoList({
                       data-testid={`repo-row-index-${repo.id}`}
                       className={`tnum shrink-0 select-none text-right text-[12px] text-muted ${indexWidthClass}`}
                     >
-                      {idx + 1}
+                      {pageOffset + idx + 1}
                     </span>
                     <span
                       aria-label={repo.unread ? "Unread" : "Seen"}

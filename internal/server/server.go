@@ -91,6 +91,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("PATCH /api/settings", s.handlePatchSettings)
 	s.mux.HandleFunc("POST /api/config/import", s.handleConfigImport)
 	s.mux.HandleFunc("GET /api/config/export", s.handleConfigExport)
+	s.mux.HandleFunc("GET /api/notifications/repos", s.handleListNotificationRepos)
 	s.mux.HandleFunc("GET /api/notifications/channels", s.handleListNotificationChannels)
 	s.mux.HandleFunc("POST /api/notifications/channels", s.handleCreateNotificationChannel)
 	s.mux.HandleFunc("PATCH /api/notifications/channels/{id}", s.handlePatchNotificationChannel)
@@ -107,24 +108,47 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
+func parseBoolParam(raw string) *bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "true", "1":
+		b := true
+		return &b
+	case "false", "0":
+		b := false
+		return &b
+	default:
+		return nil
+	}
+}
+
 func (s *Server) handleGetFeed(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	filter := domain.FeedFilter{
 		Group:    strings.TrimSpace(q.Get("group")),
 		Kind:     strings.TrimSpace(q.Get("kind")),
+		ItemKind: strings.TrimSpace(q.Get("item_kind")),
+		Status:   strings.TrimSpace(q.Get("status")),
 		Archived: strings.TrimSpace(q.Get("archived")),
 		Since:    strings.TrimSpace(q.Get("since")),
 		Query:    strings.TrimSpace(q.Get("q")),
 		Sort:     strings.TrimSpace(q.Get("sort")),
+		Unread:   parseBoolParam(q.Get("unread")),
+		Stale:    parseBoolParam(q.Get("stale")),
 	}
 	if p := strings.TrimSpace(q.Get("priority")); p != "" {
 		if v, err := strconv.Atoi(p); err == nil && v >= 1 && v <= 3 {
 			filter.Priority = v
 		}
 	}
-	if u := strings.TrimSpace(q.Get("unread")); u != "" {
-		b := u == "true" || u == "1"
-		filter.Unread = &b
+	if pg := strings.TrimSpace(q.Get("page")); pg != "" {
+		if v, err := strconv.Atoi(pg); err == nil && v > 0 {
+			filter.Page = v
+		}
+	}
+	if ps := strings.TrimSpace(q.Get("page_size")); ps != "" {
+		if v, err := strconv.Atoi(ps); err == nil && v > 0 {
+			filter.PageSize = v
+		}
 	}
 
 	feed, etag, err := s.store.GetFeed(filter, s.now())
@@ -410,7 +434,7 @@ func (s *Server) handleBulkMarkSeen(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	count, err := s.store.BulkMarkSeen(in)
+	count, err := s.store.BulkMarkSeen(in, s.now())
 	if err != nil {
 		mapStoreError(w, err)
 		return
