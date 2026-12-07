@@ -1,3 +1,4 @@
+import { repository as rootPackageRepository } from "../../../package.json";
 import type {
   FeedResponse,
   FeedStats,
@@ -75,6 +76,31 @@ export function safeHttpsUrl(raw: string | undefined): string | null {
     return null;
   }
 }
+
+export type PackageRepositoryField = string | { type?: string; url?: string } | undefined;
+
+/** Normalize a package.json `repository` field into a safe https:// URL. */
+export function resolveRepositoryUrl(repository: PackageRepositoryField): string | null {
+  const raw = typeof repository === "string" ? repository : repository?.url;
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+
+  let candidate = trimmed;
+  if (/^github:/i.test(candidate)) {
+    candidate = `https://github.com/${candidate.slice("github:".length)}`;
+  } else if (/^git@github\.com:/i.test(candidate)) {
+    candidate = `https://github.com/${candidate.slice("git@github.com:".length)}`;
+  } else if (/^[^/:]+\/[^/:]+$/.test(candidate)) {
+    candidate = `https://github.com/${candidate}`;
+  } else {
+    candidate = candidate.replace(/^git\+/i, "");
+  }
+
+  candidate = candidate.replace(/\.git$/i, "");
+  return safeHttpsUrl(candidate);
+}
+
+export const PROJECT_REPOSITORY_URL = resolveRepositoryUrl(rootPackageRepository);
 
 export interface ClientFilterState {
   sidebarView: "all" | "unread" | "p1" | "stale" | "errors" | "gists" | "excluded" | string; // group id when not smart view

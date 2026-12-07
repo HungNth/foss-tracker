@@ -1,6 +1,12 @@
 {
   "name": "foss-tracker",
   "private": true,
+  "author": "HungNth",
+  "homepage": "https://hungnth.github.io/foss-tracker/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/HungNth/foss-tracker.git"
+  },
   "type": "module",
   "scripts": {
     "build:web": "pnpm --filter @foss-tracker/web build",

@@ -27,7 +27,7 @@ import type {
   TrackedRepo,
   Update,
 } from "./types";
-import { channelRuleMatchesRepo, looksLikeGist } from "./utils";
+import { channelRuleMatchesRepo, looksLikeGist, resolveRepositoryUrl } from "./utils";
 
 function cloneFeed(feed: FeedResponse): FeedResponse {
   return JSON.parse(JSON.stringify(feed)) as FeedResponse;
@@ -1845,5 +1845,33 @@ describe("Tracked Gists (Ticket 01-03)", () => {
     await user.click(within(excludedView).getByRole("button", { name: "Restore octocat/a1b2c3d4e5f60718293a4b5c6d7e8f90" }));
     await waitFor(() => expect(within(excludedView).queryByRole("button", { name: /^Restore octocat/ })).not.toBeInTheDocument());
     expect(within(sidebar).getByRole("button", { name: /Gists/i })).toHaveTextContent("1");
+  });
+});
+
+describe("Header GitHub repository button", () => {
+  it("normalizes package.json repository values and rejects unsafe URLs", () => {
+    expect(
+      resolveRepositoryUrl({ type: "git", url: "git+https://github.com/HungNth/foss-tracker.git" })
+    ).toBe("https://github.com/HungNth/foss-tracker");
+    expect(resolveRepositoryUrl("github:HungNth/foss-tracker")).toBe("https://github.com/HungNth/foss-tracker");
+    expect(resolveRepositoryUrl("git@github.com:HungNth/foss-tracker.git")).toBe(
+      "https://github.com/HungNth/foss-tracker"
+    );
+    expect(resolveRepositoryUrl("HungNth/foss-tracker")).toBe("https://github.com/HungNth/foss-tracker");
+    expect(resolveRepositoryUrl("http://github.com/HungNth/foss-tracker")).toBeNull();
+    expect(resolveRepositoryUrl("javascript:alert(1)")).toBeNull();
+    expect(resolveRepositoryUrl("")).toBeNull();
+    expect(resolveRepositoryUrl(undefined)).toBeNull();
+  });
+
+  it("renders a safe external link to the project repository from root package.json", async () => {
+    const { adapter } = createTestAdapter();
+    render(<App adapter={adapter} now={FIXTURE_NOW} />);
+
+    const header = await screen.findByRole("banner");
+    const repoLink = within(header).getByRole("link", { name: "GitHub repository" });
+    expect(repoLink).toHaveAttribute("href", "https://github.com/HungNth/foss-tracker");
+    expect(repoLink).toHaveAttribute("target", "_blank");
+    expect(repoLink).toHaveAttribute("rel", "noopener noreferrer");
   });
 });

@@ -1,6 +1,6 @@
-import { Bell, Bookmark, ExternalLink, LayoutGrid, List, LogOut, Moon, RefreshCw, Settings as SettingsIcon, Sun, Monitor } from "lucide-react";
+import { Bell, Bookmark, ExternalLink, Github, LayoutGrid, List, LogOut, Moon, RefreshCw, Settings as SettingsIcon, Sun, Monitor } from "lucide-react";
 import type { NotificationsSummary, SyncRun, ThemeMode, ViewMode } from "../types";
-import { formatLocalDateTime, formatRelativeTime } from "../utils";
+import { PROJECT_REPOSITORY_URL, formatLocalDateTime, formatRelativeTime } from "../utils";
 import { BrandLogo } from "./BrandLogo";
 
 interface HeaderProps {
@@ -13,6 +13,7 @@ interface HeaderProps {
   authEnabled?: boolean;
   isExtension: boolean;
   notificationsSummary?: NotificationsSummary;
+  repositoryUrl?: string | null;
   onSync: () => void;
   onViewModeChange: (mode: ViewMode) => void;
   onThemeChange: (theme: ThemeMode) => void;
@@ -33,6 +34,7 @@ export function Header({
   authEnabled,
   isExtension,
   notificationsSummary,
+  repositoryUrl = PROJECT_REPOSITORY_URL,
   onSync,
   onViewModeChange,
   onThemeChange,
@@ -191,6 +193,19 @@ export function Header({
           <SettingsIcon size={15} strokeWidth={1.3} />
           <span className="hidden sm:inline">Settings</span>
         </button>
+
+        {repositoryUrl && (
+          <a
+            href={repositoryUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            title="GitHub repository"
+            aria-label="GitHub repository"
+            className="inline-flex items-center justify-center rounded-lg border border-line bg-card p-2 text-ink-2 transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft hover:text-ink active:scale-[0.98]"
+          >
+            <Github size={15} strokeWidth={1.3} aria-hidden="true" />
+          </a>
+        )}
 
         {authEnabled && onLogout && (
           <button
