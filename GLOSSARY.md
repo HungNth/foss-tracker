@@ -10,12 +10,16 @@ A personal tracker that monitors updates across selected and starred GitHub repo
 A GitHub repository actively monitored for updates, together with synced repository metadata (such as description, language, and GitHub topics) and personal curation (Group, Priority, Track Mode, notes, and optional local update command).
 _Avoid_: Project, package, item, entry
 
+**Tracked Gist**:
+A GitHub gist actively monitored for updates, sharing a Tracked Repo's curation (Group, Priority, notes, Seen Marker) but tracked only by its revisions, since gists have no Releases or Tags.
+_Avoid_: Snippet, paste, Tracked Repo (when the gist distinction matters)
+
 **Repo Origin**:
 The provenance of a Tracked Repo: imported from GitHub Stars (`starred`), added or customized manually (`custom`), or both (`custom+starred`).
 _Avoid_: Source type, kind
 
 **Excluded Repo**:
-A starred GitHub repository explicitly muted so automatic star synchronization skips it without unstarring it on GitHub.
+A starred GitHub repository or gist explicitly muted so automatic star synchronization skips it without unstarring it on GitHub.
 _Avoid_: Ignored repo, blacklisted repo, hidden repo
 
 **Group**:
@@ -33,7 +37,7 @@ _Avoid_: Watch mode, sync mode, strategy
 ### Updates & Attention
 
 **Update**:
-A recorded version or change snapshot for a Tracked Repo—specifically a Release, a Git Tag, or a Commit—with its label, timestamp, and optional release summary or notes.
+A recorded version or change snapshot for a Tracked Repo or Tracked Gist—specifically a Release, a Git Tag, or a Commit (a gist revision counts as a Commit)—with its label, timestamp, and optional release summary or notes.
 _Avoid_: Event, notification, entry
 
 **Latest Update**:

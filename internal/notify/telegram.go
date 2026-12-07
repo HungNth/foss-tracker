@@ -260,6 +260,10 @@ func (t *TelegramNotifier) sendHTML(ctx context.Context, cfg domain.TelegramConf
 func FormatInstantHTML(ev domain.UpdateNotice) string {
 	var b strings.Builder
 	kindLabel := formatUpdateKindLabel(ev.Update)
+	linkText := "Open on GitHub"
+	if ev.Repo.Kind == domain.ItemGist {
+		kindLabel, linkText = "Gist revision", "Open gist"
+	}
 	fmt.Fprintf(
 		&b,
 		"[P%d] <b>%s</b> — <code>%s</code> (%s)",
@@ -290,7 +294,7 @@ func FormatInstantHTML(ev domain.UpdateNotice) string {
 	}
 
 	if link := safeTelegramURL(ev.Update.URL, ev.Repo.HTMLURL); link != "" {
-		fmt.Fprintf(&b, "\n\n<a href=\"%s\">Open on GitHub</a>", html.EscapeString(link))
+		fmt.Fprintf(&b, "\n\n<a href=\"%s\">%s</a>", html.EscapeString(link), linkText)
 	}
 
 	return b.String()
@@ -327,6 +331,9 @@ func FormatDigestHTMLChunks(updates []domain.UpdateNotice) []string {
 		pre := ""
 		if ev.Update.IsPrerelease {
 			pre = " · Pre-release"
+		}
+		if ev.Repo.Kind == domain.ItemGist {
+			pre = " · Gist revision"
 		}
 		line := fmt.Sprintf(
 			"• [P%d] %s <code>%s</code> · %s%s",

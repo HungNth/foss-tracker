@@ -145,6 +145,7 @@ func (s *Store) UpsertGroup(g domain.Group) error {
 
 // CreateRepoInput holds parameters for inserting or upserting a custom Tracked Repo.
 type CreateRepoInput struct {
+	Kind               domain.ItemKind
 	FullName           string
 	GroupID            string
 	Priority           domain.Priority
@@ -165,11 +166,25 @@ func (s *Store) UpsertCustomRepo(in CreateRepoInput) (domain.TrackedRepo, error)
 	if in.Priority < 1 || in.Priority > 3 {
 		in.Priority = domain.PriorityMedium
 	}
+	if in.Kind == "" {
+		in.Kind = domain.ItemRepo
+	}
+	if in.Kind == domain.ItemGist {
+		if (in.TrackMode != "" && in.TrackMode != domain.TrackAuto && in.TrackMode != domain.TrackCommit) ||
+			in.IncludePrereleases || strings.TrimSpace(in.BranchOverride) != "" {
+			return domain.TrackedRepo{}, fmt.Errorf("%w: gists only support track_mode %q and have no prereleases or branches", ErrConflict, domain.TrackCommit)
+		}
+		in.TrackMode = domain.TrackCommit
+	}
 	if in.TrackMode == "" {
 		in.TrackMode = domain.TrackAuto
 	}
 	if in.GroupID == "" {
 		in.GroupID = "stars"
+	}
+	htmlURL := "https://github.com/" + fullName
+	if in.Kind == domain.ItemGist {
+		htmlURL = domain.GistHTMLURL(fullName)
 	}
 
 	tx, err := s.db.Begin()
@@ -193,10 +208,10 @@ func (s *Store) UpsertCustomRepo(in CreateRepoInput) (domain.TrackedRepo, error)
 		res, err := tx.Exec(`
 			INSERT INTO tracked_repos (
 				full_name, html_url, group_id, priority, origin, track_mode,
-				include_prereleases, branch_override, update_cmd, note, status
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')
-		`, fullName, "https://github.com/"+fullName, in.GroupID, int(in.Priority), string(domain.OriginCustom), string(in.TrackMode),
-			boolToInt(in.IncludePrereleases), in.BranchOverride, in.UpdateCmd, in.Note)
+				include_prereleases, branch_override, update_cmd, note, status, kind
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+		`, fullName, htmlURL, in.GroupID, int(in.Priority), string(domain.OriginCustom), string(in.TrackMode),
+			boolToInt(in.IncludePrereleases), in.BranchOverride, in.UpdateCmd, in.Note, string(in.Kind))
 		if err != nil {
 			return domain.TrackedRepo{}, err
 		}
@@ -264,7 +279,8 @@ func (s *Store) queryRepos(whereAndOrder string, args ...any) ([]domain.TrackedR
 			r.latest_kind, r.latest_label, r.latest_title, r.latest_summary, r.latest_body,
 			r.latest_published_at, r.latest_url, r.latest_is_prerelease,
 			r.branch_sha, r.branch_message, r.branch_committed_at, r.branch_url,
-			r.stale_release, r.seen_label, r.bootstrapped, r.notifications_muted, r.status, r.error_message, r.last_fetched_at
+			r.stale_release, r.seen_label, r.bootstrapped, r.notifications_muted, r.status, r.error_message, r.last_fetched_at,
+			r.kind, r.gist_pushed_at, r.gist_files
 		FROM tracked_repos r
 	` + whereAndOrder
 
@@ -281,7 +297,7 @@ func (s *Store) queryRepos(whereAndOrder string, args ...any) ([]domain.TrackedR
 		var topicsRaw, origin, mode string
 		var lKind, lLabel, lTitle, lSum, lBody, lPub, lURL string
 		var bSHA, bMsg, bComm, bURL string
-		var lastFetched string
+		var lastFetched, kind, gistFiles string
 
 		if err := rows.Scan(
 			&r.ID, &r.FullName, &r.Description, &r.HTMLURL, &r.Stars, &r.Language, &topicsRaw,
@@ -290,8 +306,16 @@ func (s *Store) queryRepos(whereAndOrder string, args ...any) ([]domain.TrackedR
 			&lKind, &lLabel, &lTitle, &lSum, &lBody, &lPub, &lURL, &latestPre,
 			&bSHA, &bMsg, &bComm, &bURL,
 			&stale, &r.SeenLabel, &bootstrapped, &notificationsMuted, &r.Status, &r.Error, &lastFetched,
+			&kind, &r.GistPushedAt, &gistFiles,
 		); err != nil {
 			return nil, err
+		}
+
+		r.Kind = domain.ItemKind(kind)
+		if gistFiles != "" {
+			if err := json.Unmarshal([]byte(gistFiles), &r.GistFiles); err != nil {
+				return nil, fmt.Errorf("decode gist_files for repo %d: %w", r.ID, err)
+			}
 		}
 
 		r.Topics = splitTopics(topicsRaw)
@@ -348,6 +372,8 @@ type RepoSnapshotUpdate struct {
 	BranchCommit  *domain.DefaultBranchActivity
 	StaleRelease  bool
 	History       []domain.Update
+	GistPushedAt  string
+	GistFiles     []domain.GistFile
 	FetchedAt     time.Time
 }
 
@@ -433,8 +459,18 @@ func (s *Store) ApplyRepoSnapshot(up RepoSnapshotUpdate) (bool, error) {
 		bURL = up.BranchCommit.URL
 	}
 
+	gistFiles := ""
+	if len(up.GistFiles) > 0 {
+		raw, err := json.Marshal(up.GistFiles)
+		if err != nil {
+			return false, err
+		}
+		gistFiles = string(raw)
+	}
+
 	_, err = tx.Exec(`
 		UPDATE tracked_repos SET
+			gist_pushed_at = ?, gist_files = ?,
 			full_name = ?, description = ?, html_url = ?, stars = ?, language = ?, topics = ?,
 			archived = ?, is_private = ?,
 			latest_kind = ?, latest_label = ?, latest_title = ?, latest_summary = ?, latest_body = ?,
@@ -443,7 +479,7 @@ func (s *Store) ApplyRepoSnapshot(up RepoSnapshotUpdate) (bool, error) {
 			stale_release = ?, seen_label = ?, bootstrapped = ?,
 			status = 'ok', error_message = '', last_fetched_at = ?
 		WHERE id = ?
-	`, targetName, up.Description, up.HTMLURL, up.Stars, up.Language, joinTopics(up.Topics),
+	`, up.GistPushedAt, gistFiles, targetName, up.Description, up.HTMLURL, up.Stars, up.Language, joinTopics(up.Topics),
 		boolToInt(up.Archived), boolToInt(up.IsPrivate),
 		lKind, lLabel, lTitle, lSum, lBody, lPub, lURL, lPre,
 		bSHA, bMsg, bComm, bURL,
@@ -589,6 +625,12 @@ func (s *Store) GetFeed(filter domain.FeedFilter, now time.Time) (domain.FeedRes
 			string(domain.KindTag):     0,
 			string(domain.KindCommit):  0,
 		},
+	}
+
+	for _, r := range allRepos {
+		if r.Kind == domain.ItemGist {
+			stats.GistCount++
+		}
 	}
 
 	groupIndex := make(map[string]int, len(groups))

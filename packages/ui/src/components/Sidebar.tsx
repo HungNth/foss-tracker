@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Ban, Bell, Flame, FolderPlus, Layers, Menu, X } from "lucide-react";
+import { Ban, Bell, FileCode2, Flame, FolderPlus, Layers, Menu, X } from "lucide-react";
 import type { FeedStats, Group } from "../types";
 
 interface SidebarProps {
@@ -36,6 +36,7 @@ export function Sidebar({ groups, stats, activeView, onSelectView, onManageGroup
     { id: "all", label: "All", count: stats.unread_total, total: stats.visible_repos, icon: Layers },
     { id: "unread", label: "Unread", count: stats.unread_total, icon: Bell },
     { id: "p1", label: "Priority 1", count: stats.p1_unread, icon: Flame },
+    { id: "gists", label: "Gists", count: stats.gist_count, icon: FileCode2 },
     { id: "excluded", label: "Excluded", count: stats.excluded_count, icon: Ban },
   ];
 

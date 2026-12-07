@@ -12,13 +12,14 @@ import (
 
 // StarredRepoInput represents one repository returned by GitHub Stars pagination.
 type StarredRepoInput struct {
+	Kind      domain.ItemKind
 	FullName  string
 	IsPrivate bool
 }
 
 // ListExcludedRepos returns all Excluded Repos ordered by most recently excluded.
 func (s *Store) ListExcludedRepos() ([]domain.ExcludedRepo, error) {
-	rows, err := s.db.Query(`SELECT full_name, reason, excluded_at FROM excluded_repos ORDER BY excluded_at DESC, full_name ASC`)
+	rows, err := s.db.Query(`SELECT full_name, reason, excluded_at, kind FROM excluded_repos ORDER BY excluded_at DESC, full_name ASC`)
 	if err != nil {
 		return nil, err
 	}
@@ -27,10 +28,11 @@ func (s *Store) ListExcludedRepos() ([]domain.ExcludedRepo, error) {
 	var out []domain.ExcludedRepo
 	for rows.Next() {
 		var e domain.ExcludedRepo
-		var ts string
-		if err := rows.Scan(&e.FullName, &e.Reason, &ts); err != nil {
+		var ts, kind string
+		if err := rows.Scan(&e.FullName, &e.Reason, &ts, &kind); err != nil {
 			return nil, err
 		}
+		e.Kind = domain.ItemKind(kind)
 		e.ExcludedAt = parseTime(ts)
 		out = append(out, e)
 	}
@@ -54,10 +56,10 @@ func (s *Store) AddExcludedRepo(fullName, reason string, now time.Time) error {
 	defer func() { _ = tx.Rollback() }()
 
 	if _, err := tx.Exec(`
-		INSERT INTO excluded_repos (full_name, reason, excluded_at)
-		VALUES (?, ?, ?)
+		INSERT INTO excluded_repos (full_name, reason, excluded_at, kind)
+		VALUES (?, ?, ?, ?)
 		ON CONFLICT(full_name) DO UPDATE SET reason = excluded.reason, excluded_at = excluded.excluded_at
-	`, fullName, reason, formatTime(now)); err != nil {
+	`, fullName, reason, formatTime(now), string(domain.KindOfSlug(fullName))); err != nil {
 		return err
 	}
 
@@ -90,8 +92,8 @@ func (s *Store) ExcludeRepoByID(id int64, reason string, now time.Time) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var fullName, origin string
-	if err := tx.QueryRow(`SELECT full_name, origin FROM tracked_repos WHERE id = ?`, id).Scan(&fullName, &origin); err != nil {
+	var fullName, origin, kind string
+	if err := tx.QueryRow(`SELECT full_name, origin, kind FROM tracked_repos WHERE id = ?`, id).Scan(&fullName, &origin, &kind); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -102,10 +104,10 @@ func (s *Store) ExcludeRepoByID(id int64, reason string, now time.Time) error {
 	}
 
 	if _, err := tx.Exec(`
-		INSERT INTO excluded_repos (full_name, reason, excluded_at)
-		VALUES (?, ?, ?)
-		ON CONFLICT(full_name) DO UPDATE SET reason = excluded.reason, excluded_at = excluded.excluded_at
-	`, fullName, reason, formatTime(now)); err != nil {
+		INSERT INTO excluded_repos (full_name, reason, excluded_at, kind)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT(full_name) DO UPDATE SET reason = excluded.reason, excluded_at = excluded.excluded_at, kind = excluded.kind
+	`, fullName, reason, formatTime(now), kind); err != nil {
 		return err
 	}
 
@@ -129,8 +131,8 @@ func (s *Store) RestoreExcludedRepo(fullName string) (domain.TrackedRepo, error)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var storedFullName string
-	if err := tx.QueryRow(`SELECT full_name FROM excluded_repos WHERE full_name = ? COLLATE NOCASE`, trimmed).Scan(&storedFullName); err != nil {
+	var storedFullName, kind string
+	if err := tx.QueryRow(`SELECT full_name, kind FROM excluded_repos WHERE full_name = ? COLLATE NOCASE`, trimmed).Scan(&storedFullName, &kind); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return domain.TrackedRepo{}, ErrNotFound
 		}
@@ -160,11 +162,15 @@ func (s *Store) RestoreExcludedRepo(fullName string) (domain.TrackedRepo, error)
 			defaultGroup = "stars"
 		}
 
+		htmlURL, trackMode := "https://github.com/"+storedFullName, domain.TrackAuto
+		if domain.ItemKind(kind) == domain.ItemGist {
+			htmlURL, trackMode = domain.GistHTMLURL(storedFullName), domain.TrackCommit
+		}
 		res, err := tx.Exec(`
 			INSERT INTO tracked_repos (
-				full_name, html_url, is_private, group_id, priority, origin, track_mode, status
-			) VALUES (?, ?, 0, ?, ?, 'starred', 'auto', 'pending')
-		`, storedFullName, "https://github.com/"+storedFullName, defaultGroup, int(defaultPrio))
+				full_name, html_url, is_private, group_id, priority, origin, track_mode, status, kind
+			) VALUES (?, ?, 0, ?, ?, 'starred', ?, 'pending', ?)
+		`, storedFullName, htmlURL, defaultGroup, int(defaultPrio), string(trackMode), kind)
 		if err != nil {
 			return domain.TrackedRepo{}, err
 		}
@@ -226,7 +232,7 @@ func (s *Store) ReconcileStarredRepos(starred []StarredRepoInput, settings domai
 
 	starredSet := make(map[string]StarredRepoInput, len(starred))
 	for _, st := range starred {
-		if settings.ExcludePrivate && st.IsPrivate {
+		if settings.ExcludePrivate && st.IsPrivate && st.Kind != domain.ItemGist {
 			continue
 		}
 		key := strings.ToLower(strings.TrimSpace(st.FullName))
@@ -281,11 +287,15 @@ func (s *Store) ReconcileStarredRepos(starred []StarredRepoInput, settings domai
 			}
 			continue
 		}
+		kind, htmlURL, trackMode := domain.ItemRepo, "https://github.com/"+st.FullName, domain.TrackAuto
+		if st.Kind == domain.ItemGist {
+			kind, htmlURL, trackMode = domain.ItemGist, domain.GistHTMLURL(st.FullName), domain.TrackCommit
+		}
 		if _, err := tx.Exec(`
 			INSERT INTO tracked_repos (
-				full_name, html_url, is_private, group_id, priority, origin, track_mode, status
-			) VALUES (?, ?, ?, ?, ?, 'starred', 'auto', 'pending')
-		`, st.FullName, "https://github.com/"+st.FullName, boolToInt(st.IsPrivate), defaultGroup, int(settings.StarsDefaultPrio)); err != nil {
+				full_name, html_url, is_private, group_id, priority, origin, track_mode, status, kind
+			) VALUES (?, ?, ?, ?, ?, 'starred', ?, 'pending', ?)
+		`, st.FullName, htmlURL, boolToInt(st.IsPrivate), defaultGroup, int(settings.StarsDefaultPrio), string(trackMode), string(kind)); err != nil {
 			return err
 		}
 	}

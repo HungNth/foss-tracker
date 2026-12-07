@@ -6,6 +6,7 @@ import {
   Clock,
   Copy,
   ExternalLink,
+  FileCode2,
   FlaskConical,
   GitCommitHorizontal,
   RefreshCw,
@@ -13,7 +14,14 @@ import {
   TagIcon,
 } from "lucide-react";
 import type { Group, TrackedRepo, ViewMode } from "../types";
-import { copyTextToClipboard, formatCompactStars, formatLocalDateTime, formatRelativeTime, safeHttpsUrl } from "../utils";
+import {
+  copyTextToClipboard,
+  formatCompactStars,
+  formatLocalDateTime,
+  formatRelativeTime,
+  repoDisplayName,
+  safeHttpsUrl,
+} from "../utils";
 
 interface RepoListProps {
   repos: TrackedRepo[];
@@ -39,6 +47,14 @@ function KindBadge({ repo }: { repo: TrackedRepo }) {
     return (
       <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-soft px-2 py-0.5 text-[12px] text-muted">
         <span>Pending</span>
+      </span>
+    );
+  }
+  if (repo.kind === "gist") {
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-commit/15 px-2 py-0.5 text-[12px] font-medium text-commit">
+        <GitCommitHorizontal size={12} strokeWidth={1.5} />
+        <span>Revision</span>
       </span>
     );
   }
@@ -88,6 +104,19 @@ function CopyCmdButton({ cmd }: { cmd: string }) {
       {copied ? <Check size={13} className="text-up" /> : <Copy size={13} strokeWidth={1.3} />}
       <span>{copied ? "Copied" : "Copy cmd"}</span>
     </button>
+  );
+}
+
+function GistBadge({ repo }: { repo: TrackedRepo }) {
+  if (repo.kind !== "gist") return null;
+  return (
+    <span
+      title={repo.full_name}
+      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-line bg-soft px-1.5 py-0.5 text-[11px] font-medium text-ink-2"
+    >
+      <FileCode2 size={11} strokeWidth={1.4} />
+      <span>Gist</span>
+    </span>
   );
 }
 
@@ -233,8 +262,9 @@ export const RepoList = memo(function RepoList({
                       onClick={() => onSelectRepo(repo)}
                       className="min-w-0 truncate text-left text-[13px] font-medium text-ink hover:text-accent"
                     >
-                      {repo.full_name}
+                      {repoDisplayName(repo)}
                     </button>
+                    <GistBadge repo={repo} />
                     <RepoExternalLink repo={repo} />
                   </div>
                   {grp && (
@@ -360,8 +390,9 @@ export const RepoList = memo(function RepoList({
                       onClick={() => onSelectRepo(repo)}
                       className="min-w-0 truncate text-left text-[15px] font-semibold text-ink hover:text-accent"
                     >
-                      {repo.full_name}
+                      {repoDisplayName(repo)}
                     </button>
+                    <GistBadge repo={repo} />
                     <RepoExternalLink repo={repo} />
                   </div>
                   <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-muted">

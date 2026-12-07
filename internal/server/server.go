@@ -489,8 +489,27 @@ func (s *Server) handleCreateRepo(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
+	kind, fullName := domain.ItemRepo, body.Repo
+	if domain.LooksLikeGist(body.Repo) {
+		ref, err := domain.ParseGistRef(body.Repo)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		fullName, err = s.syncer.ResolveGist(r.Context(), ref)
+		switch {
+		case errors.Is(err, collector.ErrGistNotFound):
+			writeError(w, http.StatusNotFound, err.Error())
+			return
+		case err != nil:
+			writeError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		kind = domain.ItemGist
+	}
 	created, err := s.store.UpsertCustomRepo(store.CreateRepoInput{
-		FullName:           body.Repo,
+		Kind:               kind,
+		FullName:           fullName,
 		GroupID:            body.GroupID,
 		Priority:           body.Priority,
 		TrackMode:          body.TrackMode,

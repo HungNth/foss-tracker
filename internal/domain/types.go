@@ -11,6 +11,20 @@ const (
 	OriginCustomStarred RepoOrigin = "custom+starred"
 )
 
+// ItemKind distinguishes a Tracked Repo from a Tracked Gist.
+type ItemKind string
+
+const (
+	ItemRepo ItemKind = "repo"
+	ItemGist ItemKind = "gist"
+)
+
+// GistFile describes one file inside a Tracked Gist.
+type GistFile struct {
+	Name     string `json:"name"`
+	Language string `json:"language,omitempty"`
+}
+
 // TrackMode determines which signal counts as a Tracked Repo's Latest Update.
 type TrackMode string
 
@@ -85,6 +99,9 @@ type TrackedRepo struct {
 	IsPrivate           bool                   `json:"is_private"`
 	GroupID             string                 `json:"group"`
 	Priority            Priority               `json:"priority"`
+	Kind                ItemKind               `json:"kind"`
+	GistFiles           []GistFile             `json:"gist_files,omitempty"`
+	GistPushedAt        string                 `json:"-"`
 	Origin              RepoOrigin             `json:"origin"`
 	TrackMode           TrackMode              `json:"track_mode"`
 	IncludePrereleases  bool                   `json:"include_prereleases"`
@@ -105,6 +122,7 @@ type TrackedRepo struct {
 
 // ExcludedRepo is a starred repository muted from star synchronization.
 type ExcludedRepo struct {
+	Kind       ItemKind  `json:"kind"`
 	FullName   string    `json:"full_name"`
 	Reason     string    `json:"reason,omitempty"`
 	ExcludedAt time.Time `json:"excluded_at"`
@@ -137,6 +155,7 @@ type FeedStats struct {
 	VisibleRepos   int            `json:"visible_repos"`
 	ArchivedHidden int            `json:"archived_hidden"`
 	ExcludedCount  int            `json:"excluded_count"`
+	GistCount      int            `json:"gist_count"`
 	UnreadTotal    int            `json:"unread_total"`
 	P1Total        int            `json:"p1_total"`
 	P1Unread       int            `json:"p1_unread"`
@@ -219,6 +238,15 @@ type ConfigYAML struct {
 	Stars         ConfigStarsYAML    `yaml:"stars"`
 	Groups        []ConfigGroupYAML  `yaml:"groups"`
 	Repos         []ConfigRepoYAML   `yaml:"repos"`
+	Gists         []ConfigGistYAML   `yaml:"gists,omitempty"`
+}
+
+// ConfigGistYAML models a manually added Tracked Gist inside config.yaml.
+type ConfigGistYAML struct {
+	Gist     string   `yaml:"gist"`
+	Group    string   `yaml:"group"`
+	Priority Priority `yaml:"priority"`
+	Note     string   `yaml:"note,omitempty"`
 }
 
 // ConfigStarsYAML models star synchronization settings inside config.yaml.
@@ -269,6 +297,7 @@ type RepoQueryFilter struct {
 // CompactRepo is a lightweight Tracked Repo projection omitting heavy release bodies.
 type CompactRepo struct {
 	ID            int64      `json:"id"`
+	Kind          ItemKind   `json:"kind"`
 	FullName      string     `json:"full_name"`
 	Description   string     `json:"description,omitempty"`
 	HTMLURL       string     `json:"html_url"`

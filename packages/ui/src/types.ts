@@ -1,3 +1,4 @@
+export type ItemKind = "repo" | "gist";
 export type RepoOrigin = "custom" | "starred" | "custom+starred";
 export type TrackMode = "auto" | "release" | "tag" | "commit";
 export type UpdateKind = "release" | "tag" | "commit";
@@ -42,8 +43,15 @@ export interface DefaultBranchActivity {
   url: string;
 }
 
+export interface GistFile {
+  name: string;
+  language?: string;
+}
+
 export interface TrackedRepo {
   id: number;
+  kind: ItemKind;
+  gist_files?: GistFile[];
   full_name: string;
   description?: string;
   html_url: string;
@@ -72,6 +80,7 @@ export interface TrackedRepo {
 }
 
 export interface ExcludedRepo {
+  kind: ItemKind;
   full_name: string;
   reason?: string;
   excluded_at: string;
@@ -101,6 +110,7 @@ export interface FeedStats {
   visible_repos: number;
   archived_hidden: number;
   excluded_count: number;
+  gist_count: number;
   unread_total: number;
   p1_total: number;
   p1_unread: number;

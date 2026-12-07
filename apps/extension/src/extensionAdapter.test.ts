@@ -253,4 +253,54 @@ describe("Ticket 09: Manifest V3 Extension Adapter & Background Cache", () => {
     expect(snap.feed?.repos.find((r) => r.id === 100)?.full_name).toBe("BurntSushi/ripgrep");
     expect(snap.feed?.stats.visible_repos).toBe(9);
   });
+
+  it("keeps gist_count in cached_feed across createRepo, excludeRepo, and deleteRepo of gists", async () => {
+    const mem = createMemoryStorage();
+    mem.localData.cached_feed = JSON.parse(JSON.stringify(KNOWN_TOTALS_FEED));
+    mem.syncData.serverUrl = "https://tracker.local";
+
+    const gist = {
+      ...KNOWN_TOTALS_FEED.repos.find((r) => r.id === 1)!,
+      id: 200,
+      kind: "gist" as const,
+      full_name: "octocat/a1b2c3d4e5f60718293a4b5c6d7e8f90",
+      origin: "starred" as const,
+      track_mode: "commit" as const,
+      status: "ok",
+    };
+    const fetchFn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/repos") && init?.method === "POST") {
+        return new Response(JSON.stringify(gist), { status: 201, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response(JSON.stringify({ status: "ok" }), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    const adapter = createExtensionAdapter({ storage: mem.storage, fetchFn });
+
+    await adapter.createRepo({
+      repo: "https://gist.github.com/octocat/a1b2c3d4e5f60718293a4b5c6d7e8f90",
+      group: "stars",
+      priority: 2,
+      track_mode: "commit",
+      include_prereleases: false,
+    });
+    let snap = await adapter.readCachedFeed!();
+    expect(snap.feed?.stats.gist_count).toBe(1);
+
+    await adapter.excludeRepo(200, "noisy");
+    snap = await adapter.readCachedFeed!();
+    expect(snap.feed?.stats.gist_count).toBe(0);
+    expect(snap.feed?.stats.excluded_count).toBe(1);
+
+    await adapter.createRepo({
+      repo: "octocat/a1b2c3d4e5f60718293a4b5c6d7e8f90",
+      group: "stars",
+      priority: 2,
+      track_mode: "commit",
+      include_prereleases: false,
+    });
+    await adapter.deleteRepo(200);
+    snap = await adapter.readCachedFeed!();
+    expect(snap.feed?.stats.gist_count).toBe(0);
+  });
 });
