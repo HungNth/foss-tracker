@@ -351,6 +351,18 @@ test.describe.serial("Real-Binary E2E & dashboard-design Visual QA", () => {
     };
 
     fakeGhServer = http.createServer((req, res) => {
+      if (req.method === "GET" && (req.url ?? "").startsWith("/gists/starred")) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify(
+            starredGistNames.map((name) => {
+              const g = fakeGists[name];
+              return { id: g.id, public: true, owner: { login: g.owner } };
+            })
+          )
+        );
+        return;
+      }
       const restMatch = req.method === "GET" ? /^\/gists\/([^/?]+)(\/commits)?/.exec(req.url ?? "") : null;
       if (restMatch) {
         const gist = fakeGists[restMatch[1]];
@@ -390,16 +402,6 @@ test.describe.serial("Real-Binary E2E & dashboard-design Visual QA", () => {
                 { nameWithOwner: "owner/fresh-star", isPrivate: false },
                 { nameWithOwner: "owner/archived-star", isPrivate: false },
               ],
-            },
-          };
-        } else if (q.includes("StarredGists")) {
-          data.viewer = {
-            starredGists: {
-              pageInfo: { hasNextPage: false, endCursor: "" },
-              nodes: starredGistNames.map((name) => {
-                const g = fakeGists[name];
-                return { name: g.id, isPublic: true, owner: { login: g.owner } };
-              }),
             },
           };
         } else if (q.includes("BatchGists")) {

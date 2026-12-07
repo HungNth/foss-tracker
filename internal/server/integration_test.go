@@ -120,6 +120,19 @@ func (f *fakeGitHubHandler) gistNode(g *fakeGist) map[string]any {
 var gistAliasRe = regexp.MustCompile(`(g\d+):\s*user\(login:\s*"([^"]+)"\)\s*\{\s*gist\(name:\s*"([^"]+)"\)`)
 
 func (f *fakeGitHubHandler) serveGistREST(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/gists/starred" {
+		f.mu.Lock()
+		nodes := make([]map[string]any, 0, len(f.starredGists))
+		for _, name := range f.starredGists {
+			if g, ok := f.gists[strings.ToLower(name)]; ok {
+				nodes = append(nodes, map[string]any{"id": g.ID, "public": g.IsPublic, "owner": map[string]any{"login": g.Owner}})
+			}
+		}
+		f.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(nodes)
+		return
+	}
 	f.gistRESTCalls.Add(1)
 	f.mu.Lock()
 	f.requests = append(f.requests, "REST "+r.URL.RequestURI())
@@ -193,22 +206,7 @@ func (f *fakeGitHubHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	data := make(map[string]any)
 	var gqlErrors []map[string]any
 
-	if strings.Contains(body.Query, "StarredGists") {
-		f.mu.Lock()
-		nodes := make([]map[string]any, 0, len(f.starredGists))
-		for _, name := range f.starredGists {
-			if g, ok := f.gists[strings.ToLower(name)]; ok {
-				nodes = append(nodes, map[string]any{"name": g.ID, "isPublic": g.IsPublic, "owner": map[string]any{"login": g.Owner}})
-			}
-		}
-		f.mu.Unlock()
-		data["viewer"] = map[string]any{
-			"starredGists": map[string]any{
-				"pageInfo": map[string]any{"hasNextPage": false, "endCursor": ""},
-				"nodes":    nodes,
-			},
-		}
-	} else if strings.Contains(body.Query, "BatchGists") {
+	if strings.Contains(body.Query, "BatchGists") {
 		for _, m := range gistAliasRe.FindAllStringSubmatch(body.Query, -1) {
 			alias, owner, id := m[1], m[2], m[3]
 			f.mu.Lock()
@@ -671,9 +669,9 @@ func TestTicket01_BatchingAndSingleFlight(t *testing.T) {
 	}
 	wg.Wait()
 
-	// Single-flight coalescing: 1 stars call + 1 starred gists call + 4 Pass 1 batches (60 / 15) + 6 Pass 2 tag batches (60 / 10) = 12.
-	if got := gh.requestCount.Load(); got != 12 {
-		t.Fatalf("expected 12 GraphQL requests from single-flight run (1 stars + 1 starred gists + 4 pass1 + 6 pass2), got %d", got)
+	// Single-flight coalescing: 1 stars call + 4 Pass 1 batches (60 / 15) + 6 Pass 2 tag batches (60 / 10) = 11.
+	if got := gh.requestCount.Load(); got != 11 {
+		t.Fatalf("expected 11 GraphQL requests from single-flight run (1 stars + 4 pass1 + 6 pass2), got %d", got)
 	}
 	firstID := runs[0].ID
 	for i, r := range runs {
