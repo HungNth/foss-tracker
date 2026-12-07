@@ -10,6 +10,28 @@ import type {
   UpdateKind,
 } from "./types";
 
+export function isGist(repo: Pick<TrackedRepo, "kind">): boolean {
+  return repo.kind === "gist";
+}
+
+/** Gists are named by description, then first filename; repos by `owner/name`. */
+export function repoDisplayName(repo: Pick<TrackedRepo, "kind" | "full_name" | "description" | "gist_files">): string {
+  if (repo.kind !== "gist") return repo.full_name;
+  return repo.description?.trim() || repo.gist_files?.[0]?.name || repo.full_name;
+}
+
+const GIST_ID = /^[0-9a-f]{20,32}$/i;
+
+/** Mirrors the server's Add-input detection: gist URL, bare gist ID, or `owner/<gist_id>`. */
+export function looksLikeGist(input: string): boolean {
+  const value = input.trim();
+  if (!value) return false;
+  if (value.toLowerCase().includes("gist.github.com")) return true;
+  if (GIST_ID.test(value)) return true;
+  const [owner, id, ...rest] = value.split("/");
+  return rest.length === 0 && !!owner && !!id && GIST_ID.test(id);
+}
+
 export function formatRelativeTime(iso: string | undefined, now: Date = new Date()): string {
   if (!iso) return "—";
   const ts = Date.parse(iso);
@@ -55,7 +77,7 @@ export function safeHttpsUrl(raw: string | undefined): string | null {
 }
 
 export interface ClientFilterState {
-  sidebarView: "all" | "unread" | "p1" | "stale" | "errors" | "excluded" | string; // group id when not smart view
+  sidebarView: "all" | "unread" | "p1" | "stale" | "errors" | "gists" | "excluded" | string; // group id when not smart view
   priority: 0 | 1 | 2 | 3;
   kind: "" | UpdateKind;
   unreadOnly: boolean;
@@ -64,6 +86,8 @@ export interface ClientFilterState {
   query: string;
   sort: SortMode;
 }
+
+const SMART_VIEWS = new Set(["all", "unread", "p1", "stale", "errors", "gists"]);
 
 export const DEFAULT_FILTER: ClientFilterState = {
   sidebarView: "all",
@@ -97,12 +121,9 @@ export function filterAndSortRepos(
     else if (filter.sidebarView === "p1" && r.priority !== 1) return false;
     else if (filter.sidebarView === "stale" && !r.stale_release) return false;
     else if (filter.sidebarView === "errors" && r.status !== "error") return false;
+    else if (filter.sidebarView === "gists" && r.kind !== "gist") return false;
     else if (
-      filter.sidebarView !== "all" &&
-      filter.sidebarView !== "unread" &&
-      filter.sidebarView !== "p1" &&
-      filter.sidebarView !== "stale" &&
-      filter.sidebarView !== "errors" &&
+      !SMART_VIEWS.has(filter.sidebarView) &&
       r.group !== filter.sidebarView
     ) {
       return false;
@@ -201,6 +222,9 @@ function applyRepoDelta(
     return;
   }
   stats.visible_repos = Math.max(0, stats.visible_repos + sign);
+  if (repo.kind === "gist") {
+    stats.gist_count = Math.max(0, (stats.gist_count ?? 0) + sign);
+  }
   if (repo.unread) {
     stats.unread_total = Math.max(0, stats.unread_total + sign);
   }

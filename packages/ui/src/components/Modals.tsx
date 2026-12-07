@@ -12,7 +12,7 @@ import { BrandLogo } from "./BrandLogo";
 import { useBackdropDismiss } from "./useBackdropDismiss";
 import { useBodyScrollLock } from "./useBodyScrollLock";
 import { useOverlayPresence } from "./useOverlayPresence";
-import { copyTextToClipboard } from "../utils";
+import { copyTextToClipboard, looksLikeGist } from "../utils";
 
 const MODAL_EXIT_MS = 150;
 
@@ -63,6 +63,7 @@ export function AddRepoModal({
 
   const isOpenVisual = phase === "open";
   const isClosing = phase === "closing";
+  const gist = looksLikeGist(repo);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -73,9 +74,9 @@ export function AddRepoModal({
         repo: repo.trim(),
         group,
         priority,
-        track_mode: trackMode,
-        include_prereleases: includePre,
-        branch_override: branchOverride.trim() || undefined,
+        track_mode: gist ? "commit" : trackMode,
+        include_prereleases: gist ? false : includePre,
+        branch_override: gist ? undefined : branchOverride.trim() || undefined,
         update_cmd: updateCmd.trim() || undefined,
         note: note.trim() || undefined,
       });
@@ -117,15 +118,16 @@ export function AddRepoModal({
           {error && <p className="rounded-lg bg-down/10 px-3 py-2 text-[12px] text-down">{error}</p>}
 
           <label className="flex flex-col gap-1 text-[12px] text-ink-2">
-            <span>Repository (owner/name)</span>
+            <span>Repository (owner/name) or gist URL</span>
             <input
               required
               type="text"
               value={repo}
               onChange={(e) => setRepo(e.target.value)}
-              placeholder="jdx/mise"
+              placeholder="jdx/mise or https://gist.github.com/user/id"
               className="h-9 rounded-lg border border-line bg-page px-2.5 text-[13px] text-ink"
             />
+            {gist && <span className="text-[12px] text-muted">Gist: tracked by revisions only.</span>}
           </label>
 
           <div className="grid grid-cols-2 gap-3">
@@ -154,6 +156,7 @@ export function AddRepoModal({
             </label>
           </div>
 
+          {!gist && (
           <div className="grid grid-cols-2 gap-3">
             <label className="flex flex-col gap-1 text-[12px] text-ink-2">
               <span>Track Mode</span>
@@ -175,11 +178,14 @@ export function AddRepoModal({
               />
             </label>
           </div>
+          )}
 
+          {!gist && (
           <label className="flex items-center gap-2 text-[12px] text-ink-2">
             <input type="checkbox" checked={includePre} onChange={(e) => setIncludePre(e.target.checked)} />
             <span>Include pre-releases</span>
           </label>
+          )}
 
           <label className="flex flex-col gap-1 text-[12px] text-ink-2">
             <span>Update command</span>

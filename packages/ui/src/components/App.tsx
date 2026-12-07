@@ -484,6 +484,7 @@ export function App({ adapter, now }: AppProps) {
     visible_repos: 0,
     archived_hidden: 0,
     excluded_count: 0,
+    gist_count: 0,
     unread_total: 0,
     p1_total: 0,
     p1_unread: 0,

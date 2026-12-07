@@ -185,6 +185,15 @@ func (s *Store) PatchRepo(id int64, patch RepoPatchInput) (domain.TrackedRepo, e
 		}
 		cur.Priority = *patch.Priority
 	}
+	if cur.Kind == domain.ItemGist {
+		if patch.TrackMode != nil && *patch.TrackMode != domain.TrackCommit {
+			return domain.TrackedRepo{}, fmt.Errorf("%w: gists only support track_mode %q", ErrConflict, domain.TrackCommit)
+		}
+		if (patch.IncludePrereleases != nil && *patch.IncludePrereleases) ||
+			(patch.BranchOverride != nil && strings.TrimSpace(*patch.BranchOverride) != "") {
+			return domain.TrackedRepo{}, fmt.Errorf("%w: gists have no prereleases or branches", ErrConflict)
+		}
+	}
 	if patch.TrackMode != nil {
 		switch *patch.TrackMode {
 		case domain.TrackAuto, domain.TrackRelease, domain.TrackTag, domain.TrackCommit:
@@ -348,6 +357,29 @@ func validateAndNormalizeConfigYAML(cfg *domain.ConfigYAML) error {
 		r.UpdateCmd = strings.TrimSpace(r.UpdateCmd)
 		r.Note = strings.TrimSpace(r.Note)
 	}
+
+	for i := range cfg.Gists {
+		g := &cfg.Gists[i]
+		ref, err := domain.ParseGistRef(g.Gist)
+		if err != nil || ref.Owner == "" {
+			return fmt.Errorf("%w: invalid gist %q (expected owner/gist_id)", ErrConflict, g.Gist)
+		}
+		g.Gist = ref.FullName()
+		g.Group = strings.TrimSpace(g.Group)
+		if g.Group == "" {
+			g.Group = cfg.Stars.DefaultGroup
+		}
+		if _, ok := groupIDs[g.Group]; !ok {
+			return fmt.Errorf("%w: gist %q references unknown group %q", ErrConflict, g.Gist, g.Group)
+		}
+		if g.Priority == 0 {
+			g.Priority = domain.PriorityMedium
+		}
+		if g.Priority < domain.PriorityHigh || g.Priority > domain.PriorityLow {
+			return fmt.Errorf("%w: gist %q priority must be 1, 2, or 3", ErrConflict, g.Gist)
+		}
+		g.Note = strings.TrimSpace(g.Note)
+	}
 	return nil
 }
 
@@ -438,8 +470,22 @@ func (s *Store) ImportConfigYAML(raw []byte, now time.Time) error {
 	}
 
 	// Build declaredRepos index first so exclusion reconciliation knows whether a repo is also custom-tracked.
-	declaredRepos := make(map[string]domain.ConfigRepoYAML, len(cfg.Repos))
+	type configItem struct {
+		domain.ConfigRepoYAML
+		Kind domain.ItemKind
+	}
+	items := make([]configItem, 0, len(cfg.Repos)+len(cfg.Gists))
 	for _, r := range cfg.Repos {
+		items = append(items, configItem{ConfigRepoYAML: r, Kind: domain.ItemRepo})
+	}
+	for _, g := range cfg.Gists {
+		items = append(items, configItem{
+			ConfigRepoYAML: domain.ConfigRepoYAML{Repo: g.Gist, Group: g.Group, Priority: g.Priority, TrackMode: domain.TrackCommit, Note: g.Note},
+			Kind:           domain.ItemGist,
+		})
+	}
+	declaredRepos := make(map[string]configItem, len(items))
+	for _, r := range items {
 		declaredRepos[strings.ToLower(r.Repo)] = r
 	}
 
@@ -452,10 +498,10 @@ func (s *Store) ImportConfigYAML(raw []byte, now time.Time) error {
 		lower := strings.ToLower(ex)
 		declaredExcluded[lower] = struct{}{}
 		if _, err := tx.Exec(`
-			INSERT INTO excluded_repos (full_name, reason, excluded_at)
-			VALUES (?, ?, ?)
+			INSERT INTO excluded_repos (full_name, reason, excluded_at, kind)
+			VALUES (?, ?, ?, ?)
 			ON CONFLICT(full_name) DO UPDATE SET excluded_at = excluded.excluded_at
-		`, ex, "imported from config.yaml", formatTime(now)); err != nil {
+		`, ex, "imported from config.yaml", formatTime(now), string(domain.KindOfSlug(ex))); err != nil {
 			return err
 		}
 		if _, isCustom := declaredRepos[lower]; !isCustom {
@@ -504,7 +550,11 @@ func (s *Store) ImportConfigYAML(raw []byte, now time.Time) error {
 	}
 
 	// 4. Reconcile Custom Tracked Repos: upsert declared, delete omitted custom, downgrade omitted custom+starred.
-	for _, r := range cfg.Repos {
+	for _, r := range items {
+		htmlURL := "https://github.com/" + r.Repo
+		if r.Kind == domain.ItemGist {
+			htmlURL = domain.GistHTMLURL(r.Repo)
+		}
 		var tid int64
 		var existingOrigin string
 		err := tx.QueryRow(`SELECT id, origin FROM tracked_repos WHERE full_name = ? COLLATE NOCASE`, r.Repo).Scan(&tid, &existingOrigin)
@@ -512,10 +562,10 @@ func (s *Store) ImportConfigYAML(raw []byte, now time.Time) error {
 			if _, err := tx.Exec(`
 				INSERT INTO tracked_repos (
 					full_name, html_url, group_id, priority, origin, track_mode,
-					include_prereleases, branch_override, update_cmd, note, status
-				) VALUES (?, ?, ?, ?, 'custom', ?, ?, ?, ?, ?, 'pending')
-			`, r.Repo, "https://github.com/"+r.Repo, r.Group, int(r.Priority), string(r.TrackMode),
-				boolToInt(r.IncludePrereleases), r.Branch, r.UpdateCmd, r.Note); err != nil {
+					include_prereleases, branch_override, update_cmd, note, status, kind
+				) VALUES (?, ?, ?, ?, 'custom', ?, ?, ?, ?, ?, 'pending', ?)
+			`, r.Repo, htmlURL, r.Group, int(r.Priority), string(r.TrackMode),
+				boolToInt(r.IncludePrereleases), r.Branch, r.UpdateCmd, r.Note, string(r.Kind)); err != nil {
 				return err
 			}
 		} else if err != nil {
@@ -570,7 +620,8 @@ func (s *Store) ImportConfigYAML(raw []byte, now time.Time) error {
 		case domain.OriginCustomStarred:
 			if _, err := tx.Exec(`
 				UPDATE tracked_repos
-				SET origin = 'starred', group_id = ?, priority = ?, track_mode = 'auto',
+				SET origin = 'starred', group_id = ?, priority = ?,
+					track_mode = CASE WHEN kind = 'gist' THEN 'commit' ELSE 'auto' END,
 					include_prereleases = 0, branch_override = '', update_cmd = '', note = ''
 				WHERE id = ?
 			`, cfg.Stars.DefaultGroup, int(cfg.Stars.DefaultPriority), cr.id); err != nil {
@@ -618,9 +669,19 @@ func (s *Store) ExportConfigYAML() ([]byte, error) {
 		}
 	}
 
-	cfgRepos := make([]domain.ConfigRepoYAML, len(repos))
-	for i, r := range repos {
-		cfgRepos[i] = domain.ConfigRepoYAML{
+	cfgRepos := make([]domain.ConfigRepoYAML, 0, len(repos))
+	var cfgGists []domain.ConfigGistYAML
+	for _, r := range repos {
+		if r.Kind == domain.ItemGist {
+			cfgGists = append(cfgGists, domain.ConfigGistYAML{
+				Gist:     r.FullName,
+				Group:    r.GroupID,
+				Priority: r.Priority,
+				Note:     r.Note,
+			})
+			continue
+		}
+		cfgRepos = append(cfgRepos, domain.ConfigRepoYAML{
 			Repo:               r.FullName,
 			Group:              r.GroupID,
 			Priority:           r.Priority,
@@ -629,7 +690,7 @@ func (s *Store) ExportConfigYAML() ([]byte, error) {
 			Branch:             r.BranchOverride,
 			UpdateCmd:          r.UpdateCmd,
 			Note:               r.Note,
-		}
+		})
 	}
 
 	out := domain.ConfigYAML{
@@ -643,6 +704,7 @@ func (s *Store) ExportConfigYAML() ([]byte, error) {
 		},
 		Groups: cfgGroups,
 		Repos:  cfgRepos,
+		Gists:  cfgGists,
 	}
 
 	return yaml.Marshal(out)

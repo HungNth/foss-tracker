@@ -7,6 +7,7 @@ import {
   ARCHIVED_STAR_FIXTURE_REPO,
   EXPECTED_KNOWN_TOTALS,
   FIXTURE_NOW,
+  GIST_FIXTURE_REPO,
   KNOWN_TOTALS_FEED,
   KNOWN_TOTALS_UPDATES,
 } from "./fixture";
@@ -26,7 +27,7 @@ import type {
   TrackedRepo,
   Update,
 } from "./types";
-import { channelRuleMatchesRepo } from "./utils";
+import { channelRuleMatchesRepo, looksLikeGist } from "./utils";
 
 function cloneFeed(feed: FeedResponse): FeedResponse {
   return JSON.parse(JSON.stringify(feed)) as FeedResponse;
@@ -71,6 +72,7 @@ function recomputeStats(feed: FeedResponse, excludedCount?: number): FeedRespons
       visible_repos: visible,
       archived_hidden: archivedHidden,
       excluded_count: excludedCount ?? feed.stats.excluded_count ?? 0,
+      gist_count: feed.repos.filter((r) => r.kind === "gist").length,
       unread_total: unread,
       p1_total: p1Total,
       p1_unread: p1Unread,
@@ -186,10 +188,13 @@ export function createTestAdapter(initial: FeedResponse = KNOWN_TOTALS_FEED): {
     },
     async createRepo(input: CreateRepoInput) {
       const nextId = Math.max(0, ...state.feed.repos.map((r) => r.id)) + 1;
+      const isGistInput = looksLikeGist(input.repo);
+      const fullName = isGistInput ? input.repo.replace(/^https?:\/\/gist\.github\.com\//, "").split("#")[0] : input.repo;
       const created: TrackedRepo = {
         id: nextId,
-        full_name: input.repo,
-        html_url: `https://github.com/${input.repo}`,
+        kind: isGistInput ? "gist" : "repo",
+        full_name: fullName,
+        html_url: `https://${isGistInput ? "gist.github.com" : "github.com"}/${fullName}`,
         stars: 0,
         archived: false,
         is_private: false,
@@ -205,7 +210,7 @@ export function createTestAdapter(initial: FeedResponse = KNOWN_TOTALS_FEED): {
         unread: false,
         status: "pending",
       };
-      state.excluded = state.excluded.filter((e) => e.full_name.toLowerCase() !== input.repo.toLowerCase());
+      state.excluded = state.excluded.filter((e) => e.full_name.toLowerCase() !== fullName.toLowerCase());
       state.feed.repos.push(created);
       state.feed = recomputeStats(state.feed, state.excluded.length);
       return created;
@@ -241,7 +246,7 @@ export function createTestAdapter(initial: FeedResponse = KNOWN_TOTALS_FEED): {
     async excludeRepo(repoId, reason) {
       const repo = state.feed.repos.find((r) => r.id === repoId);
       if (!repo) return;
-      state.excluded.push({ full_name: repo.full_name, reason, excluded_at: FIXTURE_NOW.toISOString() });
+      state.excluded.push({ kind: repo.kind, full_name: repo.full_name, reason, excluded_at: FIXTURE_NOW.toISOString() });
       state.feed.repos = state.feed.repos.filter((r) => r.id !== repoId);
       state.feed = recomputeStats(state.feed, state.excluded.length);
     },
@@ -255,8 +260,9 @@ export function createTestAdapter(initial: FeedResponse = KNOWN_TOTALS_FEED): {
       const nextId = Math.max(0, ...state.feed.repos.map((r) => r.id)) + 1;
       const restored: TrackedRepo = {
         id: nextId,
+        kind: target.kind,
         full_name: target.full_name,
-        html_url: `https://github.com/${target.full_name}`,
+        html_url: `https://${target.kind === "gist" ? "gist.github.com" : "github.com"}/${target.full_name}`,
         stars: 120,
         archived: false,
         is_private: false,
@@ -1741,5 +1747,103 @@ describe("Excluded Repos View & Instant Restore (Ticket 02)", () => {
     await user.click(within(restoredDrawer).getByRole("button", { name: "Close drawer" }));
     await user.click(within(sidebar).getByRole("button", { name: /^All/i }));
     await waitFor(() => expect(screen.getByText("owner/fresh-star")).toBeInTheDocument());
+  });
+});
+
+describe("Tracked Gists (Ticket 01-03)", () => {
+  function feedWithGist(): FeedResponse {
+    const feed = cloneFeed(KNOWN_TOTALS_FEED);
+    feed.repos.push({ ...GIST_FIXTURE_REPO } as TrackedRepo);
+    feed.stats.total_repos += 1;
+    feed.stats.visible_repos += 1;
+    feed.stats.unread_total += 1;
+    feed.stats.gist_count = 1;
+    return feed;
+  }
+
+  it("shows the Gists view with count, Gist badge, revision label, and a drawer without Track Mode controls", async () => {
+    const user = userEvent.setup();
+    const { adapter } = createTestAdapter(feedWithGist());
+    const patchSpy = vi.spyOn(adapter, "patchRepo");
+
+    render(<App adapter={adapter} now={FIXTURE_NOW} />);
+    await screen.findByTestId("repo-card-11");
+
+    const sidebar = screen.getByRole("complementary", { name: "Feed navigation" });
+    const gistsEntry = within(sidebar).getByRole("button", { name: /Gists/i });
+    expect(gistsEntry).toHaveTextContent("1");
+
+    const card = screen.getByTestId("repo-card-11");
+    expect(within(card).getByText("Handy shell prompt snippets")).toBeInTheDocument();
+    expect(within(card).getByText("Gist")).toBeInTheDocument();
+    expect(within(card).getByText("Revision")).toBeInTheDocument();
+    expect(within(card).getByText("abc1234")).toBeInTheDocument();
+
+    await user.click(gistsEntry);
+    await waitFor(() => expect(screen.queryByTestId("repo-card-1")).not.toBeInTheDocument());
+    expect(screen.getByTestId("repo-card-11")).toBeInTheDocument();
+
+    await user.click(within(screen.getByTestId("repo-card-11")).getByRole("button", { name: "Details" }));
+    const drawer = await screen.findByRole("dialog", { name: "octocat/a1b2c3d4e5f60718293a4b5c6d7e8f90 details" });
+    expect(within(drawer).getByText("prompt.sh")).toBeInTheDocument();
+    expect(within(drawer).getByText("README.txt")).toBeInTheDocument();
+    expect(within(drawer).queryByLabelText("Track Mode")).not.toBeInTheDocument();
+    expect(within(drawer).queryByLabelText("Branch override")).not.toBeInTheDocument();
+    expect(within(drawer).queryByText("Include pre-releases")).not.toBeInTheDocument();
+    expect(within(drawer).queryByRole("button", { name: "Switch to commit" })).not.toBeInTheDocument();
+    expect(within(drawer).getByRole("link", { name: /View all on GitHub/i })).toHaveAttribute(
+      "href",
+      "https://gist.github.com/octocat/a1b2c3d4e5f60718293a4b5c6d7e8f90/revisions"
+    );
+
+    await user.click(within(drawer).getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(patchSpy).toHaveBeenCalled());
+    expect(patchSpy.mock.calls[0][1]).toMatchObject({ track_mode: "commit", include_prereleases: false, branch_override: "" });
+  });
+
+  it("adds a gist from a URL and hides repo-only fields", async () => {
+    const user = userEvent.setup();
+    const { adapter } = createTestAdapter();
+    const createSpy = vi.spyOn(adapter, "createRepo");
+
+    render(<App adapter={adapter} now={FIXTURE_NOW} />);
+    await screen.findByTestId("repo-card-2");
+
+    await user.click(screen.getByRole("button", { name: "Add repo" }));
+    const addDialog = await screen.findByRole("dialog", { name: "Add Tracked Repo" });
+    expect(within(addDialog).getByLabelText("Track Mode")).toBeInTheDocument();
+    await user.type(within(addDialog).getByLabelText(/Repository/i), "https://gist.github.com/octocat/a1b2c3d4e5f60718293a4b5c6d7e8f90");
+    expect(within(addDialog).queryByLabelText("Track Mode")).not.toBeInTheDocument();
+    expect(within(addDialog).queryByLabelText("Branch override")).not.toBeInTheDocument();
+    expect(within(addDialog).getByText("Gist: tracked by revisions only.")).toBeInTheDocument();
+    await user.click(within(addDialog).getByRole("button", { name: "Add repository" }));
+    await waitFor(() => expect(createSpy).toHaveBeenCalled());
+    expect(createSpy.mock.calls[0][0]).toMatchObject({ track_mode: "commit", include_prereleases: false });
+
+    const sidebar = screen.getByRole("complementary", { name: "Feed navigation" });
+    await waitFor(() => expect(within(sidebar).getByRole("button", { name: /Gists/i })).toHaveTextContent("1"));
+  });
+
+  it("excludes a starred gist and restores it from the Excluded view with a Gist badge", async () => {
+    const user = userEvent.setup();
+    const { adapter } = createTestAdapter(feedWithGist());
+
+    render(<App adapter={adapter} now={FIXTURE_NOW} />);
+    await user.click(within(await screen.findByTestId("repo-card-11")).getByRole("button", { name: "Details" }));
+    const drawer = await screen.findByRole("dialog", { name: "octocat/a1b2c3d4e5f60718293a4b5c6d7e8f90 details" });
+    await user.click(within(drawer).getByRole("button", { name: "Exclude" }));
+    await waitFor(() => expect(screen.queryByTestId("repo-card-11")).not.toBeInTheDocument());
+
+    const sidebar = screen.getByRole("complementary", { name: "Feed navigation" });
+    await user.click(within(sidebar).getByRole("button", { name: /Excluded/i }));
+    const excludedView = await screen.findByRole("region", { name: "Excluded Repos" });
+    expect(within(excludedView).getByText("Gist")).toBeInTheDocument();
+    expect(within(excludedView).getByRole("link", { name: /Open octocat\/a1b2c3d4e5f60718293a4b5c6d7e8f90 on GitHub/i })).toHaveAttribute(
+      "href",
+      "https://gist.github.com/octocat/a1b2c3d4e5f60718293a4b5c6d7e8f90"
+    );
+    await user.click(within(excludedView).getByRole("button", { name: "Restore octocat/a1b2c3d4e5f60718293a4b5c6d7e8f90" }));
+    await waitFor(() => expect(within(excludedView).queryByRole("button", { name: /^Restore octocat/ })).not.toBeInTheDocument());
+    expect(within(sidebar).getByRole("button", { name: /Gists/i })).toHaveTextContent("1");
   });
 });

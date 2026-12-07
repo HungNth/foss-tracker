@@ -34,6 +34,20 @@ let baseUrl: string;
 let breakBrokenRepo = false;
 let failTelegram401 = false;
 let repoNodes: Record<string, unknown> = {};
+
+interface FakeGist {
+  owner: string;
+  id: string;
+  description: string;
+  pushedAt: string;
+  files: Array<{ name: string; language?: string }>;
+  commits: Array<{ version: string; committedAt: string; additions: number; deletions: number }>;
+}
+
+const MANUAL_GIST_ID = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
+const STARRED_GIST_ID = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
+const fakeGists: Record<string, FakeGist> = {};
+let starredGistNames: string[] = [];
 const tgCalls: TelegramPayload[] = [];
 
 test.describe.serial("Real-Binary E2E & dashboard-design Visual QA", () => {
@@ -316,7 +330,48 @@ test.describe.serial("Real-Binary E2E & dashboard-design Visual QA", () => {
       },
     };
 
+    fakeGists[MANUAL_GIST_ID] = {
+      owner: "octocat",
+      id: MANUAL_GIST_ID,
+      description: "Manual gist notes",
+      pushedAt: daysAgo(40),
+      files: [{ name: "notes.md", language: "Markdown" }],
+      commits: [{ version: "1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", committedAt: daysAgo(40), additions: 4, deletions: 0 }],
+    };
+    fakeGists[STARRED_GIST_ID] = {
+      owner: "hubot",
+      id: STARRED_GIST_ID,
+      description: "Starred shell helpers",
+      pushedAt: daysAgo(30),
+      files: [
+        { name: "helpers.sh", language: "Shell" },
+        { name: "LICENSE" },
+      ],
+      commits: [{ version: "2222222bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", committedAt: daysAgo(30), additions: 12, deletions: 2 }],
+    };
+
     fakeGhServer = http.createServer((req, res) => {
+      const restMatch = req.method === "GET" ? /^\/gists\/([^/?]+)(\/commits)?/.exec(req.url ?? "") : null;
+      if (restMatch) {
+        const gist = fakeGists[restMatch[1]];
+        res.writeHead(gist ? 200 : 404, { "Content-Type": "application/json" });
+        if (!gist) {
+          res.end(JSON.stringify({ message: "Not Found" }));
+        } else if (restMatch[2]) {
+          res.end(
+            JSON.stringify(
+              gist.commits.map((c) => ({
+                version: c.version,
+                committed_at: c.committedAt,
+                change_status: { additions: c.additions, deletions: c.deletions, total: c.additions + c.deletions },
+              }))
+            )
+          );
+        } else {
+          res.end(JSON.stringify({ id: gist.id, owner: { login: gist.owner } }));
+        }
+        return;
+      }
       let raw = "";
       req.on("data", (c) => (raw += c));
       req.on("end", () => {
@@ -337,6 +392,35 @@ test.describe.serial("Real-Binary E2E & dashboard-design Visual QA", () => {
               ],
             },
           };
+        } else if (q.includes("StarredGists")) {
+          data.viewer = {
+            starredGists: {
+              pageInfo: { hasNextPage: false, endCursor: "" },
+              nodes: starredGistNames.map((name) => {
+                const g = fakeGists[name];
+                return { name: g.id, isPublic: true, owner: { login: g.owner } };
+              }),
+            },
+          };
+        } else if (q.includes("BatchGists")) {
+          const re = /(g\d+):\s*user\(login:\s*"([^"]+)"\)\s*\{\s*gist\(name:\s*"([^"]+)"\)/g;
+          let m: RegExpExecArray | null;
+          while ((m = re.exec(q)) !== null) {
+            const [, alias, , id] = m;
+            const g = fakeGists[id];
+            data[alias] = {
+              gist: g
+                ? {
+                    name: g.id,
+                    description: g.description,
+                    pushedAt: g.pushedAt,
+                    isPublic: true,
+                    owner: { login: g.owner },
+                    files: g.files.map((f) => ({ name: f.name, language: f.language ? { name: f.language } : null })),
+                  }
+                : null,
+            };
+          }
         } else if (q.includes("BatchRepos")) {
           const re = /(r\d+):\s*repository\(owner:\s*"([^"]+)",\s*name:\s*"([^"]+)"\)/g;
           let m: RegExpExecArray | null;
@@ -1073,6 +1157,115 @@ repos:
       innerWidth: window.innerWidth,
     }));
     expect(phoneOverflow.scrollWidth).toBe(phoneOverflow.innerWidth);
+
+    await context.close();
+  });
+
+  test("5. Gists: manual add, starred sync, new revision turns Unread, Exclude/Restore, and mobile responsiveness", async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await context.newPage();
+    await page.goto(baseUrl);
+    await page.getByPlaceholder("Enter AUTH_TOKEN").fill("e2e-secret");
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.getByRole("region", { name: "Key metrics" })).toBeVisible();
+
+    const sidebar = page.getByRole("complementary", { name: "Feed navigation" });
+    const gistsEntry = sidebar.getByRole("button", { name: /Gists/i });
+    await expect(gistsEntry).toContainText("0");
+
+    // 1. Manual add: unknown gist shows an inline error, gist form hides repo-only fields
+    await page.getByRole("button", { name: "Add repo" }).click();
+    const addDialog = page.getByRole("dialog", { name: "Add Tracked Repo" });
+    const repoInput = addDialog.getByLabel(/Repository/i);
+    await repoInput.fill(`https://gist.github.com/octocat/${"e".repeat(32)}`);
+    await expect(addDialog.getByLabel("Track Mode")).toHaveCount(0);
+    await expect(addDialog.getByText("Gist: tracked by revisions only.")).toBeVisible();
+    await addDialog.getByRole("button", { name: "Add repository" }).click();
+    await expect(addDialog.getByText(/gist not found or deleted/i)).toBeVisible();
+
+    // 2. Manual add: valid gist URL is tracked and shows in the Gists view
+    await repoInput.fill(`https://gist.github.com/octocat/${MANUAL_GIST_ID}`);
+    await addDialog.getByRole("button", { name: "Add repository" }).click();
+    await expect(addDialog).toBeHidden();
+    await expect(gistsEntry).toContainText("1");
+    await gistsEntry.click();
+    const gistCard = (text: string) => page.locator('[data-testid^="repo-card-"]').filter({ hasText: text });
+    await expect(gistCard("Manual gist notes")).toBeVisible();
+    await expect(gistCard("Manual gist notes").getByText("Gist", { exact: true })).toBeVisible();
+    await expect(gistCard("Manual gist notes").getByRole("link", { name: "1111111" })).toBeVisible();
+
+    // 3. Starred gist appears after Sync now, silently bootstrapped as Seen
+    starredGistNames = [STARRED_GIST_ID];
+    await page.getByRole("button", { name: /Sync now/i }).click();
+    await expect(gistsEntry).toContainText("2", { timeout: 15000 });
+    await expect(gistCard("Starred shell helpers")).toBeVisible();
+    await expect(gistCard("Starred shell helpers").getByLabel("Seen")).toBeVisible();
+
+    // 4. A new revision turns the gist Unread with the new revision label
+    fakeGists[STARRED_GIST_ID].pushedAt = hoursAgo(1);
+    fakeGists[STARRED_GIST_ID].commits.unshift({
+      version: "3333333cccccccccccccccccccccccccccccccc",
+      committedAt: hoursAgo(1),
+      additions: 5,
+      deletions: 1,
+    });
+    await page.getByRole("button", { name: /Sync now/i }).click();
+    await expect(gistCard("Starred shell helpers").getByLabel("Unread")).toBeVisible({ timeout: 15000 });
+    await expect(gistCard("Starred shell helpers").getByRole("link", { name: "3333333" })).toBeVisible();
+    await expect(gistCard("Starred shell helpers").getByText("Revision", { exact: true })).toBeVisible();
+
+    // 5. Drawer: files, no Track Mode controls; Exclude then Restore from the Excluded view
+    await gistCard("Starred shell helpers").getByRole("button", { name: "Details" }).click();
+    const drawer = page.getByRole("dialog", { name: `hubot/${STARRED_GIST_ID} details` });
+    await expect(drawer).toBeVisible();
+    await expect(drawer.getByText("helpers.sh")).toBeVisible();
+    await expect(drawer.getByLabel("Track Mode")).toHaveCount(0);
+    await expect(drawer.getByLabel("Branch override")).toHaveCount(0);
+    await drawer.getByRole("button", { name: "Exclude" }).click();
+    await expect(drawer).toBeHidden();
+    await expect(gistsEntry).toContainText("1");
+    const excludedEntry = sidebar.getByRole("button", { name: /Excluded/i });
+    await expect(excludedEntry).toContainText("1");
+    await excludedEntry.click();
+    const excludedView = page.getByRole("region", { name: "Excluded Repos" });
+    await expect(excludedView.getByText(`hubot/${STARRED_GIST_ID}`)).toBeVisible();
+    await expect(excludedView.getByText("Gist", { exact: true })).toBeVisible();
+    await excludedView.getByRole("button", { name: `Restore hubot/${STARRED_GIST_ID}` }).click();
+    await expect(excludedView.getByRole("status")).toContainText("3333333");
+    await expect(gistsEntry).toContainText("2");
+
+    // 6. Phone viewport: Gists view and Add dialog have zero horizontal overflow
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.getByRole("button", { name: "Menu" }).click();
+    const mobileMenu = page.getByRole("dialog", { name: "Navigation menu" });
+    await expect(mobileMenu.getByRole("button", { name: /Gists/i })).toBeVisible();
+    await mobileMenu.getByRole("button", { name: /Gists/i }).click();
+    await expect(gistCard("Manual gist notes")).toBeVisible();
+    const gistsOverflow = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+    }));
+    expect(gistsOverflow.scrollWidth).toBe(gistsOverflow.innerWidth);
+
+    await gistCard("Manual gist notes").getByRole("button", { name: "Details" }).click();
+    const phoneDrawer = page.getByRole("dialog", { name: `octocat/${MANUAL_GIST_ID} details` });
+    await expect(phoneDrawer.getByText("notes.md")).toBeVisible();
+    const drawerOverflow = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+    }));
+    expect(drawerOverflow.scrollWidth).toBe(drawerOverflow.innerWidth);
+    await phoneDrawer.getByRole("button", { name: "Close drawer" }).click();
+    await expect(phoneDrawer).toBeHidden();
+
+    await page.getByRole("button", { name: "Add repo" }).click();
+    const phoneAdd = page.getByRole("dialog", { name: "Add Tracked Repo" });
+    await phoneAdd.getByLabel(/Repository/i).fill(`https://gist.github.com/octocat/${MANUAL_GIST_ID}`);
+    const addOverflow = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+    }));
+    expect(addOverflow.scrollWidth).toBe(addOverflow.innerWidth);
 
     await context.close();
   });

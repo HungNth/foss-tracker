@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Ban, CheckCircle2, ExternalLink, RotateCcw, Search, X } from "lucide-react";
+import { Ban, CheckCircle2, ExternalLink, FileCode2, RotateCcw, Search, X } from "lucide-react";
 import type { ExcludedRepo, RuntimeAdapter, TrackedRepo } from "../types";
 import { formatLocalDateTime, formatRelativeTime, safeHttpsUrl } from "../utils";
 
@@ -230,7 +230,8 @@ export function ExcludedReposView({
         <div className="divide-y divide-line rounded-2xl border border-line bg-card card-surface">
           {filtered.map((ex) => {
             const isRestoring = !!restoringNames[ex.full_name];
-            const githubUrl = safeHttpsUrl(`https://github.com/${ex.full_name}`);
+            const isGistItem = ex.kind === "gist";
+            const githubUrl = safeHttpsUrl(`https://${isGistItem ? "gist.github.com" : "github.com"}/${ex.full_name}`);
             return (
               <div
                 key={ex.full_name}
@@ -239,6 +240,12 @@ export function ExcludedReposView({
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="truncate text-[13px] font-medium text-ink">{ex.full_name}</span>
+                    {isGistItem && (
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-line bg-soft px-1.5 py-0.5 text-[11px] font-medium text-ink-2">
+                        <FileCode2 size={11} strokeWidth={1.4} />
+                        <span>Gist</span>
+                      </span>
+                    )}
                     {githubUrl && (
                       <a
                         href={githubUrl}

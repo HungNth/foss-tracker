@@ -6,10 +6,10 @@
 
 **Blocked by:** 01, 02, 03
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Fake GitHub serves the starred-gists query and the gist and gist commits REST endpoints
-- [ ] Playwright covers star sync, manual add, a revision turning Unread, Exclude and Restore, and the Gists view
-- [ ] At 375×812 the Gists view, drawer and Add flow show zero horizontal overflow
-- [ ] `DESIGN.md`, README and config docs describe the `Gist` badge, Gists view and `gists:` section
-- [ ] `go vet ./... && go test -race -count=1 ./...`, `pnpm typecheck`, `pnpm test`, `pnpm build:web && pnpm build:extension` and `pnpm test:e2e` pass
+- [x] Fake GitHub serves the starred-gists query and the gist and gist commits REST endpoints
+- [x] Playwright covers star sync, manual add, a revision turning Unread, Exclude and Restore, and the Gists view
+- [x] At 375×812 the Gists view, drawer and Add flow show zero horizontal overflow
+- [x] `DESIGN.md`, README and config docs describe the `Gist` badge, Gists view and `gists:` section
+- [x] `go vet ./... && go test -race -count=1 ./...`, `pnpm typecheck`, `pnpm test`, `pnpm build:web && pnpm build:extension` and `pnpm test:e2e` pass

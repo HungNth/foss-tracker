@@ -187,7 +187,32 @@ func (s *Store) migrate() error {
 	if err := s.ensureNotificationsSchema(); err != nil {
 		return err
 	}
+	if err := s.ensureGistSchema(); err != nil {
+		return err
+	}
 	return s.pruneAllRepoUpdates()
+}
+
+func (s *Store) ensureGistSchema() error {
+	columns := []struct{ table, name, ddl string }{
+		{"tracked_repos", "kind", `ALTER TABLE tracked_repos ADD COLUMN kind TEXT NOT NULL DEFAULT 'repo';`},
+		{"tracked_repos", "gist_pushed_at", `ALTER TABLE tracked_repos ADD COLUMN gist_pushed_at TEXT NOT NULL DEFAULT '';`},
+		{"tracked_repos", "gist_files", `ALTER TABLE tracked_repos ADD COLUMN gist_files TEXT NOT NULL DEFAULT '';`},
+		{"excluded_repos", "kind", `ALTER TABLE excluded_repos ADD COLUMN kind TEXT NOT NULL DEFAULT 'repo';`},
+	}
+	for _, c := range columns {
+		ok, err := s.columnExists(c.table, c.name)
+		if err != nil {
+			return err
+		}
+		if ok {
+			continue
+		}
+		if _, err := s.db.Exec(c.ddl); err != nil {
+			return fmt.Errorf("add %s.%s: %w", c.table, c.name, err)
+		}
+	}
+	return nil
 }
 
 func (s *Store) ensureNotificationsSchema() error {

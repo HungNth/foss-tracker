@@ -2,6 +2,7 @@ package collector
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"sync"
@@ -199,6 +200,13 @@ func (s *Syncer) executeFullSync(ctx context.Context, trigger string) (*domain.S
 	var starsErr string
 	if settings.StarsEnabled && s.canSync() {
 		starred, err := s.client.FetchStarredRepos(ctx)
+		if err == nil {
+			var starredGists []store.StarredRepoInput
+			// Reconcile only when both lists loaded, otherwise a partial list would drop tracked stars.
+			if starredGists, err = s.client.FetchStarredGists(ctx); err == nil {
+				starred = append(starred, starredGists...)
+			}
+		}
 		if err != nil {
 			starsErr = fmt.Sprintf("stars sync failed: %v", err)
 		} else if err := s.store.ReconcileStarredRepos(starred, settings); err != nil {
@@ -212,16 +220,21 @@ func (s *Syncer) executeFullSync(ctx context.Context, trigger string) (*domain.S
 		return nil, err
 	}
 
-	targets := make([]RepoTarget, len(repos))
+	targets := make([]RepoTarget, 0, len(repos))
+	var gistRepos []domain.TrackedRepo
 	repoByID := make(map[int64]domain.TrackedRepo, len(repos))
-	for i, r := range repos {
-		targets[i] = RepoTarget{
+	for _, r := range repos {
+		if r.Kind == domain.ItemGist {
+			gistRepos = append(gistRepos, r)
+			continue
+		}
+		targets = append(targets, RepoTarget{
 			RepoID:             r.ID,
 			FullName:           r.FullName,
 			BranchOverride:     r.BranchOverride,
 			TrackMode:          r.TrackMode,
 			IncludePrereleases: r.IncludePrereleases,
-		}
+		})
 		repoByID[r.ID] = r
 	}
 
@@ -246,6 +259,11 @@ func (s *Syncer) executeFullSync(ctx context.Context, trigger string) (*domain.S
 			newRepoIDs = append(newRepoIDs, repo.ID)
 		}
 	}
+
+	gistChecked, gistErrs, newGistIDs := s.syncGists(ctx, gistRepos)
+	checked += gistChecked
+	errCount += gistErrs
+	newRepoIDs = append(newRepoIDs, newGistIDs...)
 
 	status := "ok"
 	errMsg := starsErr
@@ -277,6 +295,11 @@ func (s *Syncer) RefreshRepo(ctx context.Context, repoID int64) (domain.TrackedR
 	repo, err := s.store.GetTrackedRepo(repoID)
 	if err != nil {
 		return domain.TrackedRepo{}, err
+	}
+	if repo.Kind == domain.ItemGist {
+		_, _, newIDs := s.syncGists(ctx, []domain.TrackedRepo{repo})
+		s.emitNewUpdates(newIDs)
+		return s.store.GetTrackedRepo(repo.ID)
 	}
 	results := s.client.FetchRepos(ctx, []RepoTarget{{
 		RepoID:             repo.ID,
@@ -342,6 +365,9 @@ func (s *Syncer) FetchRepoReadme(ctx context.Context, ref string, maxBytes int) 
 	if err != nil {
 		return domain.RepoReadmeResponse{}, err
 	}
+	if repo.Kind == domain.ItemGist {
+		return domain.RepoReadmeResponse{}, fmt.Errorf("%w: gists have no README", store.ErrConflict)
+	}
 	return s.client.FetchRepoReadme(ctx, repo.FullName, maxBytes)
 }
 
@@ -381,4 +407,73 @@ func (s *Syncer) persistFetchedRepo(repo domain.TrackedRepo, fetched *domain.Fet
 		History:       history,
 		FetchedAt:     fetchedAt,
 	})
+}
+
+// syncGists fetches and persists Tracked Gists, returning checked and error counts plus IDs with genuinely new revisions.
+func (s *Syncer) syncGists(ctx context.Context, gists []domain.TrackedRepo) (checked, errCount int, newIDs []int64) {
+	if len(gists) == 0 {
+		return 0, 0, nil
+	}
+	targets := make([]GistTarget, len(gists))
+	byID := make(map[int64]domain.TrackedRepo, len(gists))
+	for i, g := range gists {
+		targets[i] = GistTarget{RepoID: g.ID, FullName: g.FullName, KnownPushedAt: g.GistPushedAt}
+		byID[g.ID] = g
+	}
+	for _, res := range s.client.FetchGists(ctx, targets) {
+		checked++
+		repo := byID[res.Target.RepoID]
+		if res.Err != nil {
+			errCount++
+			// A rate-limited gist keeps its previous state and is retried on the next run.
+			if !errors.Is(res.Err, ErrRateLimited) {
+				_ = s.store.MarkRepoError(repo.ID, res.Err.Error(), s.now())
+			}
+			continue
+		}
+		isNew, err := s.persistFetchedGist(repo, res.Gist, s.now())
+		if err != nil {
+			errCount++
+			_ = s.store.MarkRepoError(repo.ID, fmt.Sprintf("save snapshot: %v", err), s.now())
+			continue
+		}
+		if isNew {
+			newIDs = append(newIDs, repo.ID)
+		}
+	}
+	return checked, errCount, newIDs
+}
+
+func (s *Syncer) persistFetchedGist(repo domain.TrackedRepo, g *domain.FetchedGist, fetchedAt time.Time) (bool, error) {
+	latest := repo.Latest
+	var history []domain.Update
+	if len(g.Revisions) > 0 {
+		latest = &g.Revisions[0]
+		history = g.Revisions
+	}
+	language := ""
+	for _, f := range g.Files {
+		if f.Language != "" {
+			language = f.Language
+			break
+		}
+	}
+	return s.store.ApplyRepoSnapshot(store.RepoSnapshotUpdate{
+		RepoID:        repo.ID,
+		CanonicalName: g.FullName,
+		Description:   g.Description,
+		HTMLURL:       g.HTMLURL,
+		Language:      language,
+		IsPrivate:     !g.IsPublic,
+		Latest:        latest,
+		History:       history,
+		GistPushedAt:  g.PushedAt,
+		GistFiles:     g.Files,
+		FetchedAt:     fetchedAt,
+	})
+}
+
+// ResolveGist verifies a gist exists on GitHub and returns its canonical `owner/<gist_id>` name.
+func (s *Syncer) ResolveGist(ctx context.Context, ref domain.GistRef) (string, error) {
+	return s.client.ResolveGist(ctx, ref)
 }

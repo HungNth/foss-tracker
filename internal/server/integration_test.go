@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -32,7 +33,31 @@ type fakeStar struct {
 	IsPrivate bool
 }
 
+type fakeGistCommit struct {
+	Version     string
+	CommittedAt time.Time
+	Additions   int
+	Deletions   int
+}
+
+type fakeGist struct {
+	Owner       string
+	ID          string
+	Description string
+	PushedAt    time.Time
+	IsPublic    bool
+	Files       map[string]string // filename -> language
+	Commits     []fakeGistCommit  // newest first
+}
+
+func (g fakeGist) fullName() string { return g.Owner + "/" + g.ID }
+
 type fakeGitHubHandler struct {
+	gists          map[string]*fakeGist // lower(owner/id)
+	starredGists   []string             // full names
+	gistRESTCalls  atomic.Int32
+	gistRemaining  int // when >0, reported as X-RateLimit-Remaining and decremented per REST call
+
 	mu           sync.Mutex
 	requests     []string
 	authHeaders  []string
@@ -47,6 +72,7 @@ type fakeGitHubHandler struct {
 
 func newFakeGitHub() *fakeGitHubHandler {
 	return &fakeGitHubHandler{
+		gists:       make(map[string]*fakeGist),
 		repos:       make(map[string]map[string]any),
 		aliasErrors: make(map[string]string),
 		readmes:     make(map[string]string),
@@ -55,9 +81,99 @@ func newFakeGitHub() *fakeGitHubHandler {
 
 var aliasRe = regexp.MustCompile(`(r\d+):\s*repository\(owner:\s*"([^"]+)",\s*name:\s*"([^"]+)"\)`)
 
+func (f *fakeGitHubHandler) addGist(g fakeGist) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.gists[strings.ToLower(g.fullName())] = &g
+}
+
+func (f *fakeGitHubHandler) starGist(fullName string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.starredGists = append(f.starredGists, fullName)
+}
+
+func (f *fakeGitHubHandler) gistNode(g *fakeGist) map[string]any {
+	names := make([]string, 0, len(g.Files))
+	for name := range g.Files {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	files := make([]map[string]any, 0, len(names))
+	for _, name := range names {
+		var lang any
+		if l := g.Files[name]; l != "" {
+			lang = map[string]any{"name": l}
+		}
+		files = append(files, map[string]any{"name": name, "language": lang})
+	}
+	return map[string]any{
+		"name":        g.ID,
+		"description": g.Description,
+		"pushedAt":    g.PushedAt.UTC().Format(time.RFC3339),
+		"isPublic":    g.IsPublic,
+		"owner":       map[string]any{"login": g.Owner},
+		"files":       files,
+	}
+}
+
+var gistAliasRe = regexp.MustCompile(`(g\d+):\s*user\(login:\s*"([^"]+)"\)\s*\{\s*gist\(name:\s*"([^"]+)"\)`)
+
+func (f *fakeGitHubHandler) serveGistREST(w http.ResponseWriter, r *http.Request) {
+	f.gistRESTCalls.Add(1)
+	f.mu.Lock()
+	f.requests = append(f.requests, "REST "+r.URL.RequestURI())
+	var id string
+	rest := strings.TrimPrefix(r.URL.Path, "/gists/")
+	id, tail, _ := strings.Cut(rest, "/")
+	var found *fakeGist
+	for _, g := range f.gists {
+		if strings.EqualFold(g.ID, id) {
+			found = g
+			break
+		}
+	}
+	remaining := f.gistRemaining
+	if f.gistRemaining > 0 {
+		f.gistRemaining--
+	}
+	f.mu.Unlock()
+
+	if remaining > 0 {
+		w.Header().Set("X-RateLimit-Remaining", fmt.Sprint(remaining-1))
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if found == nil {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"message":"Not Found"}`))
+		return
+	}
+	if tail == "commits" {
+		out := make([]map[string]any, 0, len(found.Commits))
+		for _, c := range found.Commits {
+			out = append(out, map[string]any{
+				"version":      c.Version,
+				"committed_at": c.CommittedAt.UTC().Format(time.RFC3339),
+				"change_status": map[string]any{
+					"additions": c.Additions,
+					"deletions": c.Deletions,
+					"total":     c.Additions + c.Deletions,
+				},
+			})
+		}
+		_ = json.NewEncoder(w).Encode(out)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"id": found.ID, "owner": map[string]any{"login": found.Owner}})
+}
+
 func (f *fakeGitHubHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if f.batchDelay > 0 {
 		time.Sleep(f.batchDelay)
+	}
+	if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/gists/") {
+		f.serveGistREST(w, r)
+		return
 	}
 	var body struct {
 		Query     string         `json:"query"`
@@ -77,7 +193,34 @@ func (f *fakeGitHubHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	data := make(map[string]any)
 	var gqlErrors []map[string]any
 
-	if strings.Contains(body.Query, "StarredRepos") {
+	if strings.Contains(body.Query, "StarredGists") {
+		f.mu.Lock()
+		nodes := make([]map[string]any, 0, len(f.starredGists))
+		for _, name := range f.starredGists {
+			if g, ok := f.gists[strings.ToLower(name)]; ok {
+				nodes = append(nodes, map[string]any{"name": g.ID, "isPublic": g.IsPublic, "owner": map[string]any{"login": g.Owner}})
+			}
+		}
+		f.mu.Unlock()
+		data["viewer"] = map[string]any{
+			"starredGists": map[string]any{
+				"pageInfo": map[string]any{"hasNextPage": false, "endCursor": ""},
+				"nodes":    nodes,
+			},
+		}
+	} else if strings.Contains(body.Query, "BatchGists") {
+		for _, m := range gistAliasRe.FindAllStringSubmatch(body.Query, -1) {
+			alias, owner, id := m[1], m[2], m[3]
+			f.mu.Lock()
+			g, ok := f.gists[strings.ToLower(owner+"/"+id)]
+			f.mu.Unlock()
+			if !ok {
+				data[alias] = map[string]any{"gist": nil}
+				continue
+			}
+			data[alias] = map[string]any{"gist": f.gistNode(g)}
+		}
+	} else if strings.Contains(body.Query, "StarredRepos") {
 		f.mu.Lock()
 		allStars := append([]fakeStar(nil), f.stars...)
 		perPage := f.starsPerPage
@@ -528,9 +671,9 @@ func TestTicket01_BatchingAndSingleFlight(t *testing.T) {
 	}
 	wg.Wait()
 
-	// Single-flight coalescing: 1 stars call + 4 Pass 1 batches (60 / 15) + 6 Pass 2 tag batches (60 / 10) = 11.
-	if got := gh.requestCount.Load(); got != 11 {
-		t.Fatalf("expected 11 GraphQL requests from single-flight run (1 stars + 4 pass1 + 6 pass2), got %d", got)
+	// Single-flight coalescing: 1 stars call + 1 starred gists call + 4 Pass 1 batches (60 / 15) + 6 Pass 2 tag batches (60 / 10) = 12.
+	if got := gh.requestCount.Load(); got != 12 {
+		t.Fatalf("expected 12 GraphQL requests from single-flight run (1 stars + 1 starred gists + 4 pass1 + 6 pass2), got %d", got)
 	}
 	firstID := runs[0].ID
 	for i, r := range runs {

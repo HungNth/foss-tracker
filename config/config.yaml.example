@@ -67,3 +67,11 @@ repos:
     track_mode: commit
     branch: master
     note: Follow default branch commits
+
+# Manually tracked Gists. Gists have no releases or tags, so every revision is an Update.
+# Starred gists sync automatically with the same `stars:` settings above.
+gists:
+  - gist: octocat/a1b2c3d4e5f60718293a4b5c6d7e8f90
+    group: dev
+    priority: 2
+    note: Shell prompt snippets

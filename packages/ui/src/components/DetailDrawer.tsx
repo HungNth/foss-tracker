@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, Ban, Bell, BellOff, Check, ChevronDown, Clock, ExternalLink, RefreshCw, Trash2, X } from "lucide-react";
+import { AlertTriangle, Ban, Bell, BellOff, Check, ChevronDown, Clock, ExternalLink, FileCode2, RefreshCw, Trash2, X } from "lucide-react";
 import { renderSafeMarkdown } from "../markdown";
 import type { Group, NotificationChannel, Priority, RuntimeAdapter, TrackMode, TrackedRepo, Update } from "../types";
-import { channelRuleMatchesRepo, formatLocalDateTime, formatRelativeTime, safeHttpsUrl } from "../utils";
+import { channelRuleMatchesRepo, formatLocalDateTime, formatRelativeTime, isGist, repoDisplayName, safeHttpsUrl } from "../utils";
 import { ConfirmDeleteRepoModal } from "./ConfirmDeleteRepoModal";
 import { useBackdropDismiss } from "./useBackdropDismiss";
 import { useBodyScrollLock } from "./useBodyScrollLock";
@@ -13,6 +13,7 @@ const DETAIL_DRAWER_EXIT_MS = 200;
 function buildGitHubHistoryUrl(repo: TrackedRepo): string | null {
   const base = safeHttpsUrl(repo.html_url)?.replace(/\/+$/, "");
   if (!base) return null;
+  if (isGist(repo)) return `${base}/revisions`;
   const effectiveKind =
     repo.latest?.kind ?? (repo.track_mode === "tag" ? "tag" : repo.track_mode === "commit" ? "commit" : "release");
   if (effectiveKind === "tag") {
@@ -175,6 +176,7 @@ export function DetailDrawer({
 
   const safeRepoUrl = safeHttpsUrl(displayRepo.html_url);
   const historyUrl = buildGitHubHistoryUrl(displayRepo);
+  const gist = isGist(displayRepo);
   const isOpenVisual = phase === "open";
   const isClosing = phase === "closing";
 
@@ -188,9 +190,9 @@ export function DetailDrawer({
       const updated = await adapter.patchRepo(targetRepoId, {
         group: groupId,
         priority,
-        track_mode: trackMode,
-        include_prereleases: includePre,
-        branch_override: branchOverride,
+        track_mode: gist ? "commit" : trackMode,
+        include_prereleases: gist ? false : includePre,
+        branch_override: gist ? "" : branchOverride,
         update_cmd: updateCmd,
         note,
         notifications_muted: notificationsMuted,
@@ -345,7 +347,9 @@ export function DetailDrawer({
         <div className="flex items-start justify-between gap-3 border-b border-line px-5 py-4">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h2 className="truncate text-[16px] font-semibold text-ink">{displayRepo.full_name}</h2>
+              <h2 title={displayRepo.full_name} className="truncate text-[16px] font-semibold text-ink">
+                {repoDisplayName(displayRepo)}
+              </h2>
               {safeRepoUrl && (
                 <a
                   href={safeRepoUrl}
@@ -359,6 +363,12 @@ export function DetailDrawer({
               )}
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-muted">
+              {gist && (
+                <span className="inline-flex items-center gap-1 rounded border border-line bg-soft px-1.5 py-0.5 text-[11px] font-medium text-ink-2">
+                  <FileCode2 size={11} strokeWidth={1.4} />
+                  <span>Gist</span>
+                </span>
+              )}
               <span className="rounded border border-line bg-soft px-1.5 py-0.5 text-[11px]">{displayRepo.origin}</span>
               {displayRepo.language && <span>{displayRepo.language}</span>}
               {displayRepo.status === "error" && (
@@ -478,6 +488,7 @@ export function DetailDrawer({
                 </select>
               </label>
 
+              {!gist && (
               <label className="flex flex-col gap-1 text-[12px] text-ink-2">
                 <span>Track Mode</span>
                 <select
@@ -494,7 +505,9 @@ export function DetailDrawer({
                   <option value="commit">commit</option>
                 </select>
               </label>
+              )}
 
+              {!gist && (
               <label className="flex flex-col gap-1 text-[12px] text-ink-2">
                 <span>Branch override</span>
                 <input
@@ -508,8 +521,10 @@ export function DetailDrawer({
                   className="h-8 rounded-lg border border-line bg-card px-2 text-[13px] text-ink"
                 />
               </label>
+              )}
             </div>
 
+            {!gist && (
             <label className="flex items-center gap-2 text-[12px] text-ink-2">
               <input
                 type="checkbox"
@@ -521,6 +536,7 @@ export function DetailDrawer({
               />
               <span>Include pre-releases</span>
             </label>
+            )}
 
             <label className="flex flex-col gap-1 text-[12px] text-ink-2">
               <span>Update command</span>
@@ -673,6 +689,24 @@ export function DetailDrawer({
               </button>
             </div>
           </form>
+
+          {gist && (
+            <section aria-label="Gist files" className="space-y-2">
+              <h3 className="text-[13px] font-semibold text-ink">Files</h3>
+              {displayRepo.gist_files && displayRepo.gist_files.length > 0 ? (
+                <ul className="divide-y divide-line rounded-xl border border-line bg-page">
+                  {displayRepo.gist_files.map((f) => (
+                    <li key={f.name} className="flex items-center justify-between gap-3 px-3 py-2 text-[13px]">
+                      <span className="min-w-0 truncate font-mono text-[12px] text-ink">{f.name}</span>
+                      {f.language && <span className="shrink-0 text-[12px] text-muted">{f.language}</span>}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-[13px] text-muted">No files recorded yet.</p>
+              )}
+            </section>
+          )}
 
           {/* Chronological Update History */}
           <section aria-label="Update history" className="space-y-3">

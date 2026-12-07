@@ -6,11 +6,11 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Add accepts `https://gist.github.com/<user>/<id>`, `<user>/<id>` and bare IDs; invalid or unreachable input shows a clear inline error
-- [ ] The new gist is fetched immediately and shows its Latest Update; secret gists work when the token can read them
-- [ ] Manual gists are written to and loaded from `gists:` in `config.yaml` through the live config sync, separate from `repos:`
-- [ ] Group, Priority and Note edit and Remove work for gists; a manual add of an excluded starred gist clears its exclusion
-- [ ] Behavior is identical in the Web Dashboard and Browser Extension, including cached feed updates
-- [ ] Backend, UI and Extension tests cover input forms, errors, persistence and removal
+- [x] Add accepts `https://gist.github.com/<user>/<id>`, `<user>/<id>` and bare IDs; invalid or unreachable input shows a clear inline error
+- [x] The new gist is fetched immediately and shows its Latest Update; secret gists work when the token can read them
+- [x] Manual gists are written to and loaded from `gists:` in `config.yaml` through the live config sync, separate from `repos:`
+- [x] Group, Priority and Note edit and Remove work for gists; a manual add of an excluded starred gist clears its exclusion
+- [x] Behavior is identical in the Web Dashboard and Browser Extension, including cached feed updates
+- [x] Backend, UI and Extension tests cover input forms, errors, persistence and removal

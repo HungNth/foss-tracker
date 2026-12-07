@@ -155,6 +155,7 @@ func (s *Store) QueryRepos(filter domain.RepoQueryFilter) (domain.RepoQueryRespo
 	for i, r := range page {
 		c := domain.CompactRepo{
 			ID:           r.ID,
+			Kind:         r.Kind,
 			FullName:     r.FullName,
 			Description:  r.Description,
 			HTMLURL:      r.HTMLURL,
@@ -262,18 +263,19 @@ func (s *Store) BulkUpdateRepos(req domain.BulkUpdateRequest, now time.Time) (do
 			branchOverride     string
 			updateCmd          string
 			note               string
+			kind               string
 		)
 		var qErr error
 		if item.ID > 0 {
 			qErr = tx.QueryRow(`
-				SELECT id, full_name, group_id, priority, origin, track_mode, include_prereleases, branch_override, update_cmd, note
+				SELECT id, full_name, group_id, priority, origin, track_mode, include_prereleases, branch_override, update_cmd, note, kind
 				FROM tracked_repos WHERE id = ?
-			`, item.ID).Scan(&id, &fullName, &groupID, &priority, &origin, &trackMode, &includePrereleases, &branchOverride, &updateCmd, &note)
+			`, item.ID).Scan(&id, &fullName, &groupID, &priority, &origin, &trackMode, &includePrereleases, &branchOverride, &updateCmd, &note, &kind)
 		} else if label != "" {
 			qErr = tx.QueryRow(`
-				SELECT id, full_name, group_id, priority, origin, track_mode, include_prereleases, branch_override, update_cmd, note
+				SELECT id, full_name, group_id, priority, origin, track_mode, include_prereleases, branch_override, update_cmd, note, kind
 				FROM tracked_repos WHERE full_name = ? COLLATE NOCASE
-			`, label).Scan(&id, &fullName, &groupID, &priority, &origin, &trackMode, &includePrereleases, &branchOverride, &updateCmd, &note)
+			`, label).Scan(&id, &fullName, &groupID, &priority, &origin, &trackMode, &includePrereleases, &branchOverride, &updateCmd, &note, &kind)
 		} else {
 			resp.Errors = append(resp.Errors, domain.BulkErrorItem{Repo: label, Error: "id or repo is required"})
 			continue
@@ -306,10 +308,10 @@ func (s *Store) BulkUpdateRepos(req domain.BulkUpdateRequest, now time.Time) (do
 				reason = "excluded via bulk curation"
 			}
 			if _, err := tx.Exec(`
-				INSERT INTO excluded_repos (full_name, reason, excluded_at)
-				VALUES (?, ?, ?)
-				ON CONFLICT(full_name) DO UPDATE SET reason = excluded.reason, excluded_at = excluded.excluded_at
-			`, fullName, reason, formatTime(now)); err != nil {
+				INSERT INTO excluded_repos (full_name, reason, excluded_at, kind)
+				VALUES (?, ?, ?, ?)
+				ON CONFLICT(full_name) DO UPDATE SET reason = excluded.reason, excluded_at = excluded.excluded_at, kind = excluded.kind
+			`, fullName, reason, formatTime(now), kind); err != nil {
 				return domain.BulkUpdateResponse{}, err
 			}
 			if _, err := deleteTrackedRepoTx(tx, id); err != nil {
@@ -333,6 +335,14 @@ func (s *Store) BulkUpdateRepos(req domain.BulkUpdateRequest, now time.Time) (do
 				continue
 			}
 			priority = *item.Priority
+		}
+		if kind == string(domain.ItemGist) {
+			if (item.TrackMode != nil && *item.TrackMode != domain.TrackCommit) ||
+				(item.IncludePrereleases != nil && *item.IncludePrereleases) ||
+				(item.BranchOverride != nil && strings.TrimSpace(*item.BranchOverride) != "") {
+				resp.Errors = append(resp.Errors, domain.BulkErrorItem{Repo: fullName, Error: "gists only support track_mode commit and have no prereleases or branches"})
+				continue
+			}
 		}
 		if item.TrackMode != nil {
 			switch *item.TrackMode {

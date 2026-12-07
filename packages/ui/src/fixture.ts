@@ -82,6 +82,7 @@ export const KNOWN_TOTALS_FEED: FeedResponse = {
     visible_repos: 9,
     archived_hidden: 1,
     excluded_count: 0,
+    gist_count: 0,
     unread_total: 5,
     p1_total: 3,
     p1_unread: 2,
@@ -98,6 +99,7 @@ export const KNOWN_TOTALS_FEED: FeedResponse = {
   repos: [
     {
       id: 1,
+      kind: "repo" as const,
       full_name: "Devolutions/UniGetUI",
       description: "Graphical interface for Windows package managers",
       html_url: "https://github.com/Devolutions/UniGetUI",
@@ -134,6 +136,7 @@ export const KNOWN_TOTALS_FEED: FeedResponse = {
     },
     {
       id: 2,
+      kind: "repo" as const,
       full_name: "jdx/mise",
       description: "Polyglot runtime and task manager",
       html_url: "https://github.com/jdx/mise",
@@ -163,6 +166,7 @@ export const KNOWN_TOTALS_FEED: FeedResponse = {
     },
     {
       id: 3,
+      kind: "repo" as const,
       full_name: "astral-sh/uv",
       description: "Extremely fast Python package and project manager",
       html_url: "https://github.com/astral-sh/uv",
@@ -192,6 +196,7 @@ export const KNOWN_TOTALS_FEED: FeedResponse = {
     },
     {
       id: 4,
+      kind: "repo" as const,
       full_name: "owner/stale-cli",
       description: "CLI with active commits but old tag",
       html_url: "https://github.com/owner/stale-cli",
@@ -225,6 +230,7 @@ export const KNOWN_TOTALS_FEED: FeedResponse = {
     },
     {
       id: 5,
+      kind: "repo" as const,
       full_name: "owner/commit-agent",
       description: "Commit-only AI agent workflow",
       html_url: "https://github.com/owner/commit-agent",
@@ -259,6 +265,7 @@ export const KNOWN_TOTALS_FEED: FeedResponse = {
     },
     {
       id: 6,
+      kind: "repo" as const,
       full_name: "owner/beta-tool",
       description: "Pre-release opt-in agent runner",
       html_url: "https://github.com/owner/beta-tool",
@@ -287,6 +294,7 @@ export const KNOWN_TOTALS_FEED: FeedResponse = {
     },
     {
       id: 7,
+      kind: "repo" as const,
       full_name: "owner/broken-repo",
       description: "Repo returning 404 while preserving snapshot",
       html_url: "https://github.com/owner/broken-repo",
@@ -315,6 +323,7 @@ export const KNOWN_TOTALS_FEED: FeedResponse = {
     },
     {
       id: 8,
+      kind: "repo" as const,
       full_name: "owner/archived-custom",
       description: "Archived custom tool kept visible",
       html_url: "https://github.com/owner/archived-custom",
@@ -342,6 +351,7 @@ export const KNOWN_TOTALS_FEED: FeedResponse = {
     },
     {
       id: 9,
+      kind: "repo" as const,
       full_name: "owner/fresh-star",
       description: "Recently starred FOSS library",
       html_url: "https://github.com/owner/fresh-star",
@@ -373,6 +383,7 @@ export const KNOWN_TOTALS_FEED: FeedResponse = {
 
 export const ARCHIVED_STAR_FIXTURE_REPO = {
   id: 10,
+  kind: "repo" as const,
   full_name: "owner/archived-star",
   description: "Old archived starred repository",
   html_url: "https://github.com/owner/archived-star",
@@ -396,5 +407,38 @@ export const ARCHIVED_STAR_FIXTURE_REPO = {
   stale_release: false,
   seen_label: "v0.4.0",
   unread: false,
+  status: "ok",
+};
+
+export const GIST_FIXTURE_REPO = {
+  id: 11,
+  kind: "gist" as const,
+  full_name: "octocat/a1b2c3d4e5f60718293a4b5c6d7e8f90",
+  description: "Handy shell prompt snippets",
+  html_url: "https://gist.github.com/octocat/a1b2c3d4e5f60718293a4b5c6d7e8f90",
+  stars: 0,
+  language: "Shell",
+  gist_files: [
+    { name: "prompt.sh", language: "Shell" },
+    { name: "README.txt" },
+  ],
+  archived: false,
+  is_private: false,
+  group: "stars",
+  priority: 3 as const,
+  origin: "starred" as const,
+  track_mode: "commit" as const,
+  include_prereleases: false,
+  latest: {
+    kind: "commit" as const,
+    label: "abc1234",
+    title: "Revision abc1234 (+3 \u22121)",
+    published_at: "2026-12-04T07:00:00Z",
+    url: "https://gist.github.com/octocat/a1b2c3d4e5f60718293a4b5c6d7e8f90/abc1234def",
+    is_prerelease: false,
+  },
+  stale_release: false,
+  seen_label: "",
+  unread: true,
   status: "ok",
 };
