@@ -58,6 +58,37 @@ func scanNotificationChannel(scanner interface{ Scan(...any) error }) (domain.No
 	return ch, nil
 }
 
+// ListNotificationRepoOptions returns minimal Tracked Repo projections ordered by full_name for Notification Rules.
+func (s *Store) ListNotificationRepoOptions() ([]domain.NotificationRepoOption, error) {
+	rows, err := s.db.Query(`
+		SELECT id, full_name, kind, group_id, priority, archived, notifications_muted
+		FROM tracked_repos
+		ORDER BY LOWER(full_name) ASC, id ASC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []domain.NotificationRepoOption
+	for rows.Next() {
+		var opt domain.NotificationRepoOption
+		var kind string
+		var archived, muted int
+		if err := rows.Scan(&opt.ID, &opt.FullName, &kind, &opt.GroupID, &opt.Priority, &archived, &muted); err != nil {
+			return nil, err
+		}
+		opt.Kind = domain.ItemKind(kind)
+		opt.Archived = archived == 1
+		opt.NotificationsMuted = muted == 1
+		out = append(out, opt)
+	}
+	if out == nil {
+		out = []domain.NotificationRepoOption{}
+	}
+	return out, rows.Err()
+}
+
 // ListNotificationChannels returns all persisted Notification Channels ordered by ID ascending.
 func (s *Store) ListNotificationChannels() ([]domain.NotificationChannel, error) {
 	rows, err := s.db.Query(`

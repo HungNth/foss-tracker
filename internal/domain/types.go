@@ -164,6 +164,20 @@ type FeedStats struct {
 	Errors         int            `json:"errors"`
 }
 
+const (
+	DefaultFeedPageSize = 300
+	MaxFeedPageSize     = 300
+)
+
+// FeedPagination describes the active server-side page slice and filtered totals.
+type FeedPagination struct {
+	Page                int `json:"page"`
+	PageSize            int `json:"page_size"`
+	TotalItems          int `json:"total_items"`
+	TotalPages          int `json:"total_pages"`
+	FilteredUnreadCount int `json:"filtered_unread_count"`
+}
+
 // FeedResponse is the stable JSON contract returned by GET /api/feed.
 type FeedResponse struct {
 	SchemaVersion        int                  `json:"schema_version"`
@@ -173,19 +187,25 @@ type FeedResponse struct {
 	Stats                FeedStats            `json:"stats"`
 	NotificationsSummary NotificationsSummary `json:"notifications_summary"`
 	Groups               []Group              `json:"groups"`
+	Pagination           FeedPagination       `json:"pagination"`
 	Repos                []TrackedRepo        `json:"repos"`
 }
 
-// FeedFilter describes optional server-side filters for GET /api/feed.
+// FeedFilter describes optional server-side filters and pagination for GET /api/feed.
 type FeedFilter struct {
-	Group    string
-	Priority int
-	Kind     string
-	Unread   *bool
-	Archived string // "" (default: hide starred archived) | "true" | "all"
-	Since    string // "24h" | "7d" | "30d"
-	Query    string
-	Sort     string // "priority" (default) | "recent"
+	Group    string `json:"group,omitempty"`
+	Priority int    `json:"priority,omitempty"`
+	Kind     string `json:"kind,omitempty"`
+	ItemKind string `json:"item_kind,omitempty"`
+	Unread   *bool  `json:"unread,omitempty"`
+	Stale    *bool  `json:"stale,omitempty"`
+	Status   string `json:"status,omitempty"`
+	Archived string `json:"archived,omitempty"` // "" (default: hide starred archived) | "true" | "all"
+	Since    string `json:"since,omitempty"`    // "24h" | "7d" | "30d"
+	Query    string `json:"q,omitempty"`
+	Sort     string `json:"sort,omitempty"` // "priority" (default) | "recent"
+	Page     int    `json:"page,omitempty"`
+	PageSize int    `json:"page_size,omitempty"`
 }
 
 // FetchedRelease holds raw release fields returned by GitHub GraphQL.
@@ -403,4 +423,15 @@ type RepoReadmeResponse struct {
 	Content    string `json:"content"`
 	Truncated  bool   `json:"truncated"`
 	ByteLength int    `json:"byte_length"`
+}
+
+// NotificationRepoOption is a minimal Tracked Repo routing projection for Notification Rule configuration.
+type NotificationRepoOption struct {
+	ID                 int64    `json:"id"`
+	FullName           string   `json:"full_name"`
+	Kind               ItemKind `json:"kind"`
+	GroupID            string   `json:"group"`
+	Priority           Priority `json:"priority"`
+	Archived           bool     `json:"archived"`
+	NotificationsMuted bool     `json:"notifications_muted"`
 }

@@ -1,11 +1,22 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { FeedResponse, NotificationChannel, RuntimeAdapter, ThemeMode, TrackedRepo, ViewMode } from "../types";
+import {
+  DEFAULT_FEED_PAGE_SIZE,
+  type FeedPageSize,
+  type FeedResponse,
+  type NotificationChannel,
+  type RuntimeAdapter,
+  type ThemeMode,
+  type TrackedRepo,
+  type ViewMode,
+} from "../types";
+import { normalizePageSize } from "../pageSize";
 import {
   DEFAULT_FILTER,
   applyRepoRestoreToFeed,
   applyRepoUpdateToFeed,
+  buildFeedFilterParams,
+  buildFeedQuery,
   excludeRepoFromFeed,
-  filterAndSortRepos,
   removeRepoFromFeed,
   type ClientFilterState,
 } from "../utils";
@@ -16,6 +27,7 @@ import { KpiStrip, type KpiFilterKey } from "./KpiStrip";
 import { DetailDrawer } from "./DetailDrawer";
 import { AddRepoModal, GroupManagerModal, LoginScreen, SettingsModal } from "./Modals";
 import { NotificationsModal } from "./NotificationsModal";
+import { PaginationBar } from "./PaginationBar";
 import { RepoList } from "./RepoList";
 import { Sidebar } from "./Sidebar";
 
@@ -41,6 +53,8 @@ export function App({ adapter, now }: AppProps) {
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>("cards");
   const [theme, setTheme] = useState<ThemeMode>("dark");
+  const [pageSize, setPageSize] = useState<FeedPageSize>(DEFAULT_FEED_PAGE_SIZE);
+  const [page, setPage] = useState<number>(() => adapter.readPageParam?.() ?? 1);
   const [filter, setFilter] = useState<ClientFilterState>(DEFAULT_FILTER);
   const [authEnabled, setAuthEnabled] = useState(false);
   const [needsLogin, setNeedsLogin] = useState(false);
@@ -52,15 +66,16 @@ export function App({ adapter, now }: AppProps) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [excludedRevision, setExcludedRevision] = useState(0);
   const [notificationChannels, setNotificationChannels] = useState<NotificationChannel[]>([]);
-  const [unfilteredRepos, setUnfilteredRepos] = useState<TrackedRepo[]>([]);
 
   const hoverListRef = useRef(false);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const lastFocusRef = useRef<HTMLElement | null>(null);
   const requestSeqRef = useRef(0);
-  const initialSearchSkippedRef = useRef(false);
-  const latestFilterRef = useRef(filter);
-  latestFilterRef.current = filter;
+  const feedRef = useRef(feed);
+  feedRef.current = feed;
+  const debouncedSearchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const queryStateRef = useRef({ filter, page, pageSize });
+  queryStateRef.current = { filter, page, pageSize };
   const pendingScrollYRef = useRef<number | null>(null);
   const closeRafRef = useRef<number | null>(null);
 
@@ -68,6 +83,9 @@ export function App({ adapter, now }: AppProps) {
     return () => {
       if (closeRafRef.current !== null) {
         cancelAnimationFrame(closeRafRef.current);
+      }
+      if (debouncedSearchTimerRef.current !== null) {
+        clearTimeout(debouncedSearchTimerRef.current);
       }
     };
   }, []);
@@ -98,19 +116,6 @@ export function App({ adapter, now }: AppProps) {
     const effective = resolveEffectiveTheme(theme);
     document.documentElement.setAttribute("data-theme", effective);
   }, [theme]);
-
-  // Load saved UI preferences if adapter provides them
-  useEffect(() => {
-    let active = true;
-    adapter.loadPreferences?.().then((prefs) => {
-      if (!active || !prefs) return;
-      if (prefs.theme) setTheme(prefs.theme);
-      if (prefs.viewMode) setViewMode(prefs.viewMode);
-    });
-    return () => {
-      active = false;
-    };
-  }, [adapter]);
 
   const applyNotificationChannels = useCallback((list: NotificationChannel[]) => {
     setNotificationChannels(list);
@@ -150,9 +155,18 @@ export function App({ adapter, now }: AppProps) {
   }, []);
 
   const loadFeed = useCallback(
-    async (includeArchivedStars = filter.showArchivedStars, searchQuery = filter.query) => {
+    async (overrides?: {
+      filter?: ClientFilterState;
+      page?: number;
+      pageSize?: FeedPageSize;
+      scrollToTop?: boolean;
+    }) => {
+      const targetFilter = overrides?.filter ?? queryStateRef.current.filter;
+      const targetPage = overrides?.page ?? queryStateRef.current.page;
+      const targetPageSize = overrides?.pageSize ?? queryStateRef.current.pageSize;
+
       const seq = ++requestSeqRef.current;
-      if (feed) {
+      if (feedRef.current !== null) {
         setStale(true);
       } else {
         setLoading(true);
@@ -168,12 +182,23 @@ export function App({ adapter, now }: AppProps) {
           return;
         }
         setNeedsLogin(false);
-        const data = await adapter.fetchFeed(includeArchivedStars, searchQuery);
+        const data = await adapter.fetchFeed(buildFeedQuery(targetFilter, targetPage, targetPageSize));
         if (seq !== requestSeqRef.current) return;
+        const effectivePage = data.pagination.page;
+        queryStateRef.current = { filter: targetFilter, page: effectivePage, pageSize: targetPageSize };
+        setPage(effectivePage);
+        if (effectivePage !== targetPage) {
+          adapter.writePageParam?.(effectivePage, "replace");
+        }
         setErrorBanner(null);
         applyIncomingFeed(data);
-        if (!searchQuery.trim()) {
-          setUnfilteredRepos(data.repos);
+        if (
+          overrides?.scrollToTop &&
+          typeof window !== "undefined" &&
+          window.scrollY > 0 &&
+          typeof window.scrollTo === "function"
+        ) {
+          window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
         }
         void adapter
           .fetchNotificationChannels()
@@ -194,27 +219,27 @@ export function App({ adapter, now }: AppProps) {
         }
       }
     },
-    [adapter, applyIncomingFeed, feed, filter.query, filter.showArchivedStars]
+    [adapter, applyIncomingFeed]
   );
 
-  // Debounced backend FTS5 search for Web runtime when query changes
+  // Sync browser back/forward URL ?page= navigation when adapter supports page params
   useEffect(() => {
-    if (adapter.kind !== "web") return;
-    if (!initialSearchSkippedRef.current) {
-      initialSearchSkippedRef.current = true;
-      return;
-    }
-    const t = setTimeout(() => {
-      void loadFeed(latestFilterRef.current.showArchivedStars, latestFilterRef.current.query);
-    }, 150);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [adapter.kind, filter.query]);
+    if (!adapter.subscribePageParam) return;
+    return adapter.subscribePageParam((nextPage) => {
+      if (nextPage !== queryStateRef.current.page) {
+        queryStateRef.current = { ...queryStateRef.current, page: nextPage };
+        setPage(nextPage);
+        void loadFeed({ page: nextPage, scrollToTop: true });
+      }
+    });
+  }, [adapter, loadFeed]);
 
-  // Initial load: read instant cache first (if Extension), then refresh from server
+  // Initial load: read instant cache first (if Extension) + preferences concurrently, then refresh from server
   useEffect(() => {
     let cancelled = false;
     (async () => {
+      let resolvedPageSize = DEFAULT_FEED_PAGE_SIZE;
+      const prefsPromise = adapter.loadPreferences?.().catch(() => undefined);
       if (adapter.readCachedFeed) {
         try {
           const snap = await adapter.readCachedFeed();
@@ -229,9 +254,16 @@ export function App({ adapter, now }: AppProps) {
           // Ignore cache error and fall back to network load
         }
       }
-      if (!cancelled) {
-        await loadFeed(false);
+      const prefs = await prefsPromise;
+      if (cancelled) return;
+      if (prefs?.theme) setTheme(prefs.theme);
+      if (prefs?.viewMode) setViewMode(prefs.viewMode);
+      if (prefs?.pageSize) {
+        resolvedPageSize = normalizePageSize(prefs.pageSize);
+        queryStateRef.current = { ...queryStateRef.current, pageSize: resolvedPageSize };
+        setPageSize(resolvedPageSize);
       }
+      await loadFeed({ pageSize: resolvedPageSize });
     })();
     return () => {
       cancelled = true;
@@ -244,57 +276,162 @@ export function App({ adapter, now }: AppProps) {
     setIsSyncing(true);
     try {
       await adapter.triggerSync();
-      await loadFeed(filter.showArchivedStars);
+      await loadFeed();
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : "Sync failed");
     } finally {
       setIsSyncing(false);
     }
-  }, [adapter, filter.showArchivedStars, isSyncing, loadFeed]);
+  }, [adapter, isSyncing, loadFeed]);
+
+  const applyFilterChange = useCallback(
+    (patch: Partial<ClientFilterState>) => {
+      const prev = queryStateRef.current.filter;
+      const next = { ...prev, ...patch };
+      if (patch.sidebarView === "p1" && next.priority !== 0) {
+        next.priority = 0;
+      } else if (patch.priority !== undefined && patch.priority !== 0 && patch.priority !== 1 && prev.sidebarView === "p1") {
+        next.sidebarView = "all";
+      }
+
+      setFilter(next);
+      if (next.sidebarView === "excluded") {
+        queryStateRef.current = { ...queryStateRef.current, filter: next };
+        return;
+      }
+
+      const onlyQueryChanged =
+        Object.keys(patch).length === 1 && Object.prototype.hasOwnProperty.call(patch, "query");
+
+      queryStateRef.current = { ...queryStateRef.current, filter: next, page: 1 };
+      setPage(1);
+      adapter.writePageParam?.(1, "replace");
+
+      if (debouncedSearchTimerRef.current !== null) {
+        clearTimeout(debouncedSearchTimerRef.current);
+        debouncedSearchTimerRef.current = null;
+      }
+
+      if (onlyQueryChanged && (patch.query ?? "") !== "") {
+        debouncedSearchTimerRef.current = setTimeout(() => {
+          debouncedSearchTimerRef.current = null;
+          void loadFeed({ page: 1 });
+        }, 150);
+      } else {
+        void loadFeed({ filter: next, page: 1 });
+      }
+    },
+    [adapter, loadFeed]
+  );
 
   const handleResetFilters = useCallback(() => {
-    setFilter((prev) => ({ ...DEFAULT_FILTER, sort: prev.sort }));
-  }, []);
+    const { filter: cur, page: curPage } = queryStateRef.current;
+    const next: ClientFilterState = { ...DEFAULT_FILTER, sort: cur.sort };
+    const changed =
+      cur.sidebarView !== next.sidebarView ||
+      cur.priority !== next.priority ||
+      cur.kind !== next.kind ||
+      cur.unreadOnly !== next.unreadOnly ||
+      cur.timeframe !== next.timeframe ||
+      cur.showArchivedStars !== next.showArchivedStars ||
+      cur.query !== next.query ||
+      curPage !== 1;
+    if (!changed) return;
+    applyFilterChange(next);
+  }, [applyFilterChange]);
 
-  const handleRepoUpdatedInPlace = useCallback((updated: TrackedRepo) => {
-    if (typeof window !== "undefined") {
-      pendingScrollYRef.current = window.scrollY;
-    }
-    setFeed((prev) => (prev ? applyRepoUpdateToFeed(prev, updated, latestFilterRef.current.showArchivedStars) : prev));
-    setUnfilteredRepos((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
-    setSelectedRepo((prev) => (prev && prev.id === updated.id ? updated : prev));
-    setErrorBanner(null);
-  }, []);
+  const handlePageChange = useCallback(
+    (nextPage: number) => {
+      const target = Math.max(1, nextPage);
+      queryStateRef.current = { ...queryStateRef.current, page: target };
+      setPage(target);
+      adapter.writePageParam?.(target, "push");
+      void loadFeed({ page: target, scrollToTop: true });
+    },
+    [adapter, loadFeed]
+  );
 
-  const handleRepoRemovedInPlace = useCallback((repoId: number, reason: "deleted" | "excluded") => {
-    if (typeof window !== "undefined") {
-      pendingScrollYRef.current = window.scrollY;
-    }
-    setFeed((prev) =>
-      prev
-        ? reason === "excluded"
-          ? excludeRepoFromFeed(prev, repoId, latestFilterRef.current.showArchivedStars)
-          : removeRepoFromFeed(prev, repoId, latestFilterRef.current.showArchivedStars)
-        : prev
-    );
-    if (reason === "excluded") {
-      setExcludedRevision((v) => v + 1);
-    }
-    setUnfilteredRepos((prev) => prev.filter((r) => r.id !== repoId));
-    setErrorBanner(null);
-  }, []);
+  const handlePageSizeChange = useCallback(
+    async (nextSize: FeedPageSize) => {
+      const normalized = normalizePageSize(nextSize);
+      queryStateRef.current = { ...queryStateRef.current, page: 1, pageSize: normalized };
+      setPageSize(normalized);
+      setPage(1);
+      adapter.writePageParam?.(1, "replace");
+      await adapter.savePreferences?.({ viewMode, theme, pageSize: normalized });
+      void loadFeed({ page: 1, pageSize: normalized, scrollToTop: true });
+    },
+    [adapter, loadFeed, theme, viewMode]
+  );
+
+  const handleRepoUpdatedInPlace = useCallback(
+    (updated: TrackedRepo) => {
+      if (typeof window !== "undefined") {
+        pendingScrollYRef.current = window.scrollY;
+      }
+      const { filter: curFilter } = queryStateRef.current;
+      const activeFilter = buildFeedFilterParams(curFilter);
+      const prevSnapshot = feedRef.current;
+      const nextSnapshot = prevSnapshot
+        ? applyRepoUpdateToFeed(prevSnapshot, updated, curFilter.showArchivedStars, activeFilter)
+        : null;
+      const shouldReloadPage =
+        prevSnapshot !== null &&
+        nextSnapshot !== null &&
+        prevSnapshot.repos.length > 0 &&
+        nextSnapshot.repos.length === 0 &&
+        nextSnapshot.pagination.total_items > 0;
+
+      if (nextSnapshot !== null) {
+        setFeed(nextSnapshot);
+      }
+      setSelectedRepo((prev) => (prev && prev.id === updated.id ? updated : prev));
+      setErrorBanner(null);
+      if (shouldReloadPage && nextSnapshot) {
+        void loadFeed({ page: nextSnapshot.pagination.page });
+      }
+    },
+    [loadFeed]
+  );
+
+  const handleRepoRemovedInPlace = useCallback(
+    (repoId: number, reason: "deleted" | "excluded") => {
+      if (typeof window !== "undefined") {
+        pendingScrollYRef.current = window.scrollY;
+      }
+      const { filter: curFilter } = queryStateRef.current;
+      const prevSnapshot = feedRef.current;
+      const shouldReloadPage =
+        prevSnapshot !== null &&
+        prevSnapshot.repos.length === 1 &&
+        prevSnapshot.repos[0]?.id === repoId &&
+        prevSnapshot.pagination.total_items > 1;
+
+      setFeed((prev) =>
+        prev
+          ? reason === "excluded"
+            ? excludeRepoFromFeed(prev, repoId, curFilter.showArchivedStars)
+            : removeRepoFromFeed(prev, repoId, curFilter.showArchivedStars)
+          : prev
+      );
+      if (reason === "excluded") {
+        setExcludedRevision((v) => v + 1);
+      }
+      setErrorBanner(null);
+      if (shouldReloadPage) {
+        void loadFeed();
+      }
+    },
+    [loadFeed]
+  );
 
   const handleRepoRestoredInPlace = useCallback((restored: TrackedRepo) => {
     if (typeof window !== "undefined") {
       pendingScrollYRef.current = window.scrollY;
     }
     setFeed((prev) =>
-      prev ? applyRepoRestoreToFeed(prev, restored, latestFilterRef.current.showArchivedStars) : prev
+      prev ? applyRepoRestoreToFeed(prev, restored, queryStateRef.current.filter.showArchivedStars) : prev
     );
-    setUnfilteredRepos((prev) => {
-      const idx = prev.findIndex((r) => r.id === restored.id);
-      return idx === -1 ? [...prev, restored] : prev.map((r, i) => (i === idx ? restored : r));
-    });
     setErrorBanner(null);
   }, []);
 
@@ -351,7 +488,7 @@ export function App({ adapter, now }: AppProps) {
           setSettingsOpen(false);
           return;
         }
-        if (latestFilterRef.current.sidebarView === "excluded") {
+        if (queryStateRef.current.filter.sidebarView === "excluded") {
           return;
         }
         handleResetFilters();
@@ -380,21 +517,17 @@ export function App({ adapter, now }: AppProps) {
     return map;
   }, [feed]);
 
-  const filteredRepos = useMemo(
-    () => filterAndSortRepos(feed, filter, now),
-    [feed, filter, now]
+  const displayedRepos = useMemo(
+    () => (filter.sidebarView === "excluded" ? [] : (feed?.repos ?? [])),
+    [feed, filter.sidebarView]
   );
 
-  const filteredUnreadIds = useMemo(
-    () => filteredRepos.filter((r) => r.unread).map((r) => r.id),
-    [filteredRepos]
-  );
+  const totalMatchingItems = feed ? feed.pagination.total_items : 0;
+  const totalMatchingUnread = feed ? feed.pagination.filtered_unread_count : 0;
+  const pageOffset = feed ? (feed.pagination.page - 1) * feed.pagination.page_size : 0;
 
   const handleKpiSelect = (key: KpiFilterKey) => {
-    setFilter((prev) => ({
-      ...prev,
-      sidebarView: prev.sidebarView === key ? "all" : key,
-    }));
+    applyFilterChange({ sidebarView: queryStateRef.current.filter.sidebarView === key ? "all" : key });
   };
 
   const handleSelectRepo = useCallback((repo: TrackedRepo) => {
@@ -421,10 +554,15 @@ export function App({ adapter, now }: AppProps) {
   );
 
   const handleMarkFilteredSeen = async () => {
-    if (filteredUnreadIds.length === 0) return;
+    if (totalMatchingUnread === 0) return;
+    const { filter: curFilter, page: curPage, pageSize: curPageSize } = queryStateRef.current;
     try {
-      await adapter.bulkMarkSeen({ repo_ids: filteredUnreadIds });
-      const fresh = await adapter.fetchFeed(filter.showArchivedStars, filter.query);
+      await adapter.bulkMarkSeen({ filter: buildFeedFilterParams(curFilter) });
+      const fresh = await adapter.fetchFeed(buildFeedQuery(curFilter, curPage, curPageSize));
+      const effectivePage = fresh.pagination.page;
+      queryStateRef.current = { filter: curFilter, page: effectivePage, pageSize: curPageSize };
+      setPage(effectivePage);
+      adapter.writePageParam?.(effectivePage, "replace");
       setFeed(fresh);
       setQueuedFeed(null);
       setErrorBanner(null);
@@ -461,12 +599,12 @@ export function App({ adapter, now }: AppProps) {
 
   const handleViewModeChange = (mode: ViewMode) => {
     setViewMode(mode);
-    void adapter.savePreferences?.({ viewMode: mode, theme });
+    void adapter.savePreferences?.({ viewMode: mode, theme, pageSize });
   };
 
   const handleThemeChange = (nextTheme: ThemeMode) => {
     setTheme(nextTheme);
-    void adapter.savePreferences?.({ viewMode, theme: nextTheme });
+    void adapter.savePreferences?.({ viewMode, theme: nextTheme, pageSize });
   };
 
   const handleLogout = async () => {
@@ -476,7 +614,12 @@ export function App({ adapter, now }: AppProps) {
   };
 
   if (needsLogin) {
-    return <LoginScreen adapter={adapter} onSuccess={() => loadFeed(filter.showArchivedStars, filter.query)} />;
+    return (
+      <LoginScreen
+        adapter={adapter}
+        onSuccess={() => loadFeed()}
+      />
+    );
   }
 
   const defaultStats = feed?.stats ?? {
@@ -524,7 +667,7 @@ export function App({ adapter, now }: AppProps) {
             <span>{errorBanner}</span>
             <button
               type="button"
-              onClick={() => void loadFeed(filter.showArchivedStars)}
+              onClick={() => void loadFeed()}
               className="rounded-md border border-down/40 px-2.5 py-1 text-[12px] font-medium text-down transition-all duration-150 ease-out hover:bg-down/15 active:scale-[0.98]"
             >
               Retry
@@ -555,7 +698,7 @@ export function App({ adapter, now }: AppProps) {
             groups={feed?.groups ?? []}
             stats={defaultStats}
             activeView={filter.sidebarView}
-            onSelectView={(v) => setFilter((prev) => ({ ...prev, sidebarView: v }))}
+            onSelectView={(v) => applyFilterChange({ sidebarView: v })}
             onManageGroups={() => setGroupsOpen(true)}
           />
 
@@ -573,26 +716,21 @@ export function App({ adapter, now }: AppProps) {
               <>
                 <FeedToolbar
                   filter={filter}
-                  filteredCount={filteredRepos.length}
-                  filteredUnreadCount={filteredUnreadIds.length}
+                  filteredCount={totalMatchingItems}
+                  filteredUnreadCount={totalMatchingUnread}
                   searchInputRef={searchInputRef}
-                  onChangeFilter={(patch) => {
-                    const nextArchived = patch.showArchivedStars;
-                    setFilter((prev) => ({ ...prev, ...patch }));
-                    if (typeof nextArchived === "boolean" && nextArchived !== filter.showArchivedStars) {
-                      void loadFeed(nextArchived);
-                    }
-                  }}
+                  onChangeFilter={applyFilterChange}
                   onResetFilters={handleResetFilters}
                   onOpenAddRepo={() => setAddRepoOpen(true)}
                   onMarkFilteredSeen={() => void handleMarkFilteredSeen()}
                 />
 
                 <RepoList
-                  repos={filteredRepos}
+                  repos={displayedRepos}
                   groupsById={groupsById}
                   viewMode={viewMode}
                   selectedRepoId={selectedRepo?.id ?? null}
+                  pageOffset={pageOffset}
                   loading={loading}
                   stale={stale}
                   hasAnyReposInFeed={(feed?.stats.total_repos ?? 0) > 0}
@@ -605,6 +743,17 @@ export function App({ adapter, now }: AppProps) {
                   onResetFilters={handleResetFilters}
                   onHoverListChange={handleHoverListChange}
                 />
+
+                {feed?.pagination && feed.pagination.total_items > 0 && (
+                  <PaginationBar
+                    pagination={feed.pagination}
+                    pageSize={pageSize}
+                    reposOnPage={displayedRepos.length}
+                    disabled={stale}
+                    onPageChange={handlePageChange}
+                    onPageSizeChange={(sz) => void handlePageSizeChange(sz)}
+                  />
+                )}
               </>
             )}
           </main>
@@ -635,7 +784,7 @@ export function App({ adapter, now }: AppProps) {
         onClose={() => setAddRepoOpen(false)}
         onSaved={async () => {
           setExcludedRevision((v) => v + 1);
-          await loadFeed(filter.showArchivedStars, filter.query);
+          await loadFeed();
         }}
       />
 
@@ -645,7 +794,7 @@ export function App({ adapter, now }: AppProps) {
         adapter={adapter}
         onClose={() => setGroupsOpen(false)}
         onUpdated={async () => {
-          await loadFeed(filter.showArchivedStars, filter.query);
+          await loadFeed();
         }}
       />
 
@@ -656,7 +805,7 @@ export function App({ adapter, now }: AppProps) {
         authEnabled={authEnabled}
         onClose={() => setSettingsOpen(false)}
         onUpdated={async () => {
-          await loadFeed(filter.showArchivedStars, filter.query);
+          await loadFeed();
         }}
       />
 
@@ -664,7 +813,6 @@ export function App({ adapter, now }: AppProps) {
         open={notificationsOpen}
         adapter={adapter}
         groups={feed?.groups ?? []}
-        repos={unfilteredRepos.length > 0 ? unfilteredRepos : (feed?.repos ?? [])}
         now={now}
         onClose={() => setNotificationsOpen(false)}
         onChannelsUpdated={applyNotificationChannels}

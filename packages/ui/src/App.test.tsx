@@ -11,23 +11,27 @@ import {
   KNOWN_TOTALS_FEED,
   KNOWN_TOTALS_UPDATES,
 } from "./fixture";
-import type {
-  AuthStatus,
-  BulkSeenInput,
-  CreateRepoInput,
-  ExcludedRepo,
-  FeedResponse,
-  Group,
-  NotificationChannel,
-  NotificationDelivery,
-  PatchRepoInput,
-  RuntimeAdapter,
-  Settings,
-  SyncRun,
-  TrackedRepo,
-  Update,
+import {
+  DEFAULT_FEED_PAGE_SIZE,
+  type AuthStatus,
+  type BulkSeenInput,
+  type CreateRepoInput,
+  type ExcludedRepo,
+  type FeedQuery,
+  type FeedResponse,
+  type Group,
+  type NotificationChannel,
+  type NotificationDelivery,
+  type NotificationRepoOption,
+  type PatchRepoInput,
+  type RuntimeAdapter,
+  type Settings,
+  type SyncRun,
+  type TrackedRepo,
+  type Update,
 } from "./types";
-import { channelRuleMatchesRepo, looksLikeGist, resolveRepositoryUrl } from "./utils";
+import { normalizePageSize } from "./pageSize";
+import { channelRuleMatchesRepo, looksLikeGist, matchesFeedFilter, resolveRepositoryUrl } from "./utils";
 
 function cloneFeed(feed: FeedResponse): FeedResponse {
   return JSON.parse(JSON.stringify(feed)) as FeedResponse;
@@ -131,17 +135,78 @@ export function createTestAdapter(initial: FeedResponse = KNOWN_TOTALS_FEED): {
     };
   }
 
+  function filterVisibleAndSort(query?: FeedQuery): { allVisible: TrackedRepo[]; matching: TrackedRepo[] } {
+    const includeArchivedStars = query?.archived === "all";
+    const allRepos = cloneFeed(state.feed).repos;
+    if (includeArchivedStars && !allRepos.some((r) => r.id === ARCHIVED_STAR_FIXTURE_REPO.id)) {
+      allRepos.push(JSON.parse(JSON.stringify(ARCHIVED_STAR_FIXTURE_REPO)) as TrackedRepo);
+    }
+
+    const allVisible = allRepos.filter((r) => !(r.archived && r.origin === "starred" && !includeArchivedStars));
+    const matching = allVisible.filter((r) => matchesFeedFilter(r, query, FIXTURE_NOW));
+
+    const sortMode = query?.sort ?? "priority";
+    matching.sort((a, b) => {
+      if (sortMode !== "recent" && a.priority !== b.priority) {
+        return a.priority - b.priority;
+      }
+      const ta = a.latest?.published_at ? Date.parse(a.latest.published_at) : 0;
+      const tb = b.latest?.published_at ? Date.parse(b.latest.published_at) : 0;
+      if (tb !== ta) return tb - ta;
+      return a.full_name.toLowerCase().localeCompare(b.full_name.toLowerCase());
+    });
+
+    return { allVisible, matching };
+  }
+
   const adapter: RuntimeAdapter = {
     kind: "web",
-    async fetchFeed(includeArchivedStars = false) {
+    async fetchFeed(query?: FeedQuery) {
       const f = cloneFeed(state.feed);
-      if (includeArchivedStars && !f.repos.some((r) => r.id === ARCHIVED_STAR_FIXTURE_REPO.id)) {
+      if (query?.archived === "all" && !f.repos.some((r) => r.id === ARCHIVED_STAR_FIXTURE_REPO.id)) {
         f.repos.push(JSON.parse(JSON.stringify(ARCHIVED_STAR_FIXTURE_REPO)) as TrackedRepo);
       }
-      return recomputeStats(f, state.excluded.length);
+      const computed = recomputeStats(f, state.excluded.length);
+      const { matching } = filterVisibleAndSort(query);
+      const pageSize = query?.page_size ? normalizePageSize(query.page_size) : DEFAULT_FEED_PAGE_SIZE;
+      const totalItems = matching.length;
+      const totalPages = totalItems > 0 ? Math.ceil(totalItems / pageSize) : 0;
+      const requestedPage = Math.max(1, query?.page ?? 1);
+      const effectivePage = totalItems > 0 ? Math.min(requestedPage, totalPages) : 1;
+      const start = (effectivePage - 1) * pageSize;
+      const pageSlice = matching.slice(start, start + pageSize).map((r) => ({
+        ...r,
+        latest: r.latest ? { ...r.latest, body: "" } : undefined,
+      }));
+      const filteredUnreadCount = matching.filter((r) => r.unread).length;
+
+      return {
+        ...computed,
+        pagination: {
+          page: effectivePage,
+          page_size: pageSize,
+          total_items: totalItems,
+          total_pages: totalPages,
+          filtered_unread_count: filteredUnreadCount,
+        },
+        repos: pageSlice,
+      };
     },
     async fetchUpdates(repoId) {
       return state.updates[repoId] ?? [];
+    },
+    async fetchNotificationRepos(): Promise<NotificationRepoOption[]> {
+      return [...state.feed.repos]
+        .sort((a, b) => a.full_name.toLowerCase().localeCompare(b.full_name.toLowerCase()))
+        .map((r) => ({
+          id: r.id,
+          full_name: r.full_name,
+          kind: r.kind,
+          group: r.group,
+          priority: r.priority,
+          archived: r.archived,
+          notifications_muted: r.notifications_muted,
+        }));
     },
     async triggerSync(): Promise<SyncRun> {
       state.syncCount++;
@@ -172,11 +237,17 @@ export function createTestAdapter(initial: FeedResponse = KNOWN_TOTALS_FEED): {
     },
     async bulkMarkSeen(input: BulkSeenInput) {
       let count = 0;
+      const filterIDs = input.filter
+        ? new Set(filterVisibleAndSort(input.filter).matching.map((r) => r.id))
+        : null;
       for (const r of state.feed.repos) {
-        const match =
-          input.all ||
-          (input.group && r.group === input.group) ||
-          (input.repo_ids && input.repo_ids.includes(r.id));
+        const match = input.repo_ids
+          ? input.repo_ids.includes(r.id)
+          : filterIDs
+            ? filterIDs.has(r.id)
+            : input.group
+              ? r.group === input.group
+              : Boolean(input.all);
         if (match && r.unread) {
           r.seen_label = r.latest?.label ?? "";
           r.unread = false;
@@ -432,6 +503,31 @@ export function createTestAdapter(initial: FeedResponse = KNOWN_TOTALS_FEED): {
     async fetchNotificationDeliveries(channelId) {
       return state.deliveries[channelId] ?? [];
     },
+    readPageParam() {
+      const raw = new URLSearchParams(window.location.search).get("page");
+      const parsed = raw ? Number(raw) : 1;
+      return Number.isInteger(parsed) && parsed > 1 ? parsed : 1;
+    },
+    writePageParam(nextPage, mode) {
+      const url = new URL(window.location.href);
+      if (nextPage > 1) url.searchParams.set("page", String(nextPage));
+      else url.searchParams.delete("page");
+      const nextHref = `${url.pathname}${url.search}${url.hash}`;
+      const currentHref = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+      if (nextHref !== currentHref) {
+        if (mode === "push") window.history.pushState(null, "", nextHref);
+        else window.history.replaceState(null, "", nextHref);
+      }
+    },
+    subscribePageParam(onChange) {
+      const onPopState = () => {
+        const raw = new URLSearchParams(window.location.search).get("page");
+        const parsed = raw ? Number(raw) : 1;
+        onChange(Number.isInteger(parsed) && parsed > 1 ? parsed : 1);
+      };
+      window.addEventListener("popstate", onPopState);
+      return () => window.removeEventListener("popstate", onPopState);
+    },
   };
 
   return { adapter, state };
@@ -486,7 +582,7 @@ describe("Ticket 07: Shared UI Monitoring Feed, KPIs, Navigation & Seen Actions"
 
     // Switch to Recent sort -> fresh-star (10:00Z) comes first
     await user.click(screen.getByRole("button", { name: "Recent" }));
-    expect(screen.getAllByRole("article")[0]).toHaveTextContent("owner/fresh-star");
+    await waitFor(() => expect(screen.getAllByRole("article")[0]).toHaveTextContent("owner/fresh-star"));
 
     // Toggle Compact mode
     await user.click(screen.getByRole("button", { name: /Compact/i }));
@@ -499,12 +595,12 @@ describe("Ticket 07: Shared UI Monitoring Feed, KPIs, Navigation & Seen Actions"
     const searchInput = screen.getByPlaceholderText(/Search repos/i);
     expect(searchInput).toHaveFocus();
     await user.type(searchInput, "streaming");
-    expect(screen.getByTestId("filtered-count")).toHaveTextContent("1 shown");
+    await waitFor(() => expect(screen.getByTestId("filtered-count")).toHaveTextContent("1 shown"));
     expect(screen.getByText("owner/commit-agent")).toBeInTheDocument();
 
     // Esc resets filters
     await user.keyboard("{Escape}");
-    expect(screen.getByTestId("filtered-count")).toHaveTextContent("9 shown");
+    await waitFor(() => expect(screen.getByTestId("filtered-count")).toHaveTextContent("9 shown"));
 
     // r triggers sync
     searchInput.blur();
@@ -995,16 +1091,20 @@ describe("Compact Row Index & Active Selection Highlight (Ticket 01)", () => {
 
     // Filtering by AI & Agents renumbers visible rows starting from 1
     await user.click(screen.getByRole("button", { name: /AI & Agents/i }));
-    expect(screen.getByTestId("repo-row-index-5")).toHaveTextContent("1");
-    expect(screen.getByTestId("repo-row-index-6")).toHaveTextContent("2");
+    await waitFor(() => {
+      expect(screen.getByTestId("repo-row-index-5")).toHaveTextContent("1");
+      expect(screen.getByTestId("repo-row-index-6")).toHaveTextContent("2");
+    });
 
     // Switching sort to Recent while filtered on Dev & CLI renumbers cleanly (id 2, 3, 4, 8 -> recent: 2, 3, 4, 8)
     await user.click(screen.getByRole("button", { name: /Dev & CLI/i }));
     await user.click(screen.getByRole("button", { name: "Recent" }));
-    expect(screen.getByTestId("repo-row-index-2")).toHaveTextContent("1");
-    expect(screen.getByTestId("repo-row-index-3")).toHaveTextContent("2");
-    expect(screen.getByTestId("repo-row-index-4")).toHaveTextContent("3");
-    expect(screen.getByTestId("repo-row-index-8")).toHaveTextContent("4");
+    await waitFor(() => {
+      expect(screen.getByTestId("repo-row-index-2")).toHaveTextContent("1");
+      expect(screen.getByTestId("repo-row-index-3")).toHaveTextContent("2");
+      expect(screen.getByTestId("repo-row-index-4")).toHaveTextContent("3");
+      expect(screen.getByTestId("repo-row-index-8")).toHaveTextContent("4");
+    });
   });
 });
 
@@ -1873,5 +1973,195 @@ describe("Header GitHub repository button", () => {
     expect(repoLink).toHaveAttribute("href", "https://github.com/HungNth/foss-tracker");
     expect(repoLink).toHaveAttribute("target", "_blank");
     expect(repoLink).toHaveAttribute("rel", "noopener noreferrer");
+  });
+});
+
+describe("Server-Side Feed Pagination, Bulk Seen & Lazy Notifications Projection (Tickets 01-02)", () => {
+  function buildManyReposFeed(total: number): FeedResponse {
+    const base = cloneFeed(KNOWN_TOTALS_FEED);
+    const repos: TrackedRepo[] = Array.from({ length: total }, (_, idx) => {
+      const id = idx + 1;
+      const num = String(id).padStart(3, "0");
+      return {
+        id,
+        kind: "repo",
+        full_name: `acme/tool-${num}`,
+        description: id % 2 === 0 ? "Target pagination item" : "Plain utility",
+        html_url: `https://github.com/acme/tool-${num}`,
+        stars: 100 + id,
+        language: "Go",
+        archived: false,
+        is_private: false,
+        group: id % 2 === 0 ? "dev" : "core",
+        priority: id <= 20 ? 1 : id <= 40 ? 2 : 3,
+        origin: "custom",
+        track_mode: "auto",
+        include_prereleases: false,
+        latest: {
+          kind: "release",
+          label: `v1.0.${id}`,
+          title: `Release ${id}`,
+          summary: "Summary",
+          published_at: new Date(FIXTURE_NOW.getTime() - id * 60_000).toISOString(),
+          url: `https://github.com/acme/tool-${num}/releases/tag/v1.0.${id}`,
+          is_prerelease: false,
+        },
+        stale_release: false,
+        seen_label: id % 3 === 0 ? `v1.0.${id}` : "",
+        unread: id % 3 !== 0,
+        status: "ok",
+      };
+    });
+    return recomputeStats({ ...base, repos });
+  }
+
+  it("defaults to page_size=300, supports 50/100/300 switching & persistence, Compact global index, ?page= URL sync, popstate, and filter reset", async () => {
+    window.history.replaceState(null, "", "/");
+    try {
+      const user = userEvent.setup();
+      const { adapter } = createTestAdapter(buildManyReposFeed(60));
+      let savedPrefs: { theme?: "dark" | "light" | "system"; viewMode?: "cards" | "compact"; pageSize?: 50 | 100 | 300 } = {};
+      adapter.loadPreferences = vi.fn(async () => savedPrefs);
+      adapter.savePreferences = vi.fn(async (next) => {
+        savedPrefs = { ...savedPrefs, ...next };
+      });
+      const fetchFeedSpy = vi.spyOn(adapter, "fetchFeed");
+
+      render(<App adapter={adapter} now={FIXTURE_NOW} />);
+
+      await screen.findByTestId("repo-card-1");
+      expect(fetchFeedSpy).toHaveBeenCalledWith(expect.objectContaining({ page: 1, page_size: 300 }));
+      expect(screen.getByTestId("pagination-summary")).toHaveTextContent("Showing 1–60 of 60");
+      expect(screen.getByLabelText("Items per page")).toHaveValue("300");
+
+      // Switch page size to 50 -> persists, resets to page 1, shows Prev / page 1 / page 2 / Next
+      await user.selectOptions(screen.getByLabelText("Items per page"), "50");
+      await waitFor(() => expect(screen.getByTestId("pagination-summary")).toHaveTextContent("Showing 1–50 of 60"));
+      expect(savedPrefs.pageSize).toBe(50);
+
+      // Navigate to page 2 -> updates URL ?page=2, Compact mode numbers 51..60
+      await user.click(screen.getByRole("button", { name: "Page 2" }));
+      await waitFor(() => expect(screen.getByTestId("pagination-summary")).toHaveTextContent("Showing 51–60 of 60"));
+      expect(window.location.search).toContain("page=2");
+
+      await user.click(screen.getByRole("button", { name: "Compact" }));
+      expect(await screen.findByTestId("repo-row-index-51")).toHaveTextContent("51");
+      expect(screen.getByTestId("repo-row-index-60")).toHaveTextContent("60");
+
+      // Browser popstate back to page 1 loads page 1
+      window.history.replaceState(null, "", "/");
+      fireEvent(window, new PopStateEvent("popstate"));
+      await waitFor(() => expect(screen.getByTestId("pagination-summary")).toHaveTextContent("Showing 1–50 of 60"));
+      expect(screen.getByTestId("repo-row-index-1")).toHaveTextContent("1");
+
+      // Navigate to page 2 again, then apply a filter -> resets to page 1 and clears ?page=2
+      await user.click(screen.getByRole("button", { name: "Next page" }));
+      await waitFor(() => expect(window.location.search).toContain("page=2"));
+      await user.click(screen.getByRole("button", { name: "P1" }));
+      await waitFor(() => expect(screen.getByTestId("pagination-summary")).toHaveTextContent("Showing 1–20 of 20"));
+      expect(window.location.search).toBe("");
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
+
+  it("initializes from ?page=2 URL param and reloads cleanly when deleting the sole item on page 2", async () => {
+    window.history.replaceState(null, "", "/?page=2");
+    try {
+      const user = userEvent.setup();
+      const { adapter } = createTestAdapter(buildManyReposFeed(51));
+      adapter.loadPreferences = vi.fn(async () => ({ pageSize: 50 as const }));
+
+      render(<App adapter={adapter} now={FIXTURE_NOW} />);
+
+      await waitFor(() => expect(screen.getByTestId("pagination-summary")).toHaveTextContent("Showing 51–51 of 51"));
+      const card51 = await screen.findByTestId("repo-card-51");
+      await user.click(within(card51).getByRole("button", { name: "Details" }));
+      const drawer = await screen.findByRole("dialog", { name: "acme/tool-051 details" });
+      await user.click(within(drawer).getByRole("button", { name: "Delete" }));
+      const confirm = await screen.findByRole("dialog", { name: "Confirm delete repository" });
+      await user.click(within(confirm).getByRole("button", { name: "Delete repo" }));
+
+      // Deleting sole item on page 2 triggers clamp back to page 1 with all 50 remaining items
+      await waitFor(() => expect(screen.getByTestId("pagination-summary")).toHaveTextContent("Showing 1–50 of 50"));
+      expect(window.location.search).toBe("");
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
+
+  it("marks filtered items across all pages via filter-scoped bulkMarkSeen and lazily loads NotificationsModal repo projection", async () => {
+    window.history.replaceState(null, "", "/");
+    try {
+      const user = userEvent.setup();
+      const { adapter, state } = createTestAdapter(buildManyReposFeed(60));
+      adapter.loadPreferences = vi.fn(async () => ({ pageSize: 50 as const }));
+      const bulkSpy = vi.spyOn(adapter, "bulkMarkSeen");
+      const notifReposSpy = vi.spyOn(adapter, "fetchNotificationRepos");
+
+      render(<App adapter={adapter} now={FIXTURE_NOW} />);
+      await screen.findByTestId("repo-card-1");
+
+      // fetchNotificationRepos must NOT run on initial dashboard startup
+      expect(notifReposSpy).not.toHaveBeenCalled();
+
+      // Filter by Dev & CLI (30 items: 20 unread across the filtered set; wait pageSize=50 fits 30, so let's also test all 40 unread across 2 pages!)
+      // Across all 60 items (page_size=50): ids not divisible by 3 are unread = 40 unread across page 1 & page 2
+      const markBtn = screen.getByRole("button", { name: /Mark seen \(40\)/i });
+      await user.click(markBtn);
+      await waitFor(() => expect(bulkSpy).toHaveBeenCalledWith({ filter: {} }));
+      await waitFor(() => expect(screen.getByRole("button", { name: /Mark seen \(0\)/i })).toBeDisabled());
+      expect(state.feed.repos.every((r) => !r.unread)).toBe(true);
+
+      // Open NotificationsModal while on page 1 -> lazily fetches full repo projection including page-2 repo tool-060
+      await user.click(screen.getByRole("button", { name: "Notifications" }));
+      const notifDialog = await screen.findByRole("dialog", { name: "Notifications" });
+      await waitFor(() => expect(notifReposSpy).toHaveBeenCalledTimes(1));
+
+      await user.click(within(notifDialog).getByRole("button", { name: "All Tracked Repos" }));
+      expect(await within(notifDialog).findByText(/Matches 60 repos/i)).toBeInTheDocument();
+
+      await user.click(within(notifDialog).getByRole("button", { name: "Filtered" }));
+      await user.type(within(notifDialog).getByLabelText("Filter specific repos"), "tool-060");
+      const pinCheckbox = await within(notifDialog).findByRole("checkbox", { name: /acme\/tool-060/i });
+      await user.click(pinCheckbox);
+      expect(within(notifDialog).getByText(/Matches 1 repo\b/i)).toBeInTheDocument();
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
+
+  it("reconciles filtered views in place on DetailDrawer Seen and resolves Priority 1 sidebar vs P2 toolbar cleanly", async () => {
+    window.history.replaceState(null, "", "/");
+    try {
+      const user = userEvent.setup();
+      const { adapter } = createTestAdapter();
+      render(<App adapter={adapter} now={FIXTURE_NOW} />);
+      await screen.findByTestId("repo-card-1");
+
+      // Switch to Sidebar Unread view (5 items), then Mark seen on card 1 inside DetailDrawer
+      const sidebar = screen.getByRole("complementary", { name: "Feed navigation" });
+      await user.click(within(sidebar).getByRole("button", { name: /^Unread/i }));
+      await waitFor(() => expect(screen.getByTestId("pagination-summary")).toHaveTextContent("Showing 1–5 of 5"));
+
+      await user.click(within(screen.getByTestId("repo-card-1")).getByRole("button", { name: "Details" }));
+      const drawer = await screen.findByRole("dialog", { name: "Devolutions/UniGetUI details" });
+      await user.click(within(drawer).getByRole("button", { name: "Mark seen" }));
+
+      // Card 1 leaves the Unread view immediately and pagination total updates 5 -> 4
+      await waitFor(() => expect(screen.queryByTestId("repo-card-1")).not.toBeInTheDocument());
+      expect(screen.getByTestId("pagination-summary")).toHaveTextContent("Showing 1–4 of 4");
+      await user.click(within(drawer).getByRole("button", { name: "Close drawer" }));
+
+      // Switch to Priority 1 sidebar view, then click P2 in Toolbar -> shows P2 repos (4 items) and deactivates Priority 1 sidebar pill
+      await user.click(within(sidebar).getByRole("button", { name: /Priority 1/i }));
+      await waitFor(() => expect(screen.getByTestId("pagination-summary")).toHaveTextContent("Showing 1–3 of 3"));
+
+      await user.click(screen.getByRole("button", { name: /^P2$/ }));
+      await waitFor(() => expect(screen.getByTestId("pagination-summary")).toHaveTextContent("Showing 1–4 of 4"));
+      expect(screen.getByTestId("repo-card-5")).toBeInTheDocument();
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
   });
 });

@@ -3,18 +3,24 @@ import {
   applyRepoRestoreToFeed,
   applyRepoUpdateToFeed,
   excludeRepoFromFeed,
+  isDefaultFeedQuery,
+  matchesFeedFilter,
+  normalizePageSize,
   removeRepoFromFeed,
+  serializeFeedQueryParams,
   type AuthStatus,
   type BulkSeenInput,
   type CreateRepoInput,
   type ExcludedRepo,
   type ExtensionConnectionSettings,
+  type FeedQuery,
   type FeedResponse,
   type Group,
   type NotificationChannel,
   type NotificationChannelInput,
   type NotificationChannelPatch,
   type NotificationDelivery,
+  type NotificationRepoOption,
   type NotificationTestInput,
   type NotificationTestResult,
   type PatchRepoInput,
@@ -117,9 +123,16 @@ export function createExtensionAdapter(deps: ExtensionAdapterDeps = {}): Runtime
         lastError: snap.last_fetch_error || null,
       };
     },
-    async fetchFeed(includeArchivedStars = false) {
-      if (includeArchivedStars) {
-        return request<FeedResponse>("/api/feed?archived=all");
+    async fetchFeed(query?: FeedQuery) {
+      const cfg = await readSyncSettings(storage);
+      const savedPageSize = normalizePageSize(cfg.pageSize);
+      if (!isDefaultFeedQuery(query, savedPageSize)) {
+        const effectiveQuery: FeedQuery = {
+          ...query,
+          page_size: query?.page_size ? normalizePageSize(query.page_size) : savedPageSize,
+        };
+        const qs = serializeFeedQueryParams(effectiveQuery).toString();
+        return request<FeedResponse>(`/api/feed${qs ? `?${qs}` : ""}`);
       }
       const outcome = await refreshCachedFeed(storage, fetchFn);
       if (outcome.status === "error") {
@@ -130,11 +143,15 @@ export function createExtensionAdapter(deps: ExtensionAdapterDeps = {}): Runtime
       }
       const local = await readLocalSnapshot(storage);
       if (local.cached_feed) return local.cached_feed;
-      return request<FeedResponse>("/api/feed");
+      return request<FeedResponse>(`/api/feed?page=1&page_size=${savedPageSize}`);
     },
     async fetchUpdates(repoId) {
       const res = await request<{ updates: Update[] }>(`/api/repos/${repoId}/updates`);
       return res.updates;
+    },
+    async fetchNotificationRepos() {
+      const res = await request<{ repos: NotificationRepoOption[] }>("/api/notifications/repos");
+      return res.repos;
     },
     triggerSync() {
       return request<SyncRun>("/api/sync", { method: "POST" });
@@ -163,11 +180,17 @@ export function createExtensionAdapter(deps: ExtensionAdapterDeps = {}): Runtime
       return withOptimisticFeedUpdate(
         (feed) => {
           let nextFeed = feed;
+          const clearsAllDefault = Boolean(
+            input.all || (input.filter && isDefaultFeedQuery(input.filter, normalizePageSize(feed.pagination.page_size)))
+          );
           for (const r of feed.repos) {
-            const match =
-              input.all ||
-              (input.group && r.group === input.group) ||
-              (input.repo_ids && input.repo_ids.includes(r.id));
+            const match = input.repo_ids
+              ? input.repo_ids.includes(r.id)
+              : input.filter
+                ? matchesFeedFilter(r, input.filter)
+                : input.group
+                  ? r.group === input.group
+                  : Boolean(input.all);
             if (match && r.unread) {
               nextFeed = applyRepoUpdateToFeed(
                 nextFeed,
@@ -175,6 +198,14 @@ export function createExtensionAdapter(deps: ExtensionAdapterDeps = {}): Runtime
                 false
               );
             }
+          }
+          if (clearsAllDefault) {
+            nextFeed = {
+              ...nextFeed,
+              stats: { ...nextFeed.stats, unread_total: 0, p1_unread: 0 },
+              groups: nextFeed.groups.map((g) => ({ ...g, unread_count: 0 })),
+              pagination: { ...nextFeed.pagination, filtered_unread_count: 0 },
+            };
           }
           return nextFeed;
         },
@@ -308,10 +339,14 @@ export function createExtensionAdapter(deps: ExtensionAdapterDeps = {}): Runtime
     },
     async loadPreferences() {
       const s = await readSyncSettings(storage);
-      return { theme: s.theme, viewMode: s.viewMode };
+      return { theme: s.theme, viewMode: s.viewMode, pageSize: normalizePageSize(s.pageSize) };
     },
     async savePreferences(prefs) {
+      const prev = await readSyncSettings(storage);
       await writeSyncSettings(storage, prefs);
+      if (prefs.pageSize !== undefined && normalizePageSize(prefs.pageSize) !== normalizePageSize(prev.pageSize)) {
+        await writeLocalSnapshot(storage, { cached_etag: "" });
+      }
     },
   };
 }

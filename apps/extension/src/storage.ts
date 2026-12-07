@@ -1,4 +1,14 @@
-import type { ExtensionConnectionSettings, FeedResponse, ThemeMode, ViewMode } from "@foss-tracker/ui";
+import type {
+  ExtensionConnectionSettings,
+  FeedResponse,
+  ThemeMode,
+  ViewMode,
+} from "@foss-tracker/ui";
+import {
+  DEFAULT_FEED_PAGE_SIZE,
+  normalizePageSize,
+  type FeedPageSize,
+} from "@foss-tracker/ui/pageSize";
 
 export interface StorageAreaLike {
   get(keys: string | string[]): Promise<Record<string, unknown>>;
@@ -13,6 +23,7 @@ export interface ChromeStorageLike {
 export interface ExtensionSyncState extends ExtensionConnectionSettings {
   theme?: ThemeMode;
   viewMode?: ViewMode;
+  pageSize?: FeedPageSize;
 }
 
 export interface ExtensionLocalSnapshot {
@@ -27,6 +38,7 @@ export const DEFAULT_SYNC_SETTINGS: ExtensionSyncState = {
   refreshMinutes: 60,
   theme: "dark",
   viewMode: "cards",
+  pageSize: DEFAULT_FEED_PAGE_SIZE,
 };
 
 export function clampRefreshMinutes(minutes: number): number {
@@ -42,13 +54,14 @@ export function defaultChromeStorage(): ChromeStorageLike {
 }
 
 export async function readSyncSettings(storage: ChromeStorageLike): Promise<ExtensionSyncState> {
-  const raw = await storage.sync.get(["serverUrl", "apiToken", "refreshMinutes", "theme", "viewMode"]);
+  const raw = await storage.sync.get(["serverUrl", "apiToken", "refreshMinutes", "theme", "viewMode", "pageSize"]);
   return {
     serverUrl: typeof raw.serverUrl === "string" && raw.serverUrl.trim() ? raw.serverUrl.trim() : DEFAULT_SYNC_SETTINGS.serverUrl,
     apiToken: typeof raw.apiToken === "string" ? raw.apiToken : "",
     refreshMinutes: clampRefreshMinutes(typeof raw.refreshMinutes === "number" ? raw.refreshMinutes : 60),
     theme: (raw.theme as ThemeMode) ?? "dark",
     viewMode: (raw.viewMode as ViewMode) ?? "cards",
+    pageSize: normalizePageSize(raw.pageSize),
   };
 }
 
@@ -59,6 +72,7 @@ export async function writeSyncSettings(storage: ChromeStorageLike, next: Partia
   if (next.refreshMinutes !== undefined) payload.refreshMinutes = clampRefreshMinutes(next.refreshMinutes);
   if (next.theme !== undefined) payload.theme = next.theme;
   if (next.viewMode !== undefined) payload.viewMode = next.viewMode;
+  if (next.pageSize !== undefined) payload.pageSize = normalizePageSize(next.pageSize);
   if (Object.keys(payload).length > 0) {
     await storage.sync.set(payload);
   }

@@ -80,7 +80,7 @@ describe("Ticket 09: Manifest V3 Extension Adapter & Background Cache", () => {
     const out2 = await refreshCachedFeed(mem.storage, fetch304);
     expect(out2.status).toBe("not_modified");
     expect(fetch304).toHaveBeenCalledWith(
-      "https://tracker.local/api/feed",
+      "https://tracker.local/api/feed?page=1&page_size=300",
       expect.objectContaining({
         headers: expect.objectContaining({
           Authorization: "Bearer secret-bearer",
@@ -126,9 +126,10 @@ describe("Ticket 09: Manifest V3 Extension Adapter & Background Cache", () => {
     );
 
     // Save preferences & extension settings: sync storage must contain ONLY lightweight config
-    await onlineAdapter.savePreferences?.({ theme: "dark", viewMode: "compact" });
+    await onlineAdapter.savePreferences?.({ theme: "dark", viewMode: "compact", pageSize: 100 });
     await onlineAdapter.saveExtensionSettings?.({ serverUrl: "https://tracker.local", apiToken: "bearer-tok", refreshMinutes: 90 });
-    expect(Object.keys(mem.syncData).sort()).toEqual(["apiToken", "refreshMinutes", "serverUrl", "theme", "viewMode"]);
+    expect(Object.keys(mem.syncData).sort()).toEqual(["apiToken", "pageSize", "refreshMinutes", "serverUrl", "theme", "viewMode"]);
+    expect(mem.syncData.pageSize).toBe(100);
     expect(mem.syncData).not.toHaveProperty("repos");
     expect(mem.syncData).not.toHaveProperty("seen_map");
   });
@@ -302,5 +303,101 @@ describe("Ticket 09: Manifest V3 Extension Adapter & Background Cache", () => {
     await adapter.deleteRepo(200);
     snap = await adapter.readCachedFeed!();
     expect(snap.feed?.stats.gist_count).toBe(0);
+  });
+
+  it("caches only default page-1 snapshots, invalidates ETag on pageSize change, fetches page > 1/filters live, and supports notification repos + filter bulk seen", async () => {
+    const mem = createMemoryStorage();
+    mem.syncData.serverUrl = "https://tracker.local";
+
+    const page1Feed = {
+      ...JSON.parse(JSON.stringify(KNOWN_TOTALS_FEED)),
+      pagination: { page: 1, page_size: 50, total_items: 60, total_pages: 2, filtered_unread_count: 5 },
+    };
+    const page2Feed = {
+      ...JSON.parse(JSON.stringify(KNOWN_TOTALS_FEED)),
+      repos: [],
+      pagination: { page: 2, page_size: 50, total_items: 60, total_pages: 2, filtered_unread_count: 5 },
+    };
+
+    const fetchFn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/notifications/repos")) {
+        return new Response(
+          JSON.stringify({
+            repos: [
+              { id: 1, full_name: "Devolutions/UniGetUI", kind: "repo", group: "core", priority: 1, archived: false },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.endsWith("/api/seen/bulk") && init?.method === "POST") {
+        return new Response(JSON.stringify({ marked_count: 1 }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.includes("page=2")) {
+        return new Response(JSON.stringify(page2Feed), {
+          status: 200,
+          headers: { "Content-Type": "application/json", ETag: '"etag-page2"' },
+        });
+      }
+      if (url.includes("q=mise")) {
+        return new Response(JSON.stringify(page2Feed), {
+          status: 200,
+          headers: { "Content-Type": "application/json", ETag: '"etag-filtered"' },
+        });
+      }
+      return new Response(JSON.stringify(page1Feed), {
+        status: 200,
+        headers: { "Content-Type": "application/json", ETag: '"etag-50"' },
+      });
+    });
+
+    const adapter = createExtensionAdapter({ storage: mem.storage, fetchFn });
+
+    // Persist pageSize = 50 -> default page-1 feed fetches ?page=1&page_size=50 and caches it
+    await adapter.savePreferences?.({ pageSize: 50 });
+    const loadedPrefs = await adapter.loadPreferences?.();
+    expect(loadedPrefs?.pageSize).toBe(50);
+
+    await adapter.fetchFeed({ page: 1, page_size: 50 });
+    expect(fetchFn).toHaveBeenCalledWith(
+      "https://tracker.local/api/feed?page=1&page_size=50",
+      expect.any(Object)
+    );
+    expect(mem.localData.cached_etag).toBe('"etag-50"');
+
+    // Fetching page 2 or filtered query hits server directly WITHOUT overwriting page-1 cache/ETag
+    const p2 = await adapter.fetchFeed({ page: 2, page_size: 50 });
+    expect(p2.pagination.page).toBe(2);
+    await adapter.fetchFeed({ page: 1, page_size: 50, q: "mise" });
+    expect(mem.localData.cached_etag).toBe('"etag-50"');
+    expect((mem.localData.cached_feed as typeof page1Feed).pagination.page).toBe(1);
+
+    // Changing pageSize clears stale cached_etag
+    await adapter.savePreferences?.({ pageSize: 100 });
+    expect(mem.localData.cached_etag).toBe("");
+
+    // fetchNotificationRepos + filter-scoped bulkMarkSeen work cleanly
+    const options = await adapter.fetchNotificationRepos();
+    expect(options).toHaveLength(1);
+    expect(options[0].full_name).toBe("Devolutions/UniGetUI");
+
+    await adapter.bulkMarkSeen({ filter: { group: "core" } });
+    const snapAfterBulk = await adapter.readCachedFeed!();
+    expect(snapAfterBulk.feed?.repos.find((r) => r.group === "core")?.unread).toBe(false);
+    expect(snapAfterBulk.feed?.repos.find((r) => r.id === 2)?.unread).toBe(true);
+
+    // Multi-page cached page 1 clears cross-page filtered_unread_count optimistically on empty default filter
+    mem.localData.cached_feed = {
+      ...JSON.parse(JSON.stringify(KNOWN_TOTALS_FEED)),
+      pagination: { page: 1, page_size: 50, total_items: 60, total_pages: 2, filtered_unread_count: 25 },
+    };
+    await adapter.bulkMarkSeen({ filter: {} });
+    const snapMulti = await adapter.readCachedFeed!();
+    expect(snapMulti.feed?.pagination.filtered_unread_count).toBe(0);
+    expect(snapMulti.feed?.stats.unread_total).toBe(0);
   });
 });

@@ -4,15 +4,17 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/HungNth/foss-tracker/internal/domain"
 )
 
 // BulkSeenInput selects which Tracked Repos to mark as Seen in one transaction.
 type BulkSeenInput struct {
-	GroupID string  `json:"group"`
-	RepoIDs []int64 `json:"repo_ids"`
-	All     bool    `json:"all"`
+	GroupID string             `json:"group"`
+	RepoIDs []int64            `json:"repo_ids"`
+	Filter  *domain.FeedFilter `json:"filter,omitempty"`
+	All     bool               `json:"all"`
 }
 
 // GetRepoUpdates returns stored Update history for a Tracked Repo ordered newest first.
@@ -82,31 +84,67 @@ func (s *Store) MarkRepoSeen(repoID int64) (domain.TrackedRepo, error) {
 	return s.GetTrackedRepo(repoID)
 }
 
-// BulkMarkSeen transactionally marks matching Tracked Repos as Seen at their current Latest Update label.
-func (s *Store) BulkMarkSeen(in BulkSeenInput) (int, error) {
-	if len(in.RepoIDs) > 0 {
-		tx, err := s.db.Begin()
+func (s *Store) markRepoIDsSeenTx(repoIDs []int64) (int, error) {
+	if len(repoIDs) == 0 {
+		return 0, nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	total := 0
+	for _, id := range repoIDs {
+		res, err := tx.Exec(`
+			UPDATE tracked_repos
+			SET seen_label = latest_label
+			WHERE id = ? AND latest_label != '' AND seen_label != latest_label
+		`, id)
 		if err != nil {
 			return 0, err
 		}
-		defer func() { _ = tx.Rollback() }()
-		total := 0
-		for _, id := range in.RepoIDs {
-			res, err := tx.Exec(`
-				UPDATE tracked_repos
-				SET seen_label = latest_label
-				WHERE id = ? AND latest_label != '' AND seen_label != latest_label
-			`, id)
+		n, _ := res.RowsAffected()
+		total += int(n)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return total, nil
+}
+
+// BulkMarkSeen transactionally marks matching Tracked Repos as Seen at their current Latest Update label.
+func (s *Store) BulkMarkSeen(in BulkSeenInput, now time.Time) (int, error) {
+	if len(in.RepoIDs) > 0 {
+		return s.markRepoIDsSeenTx(in.RepoIDs)
+	}
+
+	if in.Filter != nil {
+		var ftsMatchedIDs map[int64]struct{}
+		if q := strings.TrimSpace(in.Filter.Query); q != "" {
+			matched, err := s.searchRepoIDs(q)
 			if err != nil {
 				return 0, err
 			}
-			n, _ := res.RowsAffected()
-			total += int(n)
+			ftsMatchedIDs = matched
 		}
-		if err := tx.Commit(); err != nil {
+		allRepos, err := s.queryRepos(`ORDER BY r.id ASC`)
+		if err != nil {
 			return 0, err
 		}
-		return total, nil
+		visible := make([]domain.TrackedRepo, 0, len(allRepos))
+		for _, r := range allRepos {
+			if feedArchivedVisible(r, in.Filter.Archived) {
+				visible = append(visible, r)
+			}
+		}
+		matched := filterReposForFeed(visible, *in.Filter, ftsMatchedIDs, now)
+		ids := make([]int64, 0, len(matched))
+		for _, r := range matched {
+			if r.Unread && r.Latest != nil && r.Latest.Label != "" {
+				ids = append(ids, r.ID)
+			}
+		}
+		return s.markRepoIDsSeenTx(ids)
 	}
 
 	if gid := strings.TrimSpace(in.GroupID); gid != "" {

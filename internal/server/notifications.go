@@ -12,6 +12,15 @@ import (
 	"github.com/HungNth/foss-tracker/internal/store"
 )
 
+func (s *Server) handleListNotificationRepos(w http.ResponseWriter, r *http.Request) {
+	repos, err := s.store.ListNotificationRepoOptions()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"repos": repos})
+}
+
 func (s *Server) handleListNotificationChannels(w http.ResponseWriter, r *http.Request) {
 	views, err := s.store.ListNotificationChannelViews(s.notifyRegistry)
 	if err != nil {

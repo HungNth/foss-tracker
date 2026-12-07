@@ -1,24 +1,28 @@
-import type {
-  AuthStatus,
-  BulkSeenInput,
-  CreateRepoInput,
-  ExcludedRepo,
-  FeedResponse,
-  Group,
-  NotificationChannel,
-  NotificationChannelInput,
-  NotificationChannelPatch,
-  NotificationDelivery,
-  NotificationTestInput,
-  NotificationTestResult,
-  PatchRepoInput,
-  RuntimeAdapter,
-  Settings,
-  SyncRun,
-  ThemeMode,
-  TrackedRepo,
-  Update,
-  ViewMode,
+import {
+  serializeFeedQueryParams,
+  type AuthStatus,
+  type BulkSeenInput,
+  type CreateRepoInput,
+  type ExcludedRepo,
+  type FeedPageSize,
+  type FeedQuery,
+  type FeedResponse,
+  type Group,
+  type NotificationChannel,
+  type NotificationChannelInput,
+  type NotificationChannelPatch,
+  type NotificationDelivery,
+  type NotificationRepoOption,
+  type NotificationTestInput,
+  type NotificationTestResult,
+  type PatchRepoInput,
+  type RuntimeAdapter,
+  type Settings,
+  type SyncRun,
+  type ThemeMode,
+  type TrackedRepo,
+  type Update,
+  type ViewMode,
 } from "@foss-tracker/ui";
 
 const PREFS_KEY = "foss_tracker_ui_prefs";
@@ -55,17 +59,18 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
 export function createWebAdapter(): RuntimeAdapter {
   return {
     kind: "web",
-    fetchFeed(includeArchivedStars = false, searchQuery = "") {
-      const params = new URLSearchParams();
-      if (includeArchivedStars) params.set("archived", "all");
-      const trimmed = searchQuery.trim();
-      if (trimmed) params.set("q", trimmed);
+    fetchFeed(query?: FeedQuery) {
+      const params = serializeFeedQueryParams(query);
       const qs = params.toString();
       return apiFetch<FeedResponse>(`/api/feed${qs ? `?${qs}` : ""}`);
     },
     async fetchUpdates(repoId: number) {
       const res = await apiFetch<{ updates: Update[] }>(`/api/repos/${repoId}/updates`);
       return res.updates;
+    },
+    async fetchNotificationRepos() {
+      const res = await apiFetch<{ repos: NotificationRepoOption[] }>("/api/notifications/repos");
+      return res.repos;
     },
     triggerSync() {
       return apiFetch<SyncRun>("/api/sync", { method: "POST" });
@@ -194,7 +199,7 @@ export function createWebAdapter(): RuntimeAdapter {
       try {
         const raw = localStorage.getItem(PREFS_KEY);
         if (!raw) return {};
-        return JSON.parse(raw) as { theme?: ThemeMode; viewMode?: ViewMode };
+        return JSON.parse(raw) as { theme?: ThemeMode; viewMode?: ViewMode; pageSize?: FeedPageSize };
       } catch {
         return {};
       }
@@ -205,6 +210,40 @@ export function createWebAdapter(): RuntimeAdapter {
       } catch {
         // ignore storage restrictions
       }
+    },
+    readPageParam() {
+      if (typeof window === "undefined") return 1;
+      const raw = new URLSearchParams(window.location.search).get("page");
+      const parsed = raw ? Number(raw) : 1;
+      return Number.isInteger(parsed) && parsed > 1 ? parsed : 1;
+    },
+    writePageParam(nextPage: number, mode: "push" | "replace") {
+      if (typeof window === "undefined") return;
+      const url = new URL(window.location.href);
+      if (nextPage > 1) {
+        url.searchParams.set("page", String(nextPage));
+      } else {
+        url.searchParams.delete("page");
+      }
+      const nextHref = `${url.pathname}${url.search}${url.hash}`;
+      const currentHref = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+      if (nextHref !== currentHref) {
+        if (mode === "push") {
+          window.history.pushState(null, "", nextHref);
+        } else {
+          window.history.replaceState(null, "", nextHref);
+        }
+      }
+    },
+    subscribePageParam(onChange: (nextPage: number) => void) {
+      if (typeof window === "undefined") return () => undefined;
+      const onPopState = () => {
+        const raw = new URLSearchParams(window.location.search).get("page");
+        const parsed = raw ? Number(raw) : 1;
+        onChange(Number.isInteger(parsed) && parsed > 1 ? parsed : 1);
+      };
+      window.addEventListener("popstate", onPopState);
+      return () => window.removeEventListener("popstate", onPopState);
     },
   };
 }
