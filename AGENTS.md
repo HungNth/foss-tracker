@@ -72,7 +72,7 @@ Do not turn tickets into implementation scripts with unnecessary file paths or l
 
 ### Issue tracker
 
-Issues and specs are tracked as local markdown files under `.scratch/<feature-slug>/`. See `docs/agents/issue-tracker.md`.
+Issues and specs are tracked as GitHub Issues in `HungNth/foss-tracker` via the `gh` CLI. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
