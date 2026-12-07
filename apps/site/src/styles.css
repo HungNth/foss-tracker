@@ -1,0 +1,24 @@
+@import "../../../packages/ui/src/styles.css";
+@source "./";
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
+button:not(:disabled),
+a[href],
+[role="button"],
+summary {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+:focus-visible {
+  outline: 2px solid var(--token-accent);
+  outline-offset: 2px;
+}

@@ -1,0 +1,314 @@
+import { expect, test } from "@playwright/test";
+import { execSync } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const SCREENSHOTS_DIR = path.join(REPO_ROOT, "docs", "screenshots");
+const SITE_DIST_DIR = path.join(REPO_ROOT, "apps", "site", "dist");
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+const MIME_TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".json": "application/json; charset=utf-8",
+};
+
+async function startSubpathServer(rootDir: string, mountPrefix = "/foss-tracker") {
+  const server = http.createServer((req, res) => {
+    const rawPath = (req.url ?? "/").split("?")[0];
+    if (!rawPath.startsWith(mountPrefix)) {
+      res.writeHead(404);
+      res.end("Not Found");
+      return;
+    }
+    let rel = rawPath.slice(mountPrefix.length) || "/";
+    if (rel === "/") rel = "/index.html";
+    const safeRel = path.normalize(rel).replace(/^(\.\.[/\\])+/, "");
+    const target = path.join(rootDir, safeRel);
+    if (!target.startsWith(rootDir) || !fs.existsSync(target) || fs.statSync(target).isDirectory()) {
+      res.writeHead(404);
+      res.end("Not Found");
+      return;
+    }
+    const ext = path.extname(target);
+    res.writeHead(200, { "Content-Type": MIME_TYPES[ext] ?? "application/octet-stream" });
+    fs.createReadStream(target).pipe(res);
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as { port: number }).port;
+  return {
+    baseUrl: `http://127.0.0.1:${port}${mountPrefix}/`,
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.closeAllConnections?.();
+        server.close(() => resolve());
+      }),
+  };
+}
+
+const EXPECTED_SCREENSHOTS = [
+  { file: "01-dashboard-cards-dark.png", width: 2880, height: 1800 },
+  { file: "02-dashboard-cards-light.png", width: 2880, height: 1800 },
+  { file: "03-dashboard-compact-dark.png", width: 2880, height: 1800 },
+  { file: "04-detail-drawer.png", width: 2880, height: 1800 },
+  { file: "05-tracked-gists.png", width: 2880, height: 1800 },
+  { file: "06-notifications-channels.png", width: 2880, height: 1800 },
+  { file: "07-settings-mcp.png", width: 2880, height: 1800 },
+  { file: "08-add-repo-modal.png", width: 2880, height: 1800 },
+  { file: "09-manage-groups-modal.png", width: 2880, height: 1800 },
+  { file: "10-excluded-repos.png", width: 2880, height: 1800 },
+  { file: "11-mobile-responsive.png", width: 750, height: 1624 },
+  { file: "12-login-screen.png", width: 2880, height: 1800 },
+] as const;
+
+test.describe("Seam 1: Canonical 12-Shot HiDPI Asset Verification", () => {
+  test("all 12 canonical HiDPI PNG screenshots exist with valid signatures and exact dimensions", () => {
+    for (const shot of EXPECTED_SCREENSHOTS) {
+      const fullPath = path.join(SCREENSHOTS_DIR, shot.file);
+      expect(fs.existsSync(fullPath), `Missing screenshot ${shot.file}`).toBe(true);
+      const buf = fs.readFileSync(fullPath);
+      expect(buf.length, `Empty screenshot ${shot.file}`).toBeGreaterThan(24);
+      expect(buf.subarray(0, 8).equals(PNG_SIGNATURE), `Invalid PNG signature for ${shot.file}`).toBe(true);
+      expect(buf.readUInt32BE(16), `Width mismatch for ${shot.file}`).toBe(shot.width);
+      expect(buf.readUInt32BE(20), `Height mismatch for ${shot.file}`).toBe(shot.height);
+    }
+  });
+
+  test("main README shows 1x2 representative screenshots and gallery README lists all 12 shots in 6x2 grid", () => {
+    const mainReadmePath = path.join(REPO_ROOT, "README.md");
+    const galleryReadmePath = path.join(SCREENSHOTS_DIR, "README.md");
+    expect(fs.existsSync(galleryReadmePath), "Missing docs/screenshots/README.md").toBe(true);
+
+    const mainMd = fs.readFileSync(mainReadmePath, "utf8");
+    const galleryMd = fs.readFileSync(galleryReadmePath, "utf8");
+
+    expect(mainMd).toContain("https://hungnth.github.io/foss-tracker/");
+    expect(mainMd).toContain("docs/screenshots/README.md");
+
+    const verifyTwoColTable = (tableHtml: string, expectedRows: number, resolveBase: string): string[] => {
+      const rows = tableHtml.match(/<tr>[\s\S]*?<\/tr>/g) ?? [];
+      expect(rows).toHaveLength(expectedRows);
+      const images: string[] = [];
+      for (const row of rows) {
+        const cells = row.match(/<td[\s\S]*?<\/td>/g) ?? [];
+        expect(cells).toHaveLength(2);
+        for (const cell of cells) {
+          const imgMatch = cell.match(/<img\s[^>]*src="([^"]+)"/);
+          expect(imgMatch, `Missing <img> in Markdown table cell: ${cell}`).not.toBeNull();
+          const imgIdx = cell.indexOf("<img");
+          const textBeforeImg = cell.slice(0, imgIdx).replace(/<[^>]+>/g, "").trim();
+          expect(textBeforeImg.length, `Caption must appear above image in cell: ${cell}`).toBeGreaterThan(5);
+          const resolved = path.resolve(resolveBase, imgMatch![1]);
+          expect(fs.existsSync(resolved), `Broken image target: ${imgMatch![1]}`).toBe(true);
+          images.push(path.basename(resolved));
+        }
+      }
+      return images;
+    };
+
+    const mainTableMatch = mainMd.match(/## Screenshots[\s\S]*?<table>([\s\S]*?)<\/table>/);
+    expect(mainTableMatch, "Main README must contain a Screenshots <table>").not.toBeNull();
+    verifyTwoColTable(mainTableMatch![1], 1, REPO_ROOT);
+
+    for (const adr of ["ADR-0001", "ADR-0002", "ADR-0003", "ADR-0004", "ADR-0005", "ADR-0006"]) {
+      expect(mainMd).toContain(adr);
+    }
+
+    const galleryTableMatch = galleryMd.match(/<table>([\s\S]*?)<\/table>/);
+    expect(galleryTableMatch, "Gallery README must contain a <table>").not.toBeNull();
+    const foundImages = verifyTwoColTable(galleryTableMatch![1], 6, SCREENSHOTS_DIR);
+    expect(foundImages).toEqual(EXPECTED_SCREENSHOTS.map((s) => s.file));
+  });
+});
+
+test.describe("Seam 2: Showcase Website Build & Browser E2E under /foss-tracker/", () => {
+  let siteUrl = "";
+  let closeServer: (() => Promise<void>) | undefined;
+
+  test.beforeAll(async () => {
+    execSync("pnpm build:site", { cwd: REPO_ROOT, stdio: "inherit" });
+    const srv = await startSubpathServer(SITE_DIST_DIR, "/foss-tracker");
+    siteUrl = srv.baseUrl;
+    closeServer = srv.close;
+  });
+
+  test.afterAll(async () => {
+    if (closeServer) await closeServer();
+  });
+
+  test("landing page loads all 12 screenshots, toggles Dark/Light themes, operates Lightbox, copies MCP config, and holds 375px mobile", async ({
+    browser,
+  }) => {
+    const context = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      deviceScaleFactor: 2,
+      permissions: ["clipboard-read", "clipboard-write"],
+    });
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") errors.push(msg.text());
+    });
+
+    await page.goto(siteUrl);
+    await expect(page).toHaveTitle(/FOSS Tracker/);
+
+    // Header navigation & GitHub repository icon link
+    const header = page.getByRole("banner");
+    await expect(header.getByTestId("brand-logo")).toBeVisible();
+    for (const label of ["Features", "Screenshots", "MCP & AI", "Docs"]) {
+      await expect(header.getByRole("link", { name: label })).toBeVisible();
+    }
+    await expect(header.getByRole("link", { name: "GitHub repository" })).toHaveAttribute(
+      "href",
+      "https://github.com/HungNth/foss-tracker"
+    );
+
+    // Hero Dark/Light 1:1 preview toggle
+    const heroImg = page.getByTestId("hero-preview-image");
+    await expect(heroImg).toBeVisible();
+    await expect(heroImg).toHaveAttribute("src", /01-dashboard-cards-dark\.png/);
+    await page.getByRole("button", { name: "Light preview" }).click();
+    await expect(heroImg).toHaveAttribute("src", /02-dashboard-cards-light\.png/);
+    await page.getByRole("button", { name: "Dark preview" }).click();
+    await expect(heroImg).toHaveAttribute("src", /01-dashboard-cards-dark\.png/);
+
+    // Global theme toggle switches document theme attribute
+    await header.getByRole("button", { name: /Switch to Light theme/i }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+    await header.getByRole("button", { name: /Switch to Dark theme/i }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+
+    // Verify all 12 gallery screenshot <img> elements load cleanly (scroll each into view if lazy)
+    const galleryCards = page.locator('[data-testid^="gallery-card-"]');
+    await expect(galleryCards).toHaveCount(12);
+    for (let i = 0; i < 12; i++) {
+      const img = galleryCards.nth(i).locator("img");
+      await img.scrollIntoViewIfNeeded();
+      await expect
+        .poll(() => img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0))
+        .toBe(true);
+    }
+
+    // Lightbox open, step Next/ArrowLeft, and Escape close
+    await galleryCards.first().click();
+    const lightbox = page.getByRole("dialog", { name: /Screenshot preview/i });
+    await expect(lightbox).toBeVisible();
+    await expect(lightbox.getByText("1 / 12")).toBeVisible();
+    await lightbox.getByRole("button", { name: "Next screenshot" }).click();
+    await expect(lightbox.getByText("2 / 12")).toBeVisible();
+    await page.keyboard.press("ArrowLeft");
+    await expect(lightbox.getByText("1 / 12")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(lightbox).toBeHidden();
+
+    // MCP copy snippet & 8 tools listed
+    const mcpSection = page.locator("#mcp");
+    await mcpSection.getByRole("button", { name: /Copy/i }).first().click();
+    await expect(mcpSection.getByText("Copied").first()).toBeVisible();
+    for (const tool of [
+      "list_groups",
+      "search_repos",
+      "get_repo",
+      "get_repo_readme",
+      "get_repo_evidence",
+      "stats",
+      "bulk_update_repos",
+      "upsert_group",
+    ]) {
+      await expect(mcpSection.getByText(tool, { exact: true })).toBeVisible();
+    }
+
+    expect(errors).toEqual([]);
+    await context.close();
+
+    // Mobile 375x812 responsive check: menu button + zero horizontal overflow
+    const mobileCtx = await browser.newContext({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 2 });
+    const mobilePage = await mobileCtx.newPage();
+    await mobilePage.goto(siteUrl);
+    await expect(mobilePage.getByRole("heading", { level: 1 })).toBeVisible();
+    const overflow = await mobilePage.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+    }));
+    expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.innerWidth);
+    await mobilePage.getByRole("button", { name: /Open navigation menu/i }).click();
+    await expect(mobilePage.getByRole("navigation", { name: "Mobile navigation" })).toBeVisible();
+    await mobilePage.keyboard.press("Escape");
+    await expect(mobilePage.getByRole("navigation", { name: "Mobile navigation" })).toBeHidden();
+    await mobileCtx.close();
+  });
+
+  test("integrated Docs view handles all 6 sections, survives reload on #docs/mcp under /foss-tracker/, holds 375px mobile, and has valid Pages workflow", async ({
+    browser,
+  }) => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+    const page = await context.newPage();
+
+    // Favicon served cleanly under /foss-tracker/
+    const favRes = await page.request.get(`${siteUrl}favicon.svg`);
+    expect(favRes.status()).toBe(200);
+
+    await page.goto(siteUrl);
+    await page.getByRole("banner").getByRole("link", { name: "Docs" }).click();
+    await expect(page).toHaveURL(/#docs/);
+
+    const docsNav = page.getByRole("navigation", { name: "Documentation sections" });
+    await expect(docsNav).toBeVisible();
+
+    for (const [id, label, expectedHeading] of [
+      ["deployment", "Quick Start & Deployment", "Quick Start & Deployment"],
+      ["config", "Live config.yaml", "Live config.yaml"],
+      ["notifications", "Notifications", "Telegram Notification Channels"],
+      ["mcp", "MCP Server", "Embedded MCP Server (/mcp)"],
+      ["env", "Environment Variables", "Environment Variables"],
+      ["architecture", "Architecture & ADRs", "Architecture & ADRs"],
+    ] as const) {
+      await docsNav.getByRole("button", { name: label }).click();
+      await expect(page).toHaveURL(new RegExp(`#docs/${id}$`));
+      await expect(page.getByRole("heading", { name: expectedHeading })).toBeVisible();
+    }
+
+    // Verify Glossary & all 6 ADRs are linked in Architecture & ADRs section
+    const main = page.getByRole("main");
+    await expect(main.getByRole("link", { name: /Domain Glossary/i })).toBeVisible();
+    for (const adr of ["ADR-0001", "ADR-0002", "ADR-0003", "ADR-0004", "ADR-0005", "ADR-0006"]) {
+      await expect(main.getByRole("link", { name: new RegExp(adr) })).toBeVisible();
+    }
+
+    // Reloading directly on deep hash route #docs/mcp under /foss-tracker/ works without 404
+    await page.goto(`${siteUrl}#docs/mcp`);
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Embedded MCP Server (/mcp)" })).toBeVisible();
+
+    await context.close();
+
+    // Mobile 375x812 check inside Docs view
+    const mobileCtx = await browser.newContext({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 2 });
+    const mobilePage = await mobileCtx.newPage();
+    await mobilePage.goto(`${siteUrl}#docs/env`);
+    await expect(mobilePage.getByRole("heading", { name: "Environment Variables" })).toBeVisible();
+    const overflow = await mobilePage.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+    }));
+    expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.innerWidth);
+    await mobileCtx.close();
+
+    // Verify GitHub Actions Pages workflow file exists and configures deploy-pages
+    const workflowPath = path.join(REPO_ROOT, ".github", "workflows", "deploy-pages.yml");
+    expect(fs.existsSync(workflowPath), "Missing .github/workflows/deploy-pages.yml").toBe(true);
+    const wf = fs.readFileSync(workflowPath, "utf8");
+    expect(wf).toContain("pnpm build:site");
+    expect(wf).toContain("apps/site/dist");
+    expect(wf).toContain("actions/deploy-pages@v4");
+  });
+});

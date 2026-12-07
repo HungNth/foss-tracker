@@ -1,0 +1,55 @@
+import { ArrowRight } from "lucide-react";
+import { DOCKER_QUICKSTART_SNIPPET, EXTENSION_BUILD_SNIPPET } from "../data/siteContent";
+import { CodeSnippetBlock } from "./CodeSnippetBlock";
+
+interface QuickStartSectionProps {
+  onNavigate: (hash: string) => void;
+}
+
+export function QuickStartSection({ onNavigate }: QuickStartSectionProps) {
+  return (
+    <section id="quickstart" className="border-t border-line py-16">
+      <div className="mx-auto max-w-6xl space-y-8 px-4 sm:px-6">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+          <div className="max-w-2xl space-y-2">
+            <h2 className="text-2xl font-semibold tracking-[-0.02em] text-ink sm:text-3xl">
+              Quick start
+            </h2>
+            <p className="text-[15px] text-ink-2">
+              Run the Docker container in under a minute, then optionally load the Manifest V3 New Tab Browser Extension.
+            </p>
+          </div>
+          <a
+            href="#docs/deployment"
+            onClick={(e) => {
+              e.preventDefault();
+              onNavigate("#docs/deployment");
+            }}
+            className="inline-flex items-center gap-1.5 text-[14px] font-medium text-accent hover:underline"
+          >
+            <span>Full Deployment Docs</span>
+            <ArrowRight size={15} />
+          </a>
+        </div>
+
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <div className="space-y-3">
+            <h3 className="text-[16px] font-semibold text-ink">1. Docker Compose Server</h3>
+            <p className="text-[14px] text-ink-2">
+              Requires Docker Compose and a read-only <code className="font-mono text-[12px]">GITHUB_TOKEN</code>. Data persists in SQLite volume <code className="font-mono text-[12px]">foss_tracker_data</code> and live config in <code className="font-mono text-[12px]">./config</code>.
+            </p>
+            <CodeSnippetBlock label="Shell — Docker Compose" code={DOCKER_QUICKSTART_SNIPPET} />
+          </div>
+
+          <div className="space-y-3">
+            <h3 className="text-[16px] font-semibold text-ink">2. Browser Extension (Optional)</h3>
+            <p className="text-[14px] text-ink-2">
+              Open <code className="font-mono text-[12px]">chrome://extensions</code>, enable Developer mode, click <strong>Load unpacked</strong> on <code className="font-mono text-[12px]">apps/extension/dist</code>, and point Settings to your server URL.
+            </p>
+            <CodeSnippetBlock label="Shell — Manifest V3 Build" code={EXTENSION_BUILD_SNIPPET} />
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}

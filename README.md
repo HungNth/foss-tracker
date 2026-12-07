@@ -2,6 +2,29 @@
 
 A single-binary, self-hosted tracker for monitoring updates across selected and starred GitHub repositories—organizing them by **Group**, **Priority** (`P1`–`P3`), and **Track Mode** (`auto`, `release`, `tag`, `commit`) with unified **Seen Marker** state across devices and an embedded **MCP Server (`/mcp`)** for AI agent curation and Q&A.
 
+> **Website & Docs:** [hungnth.github.io/foss-tracker](https://hungnth.github.io/foss-tracker/) · [Full Screenshot Gallery (12 views)](docs/screenshots/README.md)
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <p><strong>Dashboard — Cards View (Dark Theme)</strong><br />KPI tiles, Group navigation, Priority ordering, Update badges, and one-click Seen &amp; copy actions.</p>
+      <a href="docs/screenshots/01-dashboard-cards-dark.png">
+        <img src="docs/screenshots/01-dashboard-cards-dark.png" alt="FOSS Tracker Dashboard Cards View" width="100%" />
+      </a>
+    </td>
+    <td width="50%" valign="top">
+      <p><strong>Detail Drawer — Update History &amp; Inline Edit</strong><br />Sanitized Markdown release notes, Update History timeline, Notification Channel pins, and live config editing.</p>
+      <a href="docs/screenshots/04-detail-drawer.png">
+        <img src="docs/screenshots/04-detail-drawer.png" alt="FOSS Tracker Detail Drawer and Update History" width="100%" />
+      </a>
+    </td>
+  </tr>
+</table>
+
+[View all 12 feature screenshots →](docs/screenshots/README.md) · [Interactive showcase &amp; lightbox →](https://hungnth.github.io/foss-tracker/#screenshots)
+
 ## Key Features
 
 - **Unified Update Normalization:** Tracks Releases, Git Tags, and Default Branch Commits via GitHub GraphQL (`auto` falls back Release → Tag → Commit, ignoring drafts and respecting per-repo `include_prereleases`), plus read-only GitHub `topics` indexed in SQLite FTS5.
@@ -187,3 +210,5 @@ pnpm test:e2e
   - [ADR-0002: Server-Side Seen State with Extension Cache](docs/adr/0002-server-side-seen-state-with-extension-cache.md)
   - [ADR-0003: Shared TypeScript UI with Runtime Adapters](docs/adr/0003-shared-typescript-ui-with-runtime-adapters.md)
   - [ADR-0004: Live 2-Way External config.yaml and Embedded MCP Server](docs/adr/0004-live-external-config-and-embedded-mcp.md)
+  - [ADR-0005: SQLite Notification Channels and Provider Interface](docs/adr/0005-sqlite-notification-channels-and-provider-interface.md)
+  - [ADR-0006: Server-Side Feed Pagination](docs/adr/0006-server-side-feed-pagination.md)

@@ -7,7 +7,11 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
-    "./pageSize": "./src/pageSize.ts"
+    "./BrandLogo": "./src/components/BrandLogo.tsx",
+    "./pageSize": "./src/pageSize.ts",
+    "./useBackdropDismiss": "./src/components/useBackdropDismiss.ts",
+    "./useBodyScrollLock": "./src/components/useBodyScrollLock.ts",
+    "./utils": "./src/utils.ts"
   },
   "scripts": {
     "test": "vitest run",
