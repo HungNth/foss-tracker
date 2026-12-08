@@ -13,5 +13,6 @@ playwright-report/
 test-results/
 .DS_Store
 .env
+/data/
 config/config.yaml
 .agents/mcp_config.json

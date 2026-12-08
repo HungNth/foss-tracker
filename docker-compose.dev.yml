@@ -1,0 +1,7 @@
+services:
+  foss-tracker:
+    build:
+      context: .
+      args:
+        VERSION: "${FOSS_TRACKER_VERSION:-dev}"
+    image: foss-tracker:dev
