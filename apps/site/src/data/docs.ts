@@ -54,7 +54,7 @@ export const DOCS_SECTIONS: DocsSectionMeta[] = [
   },
 ];
 
-export const DEPLOY_OPS_SNIPPET = `# Check container status and health
+export const DEPLOY_OPS_SNIPPET = `# Check container status, health, and running server version
 docker compose ps
 curl -sf http://localhost:8080/api/health
 
@@ -64,9 +64,11 @@ docker compose logs -f
 # Trigger an immediate Sync Run from CLI
 curl -sf -X POST http://localhost:8080/api/sync
 
-# Rebuild & update without losing SQLite volume or config/config.yaml
-git pull
-docker compose up -d --build`;
+# Upgrade from GHCR without losing ./data/foss-tracker.db or ./config/config.yaml
+docker compose pull && docker compose up -d
+
+# Developers building locally from a cloned repo:
+# docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build`;
 
 export const FULL_CONFIG_EXAMPLE = LIVE_CONFIG_SNIPPET + `\n
 # Optional exclusions without unstarring on GitHub:
@@ -104,6 +106,11 @@ export const ENV_VARS = [
     description: "GitHub PAT sent only to GitHub GraphQL/REST API; never persisted to SQLite or exported YAML.",
   },
   {
+    name: "FOSS_TRACKER_VERSION",
+    defaultVal: "latest",
+    description: "Container tag pulled from ghcr.io/hungnth/foss-tracker (use latest or pin a v* release).",
+  },
+  {
     name: "HOST_PORT",
     defaultVal: "8080",
     description: "Host port mapped to container port 8080 in Docker Compose.",
@@ -136,12 +143,17 @@ export const ENV_VARS = [
   {
     name: "DB_PATH",
     defaultVal: "/data/foss-tracker.db",
-    description: "SQLite WAL + FTS5 database file path.",
+    description: "SQLite WAL + FTS5 database file path (stored in host ./data:/data).",
   },
   {
     name: "LISTEN_ADDR",
     defaultVal: ":8080",
     description: "Internal HTTP server bind address.",
+  },
+  {
+    name: "APP_UPDATE_CHECK",
+    defaultVal: "true",
+    description: "Check HungNth/foss-tracker periodically for newer v* App Releases (set false offline).",
   },
 ] as const;
 

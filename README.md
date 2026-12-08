@@ -47,21 +47,22 @@ A single-binary, self-hosted tracker for monitoring updates across selected and 
 - Docker & Docker Compose
 - A GitHub Personal Access Token (`GITHUB_TOKEN`) with read-only access to public repositories (and starred repositories if using Stars sync). GitHub's GraphQL API requires authentication even for public repositories.
 
-### 1. First-Time Setup & Run
+### 1. First-Time Setup & Run (No Git Clone Needed)
 
-Create `.env` from the complete template, optionally initialize `config/config.yaml`, and start the container:
+Create a portable directory containing only `docker-compose.yml`, `.env`, `config/config.yaml`, and `data/foss-tracker.db`, then pull and start the prebuilt multi-arch GHCR image (`ghcr.io/hungnth/foss-tracker`):
 
 ```bash
-cp .env.example .env
+mkdir -p foss-tracker && cd foss-tracker
+curl -fsSLO https://raw.githubusercontent.com/HungNth/foss-tracker/main/docker-compose.yml
+curl -fsSL https://raw.githubusercontent.com/HungNth/foss-tracker/main/.env.example -o .env
+
 # Edit .env: set GITHUB_TOKEN=github_pat_... (and match PUID/PGID to `id -u` / `id -g` if not 1000)
+# Optional: set FOSS_TRACKER_VERSION=v1.0.0 to pin a release, or leave `latest`
 
-# Optional starter YAML (if omitted, the server exports your current DB to config/config.yaml on first boot):
-# cp config/config.yaml.example config/config.yaml
-
-docker compose up -d --build
+docker compose pull && docker compose up -d
 ```
 
-Open `http://localhost:8080` (or your configured `HOST_PORT`). On first boot with an empty database, an initial background Sync Run starts automatically. SQLite data persists in the named Docker volume `foss_tracker_data` (`/data/foss-tracker.db`), while `config/config.yaml` persists read-write under `./config/` owned by `PUID:PGID`.
+Open `http://localhost:8080` (or your configured `HOST_PORT`). On first boot with an empty database, an initial background Sync Run starts automatically. SQLite data persists directly on your host under `./data/foss-tracker.db` (`./data:/data`), while `config/config.yaml` persists read-write under `./config/` owned by `PUID:PGID`.
 
 ### 2. Live Host Configuration (`config/config.yaml`)
 
@@ -72,19 +73,26 @@ Open `http://localhost:8080` (or your configured `HOST_PORT`). On first boot wit
 
 See [config/config.yaml.example](config/config.yaml.example) for the complete annotated schema.
 
-### 3. Rebuild & Update
+### 3. Update & Pin Versions
 
-After pulling code changes or editing source files, rebuild the image and recreate the container (both your `foss_tracker_data` SQLite volume and `./config/config.yaml` are preserved):
+Whenever the Dashboard **App Release** banner reports a newer `v*` release (or to refresh `latest`), pull the prebuilt image and recreate the container (both `./data/foss-tracker.db` and `./config/config.yaml` are preserved):
 
 ```bash
-git pull
-docker compose up -d --build
+docker compose pull && docker compose up -d
 ```
+
+- **Pin or roll back a version:** Set `FOSS_TRACKER_VERSION=vX.Y.Z` in `.env` and run `docker compose pull && docker compose up -d`.
+- **Air-gapped / offline hosts:** Set `APP_UPDATE_CHECK=false` in `.env` to disable background App Release checks.
+- **Local source builds (developers):** Clone the repo and override with `docker-compose.dev.yml`:
+  ```bash
+  docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
+  ```
+- **Migrating from legacy named volume `foss_tracker_data`:** Before switching to `./data:/data`, copy your existing SQLite files once (`mkdir -p data && docker run --rm -v foss_tracker_data:/from -v "$PWD/data:/to" alpine cp -a /from/. /to/`).
 
 ### 4. Operations & Troubleshooting
 
 ```bash
-# Check container status and health
+# Check container status and health (includes running server version)
 docker compose ps
 curl -sf http://localhost:8080/api/health
 
@@ -94,7 +102,7 @@ docker compose logs -f
 # Trigger an immediate Sync Run from the CLI
 curl -sf -X POST http://localhost:8080/api/sync
 
-# Stop container (keeps foss_tracker_data volume and ./config/config.yaml)
+# Stop container (keeps ./data/foss-tracker.db and ./config/config.yaml)
 docker compose down
 ```
 
@@ -196,14 +204,16 @@ A curated workflow guide for agents ships in [the FOSS Tracker Curator Skill](.a
 | Variable | Default | Description |
 |---|---|---|
 | `GITHUB_TOKEN` | *(required)* | GitHub PAT sent only to GitHub GraphQL API; never persisted to SQLite or exported YAML. |
+| `FOSS_TRACKER_VERSION` | `latest` | Container tag pulled from `ghcr.io/hungnth/foss-tracker` (`latest` or a pinned `v*` tag). |
 | `HOST_PORT` | `8080` | Host port mapped to container port `8080` in Docker Compose. |
 | `PUID` | `1000` | Host user ID used via `su-exec` inside Docker for `/data` and `/config` ownership. |
 | `PGID` | `1000` | Host group ID used via `su-exec` inside Docker for `/data` and `/config` ownership. |
 | `AUTH_TOKEN` | *(empty)* | Optional shared secret enabling HMAC-signed cookie login (Web) and `Authorization: Bearer` auth (API, Extension, and `/mcp`). Leave empty on trusted LAN/Tailscale. |
 | `CORS_ORIGINS` | `chrome-extension://*,moz-extension://*` | Comma-separated allowed CORS origins (supports scheme wildcards). |
 | `CONFIG_PATH` | `/config/config.yaml` | Live 2-way external YAML path inside the container (configure `schedule_hours` inside `config/config.yaml`). |
-| `DB_PATH` | `/data/foss-tracker.db` | SQLite WAL/FTS5 database file path. |
+| `DB_PATH` | `/data/foss-tracker.db` | SQLite WAL/FTS5 database file path (stored in host `./data:/data`). |
 | `LISTEN_ADDR` | `:8080` | Internal HTTP server bind address. |
+| `APP_UPDATE_CHECK` | `true` | Background check on `HungNth/foss-tracker` for newer `v*` App Releases; set `false` when offline. |
 
 ## Local Development & Testing
 
