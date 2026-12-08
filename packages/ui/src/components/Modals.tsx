@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, Copy, Download, ExternalLink, Plus, Trash2, Upload, X } from "lucide-react";
 import type {
   AppReleaseStatus,
@@ -667,7 +667,7 @@ export function SettingsModal({
                 </label>
               </div>
               <label className="flex flex-col gap-1 text-[12px] text-ink-2">
-                <span>API Token (Bearer, optional)</span>
+                <span>Access token (AUTH_TOKEN)</span>
                 <input
                   type="password"
                   value={extCfg.apiToken}
@@ -944,16 +944,39 @@ export function LoginScreen({
   adapter: RuntimeAdapter;
   onSuccess: () => Promise<void>;
 }) {
+  const isExtension = adapter.kind === "extension";
+  const [serverUrl, setServerUrl] = useState("http://localhost:8080");
   const [token, setToken] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const urlDirtyRef = useRef(false);
+
+  useEffect(() => {
+    if (!isExtension || !adapter.getExtensionSettings) return;
+    let active = true;
+    adapter
+      .getExtensionSettings()
+      .then((ext) => {
+        if (active && !urlDirtyRef.current && ext.serverUrl) {
+          setServerUrl(ext.serverUrl);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [adapter, isExtension]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setError(null);
     try {
-      await adapter.login(token.trim());
+      if (isExtension) {
+        await adapter.login(token.trim(), { serverUrl: serverUrl.trim() });
+      } else {
+        await adapter.login(token.trim());
+      }
       await onSuccess();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Invalid token");
@@ -973,14 +996,30 @@ export function LoginScreen({
           <h1 className="text-[16px] font-semibold text-ink">FOSS Tracker Sign In</h1>
         </div>
         {error && <p role="alert" className="rounded-lg bg-down/10 px-3 py-2 text-[12px] text-down">{error}</p>}
+        {isExtension && (
+          <label className="flex flex-col gap-1 text-[12px] text-ink-2">
+            <span>Server URL</span>
+            <input
+              required
+              type="url"
+              value={serverUrl}
+              onChange={(e) => {
+                urlDirtyRef.current = true;
+                setServerUrl(e.target.value);
+              }}
+              placeholder="https://tracker.example.com"
+              className="h-9 rounded-lg border border-line bg-page px-2.5 text-[13px] text-ink"
+            />
+          </label>
+        )}
         <label className="flex flex-col gap-1 text-[12px] text-ink-2">
           <span>Access token (AUTH_TOKEN)</span>
           <input
-            required
+            required={!isExtension}
             type="password"
             value={token}
             onChange={(e) => setToken(e.target.value)}
-            placeholder="Enter AUTH_TOKEN"
+            placeholder={isExtension ? "Enter AUTH_TOKEN (blank if disabled)" : "Enter AUTH_TOKEN"}
             className="h-9 rounded-lg border border-line bg-page px-2.5 text-[13px] text-ink"
           />
         </label>

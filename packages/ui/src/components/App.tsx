@@ -156,6 +156,19 @@ export function App({ adapter, now }: AppProps) {
     }
   }, []);
 
+  const enterLoginScreen = useCallback((options?: { clearError?: boolean; enableAuth?: boolean }) => {
+    if (options?.enableAuth) {
+      setAuthEnabled(true);
+    }
+    if (options?.clearError) {
+      setErrorBanner(null);
+    }
+    setNeedsLogin(true);
+    setFeed(null);
+    setQueuedFeed(null);
+    setSettingsOpen(false);
+  }, []);
+
   const loadFeed = useCallback(
     async (overrides?: {
       filter?: ClientFilterState;
@@ -178,7 +191,7 @@ export function App({ adapter, now }: AppProps) {
         if (seq !== requestSeqRef.current) return;
         setAuthEnabled(auth.enabled);
         if (auth.enabled && !auth.authenticated) {
-          setNeedsLogin(true);
+          enterLoginScreen({ clearError: true });
           setLoading(false);
           setStale(false);
           return;
@@ -210,7 +223,7 @@ export function App({ adapter, now }: AppProps) {
         if (seq !== requestSeqRef.current) return;
         const msg = err instanceof Error ? err.message : "Failed to fetch feed";
         if (msg.toLowerCase().includes("unauthorized")) {
-          setNeedsLogin(true);
+          enterLoginScreen({ clearError: true, enableAuth: true });
         } else {
           setErrorBanner(`Couldn't refresh: ${msg}`);
         }
@@ -221,7 +234,7 @@ export function App({ adapter, now }: AppProps) {
         }
       }
     },
-    [adapter, applyIncomingFeed]
+    [adapter, applyIncomingFeed, enterLoginScreen]
   );
 
   // Sync browser back/forward URL ?page= navigation when adapter supports page params
@@ -619,8 +632,7 @@ export function App({ adapter, now }: AppProps) {
 
   const handleLogout = async () => {
     await adapter.logout();
-    setNeedsLogin(true);
-    setFeed(null);
+    enterLoginScreen();
   };
 
   if (needsLogin) {

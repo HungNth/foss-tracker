@@ -1,8 +1,11 @@
 import type { FeedResponse } from "@foss-tracker/ui";
 import { normalizePageSize } from "@foss-tracker/ui/pageSize";
 import {
+  buildAuthHeaders,
   clampRefreshMinutes,
+  clearLocalCache,
   defaultChromeStorage,
+  readAuthToken,
   readLocalSnapshot,
   readSyncSettings,
   writeLocalSnapshot,
@@ -25,16 +28,14 @@ export async function refreshCachedFeed(
   if (!cfg.serverUrl) {
     return { status: "error", error: "Server URL is not configured" };
   }
+  const apiToken = await readAuthToken(storage);
   const pageSize = normalizePageSize(cfg.pageSize);
   const local = await readLocalSnapshot(storage);
   const etagValidForPageSize =
     Boolean(local.cached_etag) &&
     (!local.cached_feed || normalizePageSize(local.cached_feed.pagination?.page_size) === pageSize);
 
-  const headers: Record<string, string> = {};
-  if (cfg.apiToken) {
-    headers.Authorization = `Bearer ${cfg.apiToken}`;
-  }
+  const headers = buildAuthHeaders(apiToken);
   if (etagValidForPageSize && local.cached_etag) {
     headers["If-None-Match"] = local.cached_etag;
   }
@@ -52,7 +53,8 @@ export async function refreshCachedFeed(
       return { status: "not_modified", feed: local.cached_feed };
     }
     if (resp.status === 401) {
-      const msg = "Unauthorized: verify API token in Settings";
+      const msg = "Unauthorized: verify Access token (AUTH_TOKEN)";
+      await clearLocalCache(storage);
       await writeLocalSnapshot(storage, { last_fetch_error: msg });
       return { status: "error", error: msg };
     }

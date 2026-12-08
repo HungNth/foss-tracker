@@ -20,11 +20,37 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    outputs:
+      tag: ${{ steps.vars.outputs.tag }}
+      is_prerelease: ${{ steps.vars.outputs.is_prerelease }}
+      revision: ${{ steps.vars.outputs.revision }}
     steps:
       - name: Checkout tag
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+
+      - name: Resolve release tag metadata
+        id: vars
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="${{ github.ref_name }}"
+          fi
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Error: tag '$TAG' must match vMAJOR.MINOR.PATCH[-prerelease]" >&2
+            exit 1
+          fi
+          IS_PRE=false
+          if [[ "$TAG" == *-* ]]; then
+            IS_PRE=true
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=$IS_PRE" >> "$GITHUB_OUTPUT"
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Setup Go
         uses: actions/setup-go@v5
@@ -55,6 +81,17 @@ jobs:
           pnpm typecheck
           pnpm test
 
+      - name: Package Chrome extension zip
+        run: node scripts/package-extension.mjs --tag "${{ steps.vars.outputs.tag }}" --out foss-tracker-extension-chrome.zip
+
+      - name: Upload Chrome extension release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: foss-tracker-extension-chrome
+          path: foss-tracker-extension-chrome.zip
+          retention-days: 1
+          if-no-files-found: error
+
   publish:
     runs-on: ubuntu-latest
     needs: verify
@@ -65,29 +102,7 @@ jobs:
       - name: Checkout tag
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
-
-      - name: Resolve release tag metadata
-        id: vars
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TAG="${{ inputs.tag }}"
-          else
-            TAG="${{ github.ref_name }}"
-          fi
-          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "Error: tag '$TAG' must match vMAJOR.MINOR.PATCH[-prerelease]" >&2
-            exit 1
-          fi
-          IS_PRE=false
-          if [[ "$TAG" == *-* ]]; then
-            IS_PRE=true
-          fi
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "is_prerelease=$IS_PRE" >> "$GITHUB_OUTPUT"
-          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          ref: ${{ needs.verify.outputs.tag }}
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
@@ -108,10 +123,10 @@ jobs:
         with:
           images: ghcr.io/hungnth/foss-tracker
           tags: |
-            type=raw,value=${{ steps.vars.outputs.tag }}
-            type=semver,pattern={{major}}.{{minor}},value=${{ steps.vars.outputs.tag }},enable=${{ steps.vars.outputs.is_prerelease == 'false' }}
-            type=semver,pattern={{major}},value=${{ steps.vars.outputs.tag }},enable=${{ steps.vars.outputs.is_prerelease == 'false' }}
-            type=raw,value=latest,enable=${{ steps.vars.outputs.is_prerelease == 'false' }}
+            type=raw,value=${{ needs.verify.outputs.tag }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ needs.verify.outputs.tag }},enable=${{ needs.verify.outputs.is_prerelease == 'false' }}
+            type=semver,pattern={{major}},value=${{ needs.verify.outputs.tag }},enable=${{ needs.verify.outputs.is_prerelease == 'false' }}
+            type=raw,value=latest,enable=${{ needs.verify.outputs.is_prerelease == 'false' }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
 
@@ -122,24 +137,31 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           build-args: |
-            VERSION=${{ steps.vars.outputs.tag }}
-            REVISION=${{ steps.vars.outputs.revision }}
+            VERSION=${{ needs.verify.outputs.tag }}
+            REVISION=${{ needs.verify.outputs.revision }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Download Chrome extension release artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: foss-tracker-extension-chrome
+          path: .
 
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          TAG="${{ steps.vars.outputs.tag }}"
-          IS_PRE="${{ steps.vars.outputs.is_prerelease }}"
+          TAG="${{ needs.verify.outputs.tag }}"
+          IS_PRE="${{ needs.verify.outputs.is_prerelease }}"
+          test -f foss-tracker-extension-chrome.zip
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" docker-compose.yml .env.example --clobber
+            gh release upload "$TAG" docker-compose.yml .env.example foss-tracker-extension-chrome.zip --clobber
           else
-            ARGS=("$TAG" "docker-compose.yml" ".env.example" "--title" "$TAG" "--generate-notes")
+            ARGS=("$TAG" "docker-compose.yml" ".env.example" "foss-tracker-extension-chrome.zip" "--title" "$TAG" "--generate-notes")
             if [ "$IS_PRE" = "true" ]; then
               ARGS+=("--prerelease")
             fi

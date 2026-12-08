@@ -111,7 +111,7 @@ export function DocsView({ sectionId, onSelectSection, onBackToOverview }: DocsV
               </div>
               <CodeSnippetBlock label="1. First-Time Setup" code={DOCKER_QUICKSTART_SNIPPET} />
               <CodeSnippetBlock label="2. Health Check, Sync Run & Upgrade" code={DEPLOY_OPS_SNIPPET} />
-              <CodeSnippetBlock label="3. Manifest V3 Browser Extension" code={EXTENSION_BUILD_SNIPPET} />
+              <CodeSnippetBlock label="3. Chrome Extension (GitHub Release ZIP)" code={EXTENSION_BUILD_SNIPPET} />
             </div>
           )}
 

@@ -42,11 +42,20 @@ export function QuickStartSection({ onNavigate }: QuickStartSectionProps) {
           </div>
 
           <div className="space-y-3">
-            <h3 className="text-[16px] font-semibold text-ink">2. Browser Extension (Optional)</h3>
+            <h3 className="text-[16px] font-semibold text-ink">2. Chrome Extension (Optional)</h3>
             <p className="text-[14px] text-ink-2">
-              Open <code className="font-mono text-[12px]">chrome://extensions</code>, enable Developer mode, click <strong>Load unpacked</strong> on <code className="font-mono text-[12px]">apps/extension/dist</code>, and point Settings to your server URL.
+              Download{" "}
+              <a
+                href="https://github.com/HungNth/foss-tracker/releases/latest/download/foss-tracker-extension-chrome.zip"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-mono text-[12px] text-accent hover:underline"
+              >
+                foss-tracker-extension-chrome.zip
+              </a>{" "}
+              from GitHub Releases, unzip it, enable Developer mode on <code className="font-mono text-[12px]">chrome://extensions</code>, click <strong>Load unpacked</strong>, and sign in with your <strong>Server URL</strong> and <strong>Access token (AUTH_TOKEN)</strong> (stored locally in <code className="font-mono text-[12px]">chrome.storage.local</code>).
             </p>
-            <CodeSnippetBlock label="Shell — Manifest V3 Build" code={EXTENSION_BUILD_SNIPPET} />
+            <CodeSnippetBlock label="Shell — Chrome Extension (GitHub Release)" code={EXTENSION_BUILD_SNIPPET} />
           </div>
         </div>
       </div>

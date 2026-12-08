@@ -360,7 +360,7 @@ export interface RuntimeAdapter {
   testNotificationChannel: (input: NotificationTestInput) => Promise<NotificationTestResult>;
   fetchNotificationDeliveries: (channelId: number) => Promise<NotificationDelivery[]>;
   getAuthStatus: () => Promise<AuthStatus>;
-  login: (token: string) => Promise<AuthStatus>;
+  login: (token: string, options?: { serverUrl?: string }) => Promise<AuthStatus>;
   logout: () => Promise<void>;
   /** Optional Extension-specific hooks (never used directly via chrome.* inside shared UI). */
   getExtensionSettings?: () => Promise<ExtensionConnectionSettings>;

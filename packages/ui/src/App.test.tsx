@@ -2293,4 +2293,98 @@ describe("Server-Side Feed Pagination, Bulk Seen & Lazy Notifications Projection
       vi.unstubAllGlobals();
     }
   });
+
+  it("supports Extension Sign In with editable Server URL, unified Access token (AUTH_TOKEN) labels, Header Sign out, MCP Bearer placeholder, and offline cached fallback", async () => {
+    const user = userEvent.setup();
+    const { adapter } = createTestAdapter();
+    let serverUrl = "http://localhost:8080";
+    let token = "";
+    let offline = false;
+
+    const extAdapter: RuntimeAdapter = {
+      ...adapter,
+      kind: "extension",
+      readCachedFeed: async () => ({ feed: cloneFeed(KNOWN_TOTALS_FEED), lastError: null }),
+      getExtensionSettings: async () => ({ serverUrl, apiToken: token, refreshMinutes: 60 }),
+      saveExtensionSettings: async (next) => {
+        serverUrl = next.serverUrl;
+        token = next.apiToken;
+      },
+      getAuthStatus: async () => {
+        if (offline) throw new Error("Network failure");
+        if (serverUrl === "https://open.example.com") {
+          return { enabled: false, authenticated: true };
+        }
+        return { enabled: true, authenticated: token === "good-secret" };
+      },
+      login: async (nextToken, options) => {
+        const nextUrl = options?.serverUrl ?? serverUrl;
+        if (nextUrl === "https://open.example.com") {
+          serverUrl = nextUrl;
+          token = "";
+          return { enabled: false, authenticated: true };
+        }
+        if (nextToken !== "good-secret") {
+          throw new Error("Invalid Access token (AUTH_TOKEN)");
+        }
+        serverUrl = nextUrl;
+        token = nextToken;
+        return { enabled: true, authenticated: true };
+      },
+      logout: async () => {
+        token = "";
+      },
+    };
+
+    const view = render(<App adapter={extAdapter} now={FIXTURE_NOW} />);
+
+    // 1. Unauthenticated Extension opens Sign In with pre-filled Server URL & Access token (AUTH_TOKEN)
+    expect(await screen.findByText("FOSS Tracker Sign In")).toBeInTheDocument();
+    const urlInput = screen.getByLabelText("Server URL") as HTMLInputElement;
+    const tokenInput = screen.getByLabelText(/Access token \(AUTH_TOKEN\)/i) as HTMLInputElement;
+    expect(urlInput.value).toBe("http://localhost:8080");
+
+    // 2. Wrong token keeps edited Server URL and displays inline error
+    await user.clear(urlInput);
+    await user.type(urlInput, "https://tracker.example.com");
+    await user.type(tokenInput, "wrong-secret");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Invalid Access token (AUTH_TOKEN)");
+    expect((screen.getByLabelText("Server URL") as HTMLInputElement).value).toBe("https://tracker.example.com");
+
+    // 3. Valid token signs in, shows Header Sign out button & Settings unified label + MCP Bearer placeholder
+    await user.clear(screen.getByLabelText(/Access token \(AUTH_TOKEN\)/i));
+    await user.type(screen.getByLabelText(/Access token \(AUTH_TOKEN\)/i), "good-secret");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByTestId("repo-card-1")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    const settingsDialog = await screen.findByRole("dialog", { name: "Settings" });
+    expect(within(settingsDialog).getByLabelText(/Access token \(AUTH_TOKEN\)/i)).toBeInTheDocument();
+    expect(within(settingsDialog).getByLabelText("MCP client configuration JSON")).toHaveTextContent(
+      "Bearer <YOUR_AUTH_TOKEN>"
+    );
+    await user.click(within(settingsDialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).not.toBeInTheDocument());
+
+    // 4. Signing out returns to Sign In, where user can switch to an auth-disabled Server URL with blank token
+    await user.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(await screen.findByText("FOSS Tracker Sign In")).toBeInTheDocument();
+    const urlInputAfterLogout = screen.getByLabelText("Server URL") as HTMLInputElement;
+    await user.clear(urlInputAfterLogout);
+    await user.type(urlInputAfterLogout, "https://open.example.com");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByTestId("repo-card-1")).toBeInTheDocument();
+    view.unmount();
+
+    // 5. Offline network error preserves cached dashboard and displays error banner instead of Sign In
+    offline = true;
+    serverUrl = "https://tracker.example.com";
+    token = "good-secret";
+    render(<App adapter={extAdapter} now={FIXTURE_NOW} />);
+    expect(await screen.findByTestId("repo-card-1")).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Couldn't refresh: Network failure/);
+    expect(screen.queryByText("FOSS Tracker Sign In")).not.toBeInTheDocument();
+  });
 });

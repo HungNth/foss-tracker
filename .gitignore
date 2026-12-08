@@ -9,6 +9,7 @@ web/dist/*
 *.db-shm
 /bin/
 /foss-tracker
+/foss-tracker-extension-chrome.zip
 playwright-report/
 test-results/
 .DS_Store

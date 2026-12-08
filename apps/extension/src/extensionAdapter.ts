@@ -32,9 +32,15 @@ import {
 } from "@foss-tracker/ui";
 import { ensureRefreshAlarm, refreshCachedFeed } from "./background";
 import {
+  buildAuthHeaders,
+  clearAuthSession,
+  clearLocalCache,
   defaultChromeStorage,
+  normalizeServerUrl,
+  readAuthToken,
   readLocalSnapshot,
   readSyncSettings,
+  writeAuthToken,
   writeLocalSnapshot,
   writeSyncSettings,
   type ChromeStorageLike,
@@ -51,11 +57,8 @@ export function createExtensionAdapter(deps: ExtensionAdapterDeps = {}): Runtime
   const fetchFn = deps.fetchFn ?? fetch;
 
   async function request<T>(path: string, init?: RequestInit): Promise<T> {
-    const cfg = await readSyncSettings(storage);
-    const headers: Record<string, string> = {};
-    if (cfg.apiToken) {
-      headers.Authorization = `Bearer ${cfg.apiToken}`;
-    }
+    const [cfg, apiToken] = await Promise.all([readSyncSettings(storage), readAuthToken(storage)]);
+    const headers = buildAuthHeaders(apiToken);
     if (init?.body && typeof init.body === "string") {
       headers["Content-Type"] = "application/json";
     }
@@ -65,7 +68,8 @@ export function createExtensionAdapter(deps: ExtensionAdapterDeps = {}): Runtime
       headers: mergedHeaders,
     });
     if (resp.status === 401) {
-      throw new Error("Unauthorized: verify API token in Settings");
+      await clearLocalCache(storage);
+      throw new Error("Unauthorized: verify Access token (AUTH_TOKEN)");
     }
     if (!resp.ok) {
       let msg = `HTTP ${resp.status}`;
@@ -82,6 +86,14 @@ export function createExtensionAdapter(deps: ExtensionAdapterDeps = {}): Runtime
       return (await resp.json()) as T;
     }
     return (await resp.text()) as unknown as T;
+  }
+
+  async function reconcileConnectionCache(prevUrl: string, nextUrl: string, tokenChanged: boolean): Promise<void> {
+    if (nextUrl !== prevUrl) {
+      await clearLocalCache(storage, { clearError: true });
+    } else if (tokenChanged) {
+      await writeLocalSnapshot(storage, { cached_etag: "", last_fetch_error: "" });
+    }
   }
 
   async function syncCachedFeed(mutator: (feed: FeedResponse) => FeedResponse): Promise<void> {
@@ -310,23 +322,77 @@ export function createExtensionAdapter(deps: ExtensionAdapterDeps = {}): Runtime
       return res.deliveries;
     },
     async getAuthStatus(): Promise<AuthStatus> {
-      // Extension authenticates via Bearer api_token configured in Extension Settings rather than login screen.
-      return { enabled: false, authenticated: true };
+      const [cfg, apiToken] = await Promise.all([readSyncSettings(storage), readAuthToken(storage)]);
+      const resp = await fetchFn(`${cfg.serverUrl}/api/auth/status`, {
+        headers: buildAuthHeaders(apiToken),
+      });
+      if (resp.status === 401) {
+        await clearLocalCache(storage);
+        return { enabled: true, authenticated: false };
+      }
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status}`);
+      }
+      const status = (await resp.json()) as AuthStatus;
+      if (status.enabled && !status.authenticated) {
+        await clearLocalCache(storage);
+      }
+      return status;
     },
-    async login() {
-      return { enabled: false, authenticated: true };
+    async login(token: string, options?: { serverUrl?: string }): Promise<AuthStatus> {
+      const prevCfg = await readSyncSettings(storage);
+      const targetUrl = options?.serverUrl !== undefined ? normalizeServerUrl(options.serverUrl) : prevCfg.serverUrl;
+      if (!/^https?:\/\/.+/i.test(targetUrl)) {
+        throw new Error("Server URL must start with http:// or https://");
+      }
+      const trimmedToken = token.trim();
+
+      let resp: Response;
+      try {
+        resp = await fetchFn(`${targetUrl}/api/auth/status`, {
+          headers: buildAuthHeaders(trimmedToken),
+        });
+      } catch {
+        throw new Error(`Cannot reach server at ${targetUrl}`);
+      }
+      if (resp.status === 401) {
+        throw new Error(trimmedToken ? "Invalid Access token (AUTH_TOKEN)" : "Access token (AUTH_TOKEN) is required");
+      }
+      if (!resp.ok) {
+        throw new Error(`Server returned HTTP ${resp.status}`);
+      }
+
+      const status = (await resp.json()) as AuthStatus;
+      if (status.enabled && !status.authenticated) {
+        throw new Error(trimmedToken ? "Invalid Access token (AUTH_TOKEN)" : "Access token (AUTH_TOKEN) is required");
+      }
+
+      await writeSyncSettings(storage, { serverUrl: targetUrl });
+      await writeAuthToken(storage, trimmedToken);
+      await reconcileConnectionCache(prevCfg.serverUrl, targetUrl, true);
+      return status;
     },
-    async logout() {},
+    async logout() {
+      await clearAuthSession(storage);
+    },
     async getExtensionSettings(): Promise<ExtensionConnectionSettings> {
-      const s = await readSyncSettings(storage);
+      const [s, apiToken] = await Promise.all([readSyncSettings(storage), readAuthToken(storage)]);
       return {
         serverUrl: s.serverUrl,
-        apiToken: s.apiToken,
+        apiToken,
         refreshMinutes: s.refreshMinutes,
       };
     },
     async saveExtensionSettings(next: ExtensionConnectionSettings) {
-      await writeSyncSettings(storage, next);
+      const [prevCfg, prevToken] = await Promise.all([readSyncSettings(storage), readAuthToken(storage)]);
+      const nextUrl = normalizeServerUrl(next.serverUrl);
+      const nextToken = next.apiToken.trim();
+      await writeSyncSettings(storage, {
+        serverUrl: nextUrl,
+        refreshMinutes: next.refreshMinutes,
+      });
+      await writeAuthToken(storage, nextToken);
+      await reconcileConnectionCache(prevCfg.serverUrl, nextUrl, nextToken !== prevToken);
       await ensureRefreshAlarm(next.refreshMinutes);
     },
     openBrowserNewTab() {
