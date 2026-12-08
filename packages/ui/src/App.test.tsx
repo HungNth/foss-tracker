@@ -2262,12 +2262,33 @@ describe("Server-Side Feed Pagination, Bulk Seen & Lazy Notifications Projection
         update_available: false,
       };
       const { adapter: devAdapter } = createTestAdapter(devFeed);
-      render(<App adapter={devAdapter} now={FIXTURE_NOW} />);
+      const devMount = render(<App adapter={devAdapter} now={FIXTURE_NOW} />);
       await screen.findByTestId("repo-card-1");
       expect(screen.queryByTestId("app-release-banner")).not.toBeInTheDocument();
       await user.click(screen.getByRole("button", { name: "Settings" }));
       const devSettings = await screen.findByRole("dialog", { name: "Settings" });
       expect(within(devSettings).getByText("dev")).toBeInTheDocument();
+      expect(within(devSettings).getByRole("link", { name: /Latest:\s*v0\.3\.0/i })).toBeInTheDocument();
+      await user.click(within(devSettings).getByRole("button", { name: "Close" }));
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).not.toBeInTheDocument());
+      devMount.unmount();
+
+      // Newer running version than GitHub latest (update_available=false) hides both banner and older "Latest:" link
+      const aheadFeed = cloneFeed(KNOWN_TOTALS_FEED);
+      aheadFeed.app_release = {
+        current_version: "v1.10.0",
+        latest_version: "v1.2.0",
+        release_url: "https://github.com/HungNth/foss-tracker/releases/tag/v1.2.0",
+        update_available: false,
+      };
+      const { adapter: aheadAdapter } = createTestAdapter(aheadFeed);
+      render(<App adapter={aheadAdapter} now={FIXTURE_NOW} />);
+      await screen.findByTestId("repo-card-1");
+      expect(screen.queryByTestId("app-release-banner")).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Settings" }));
+      const aheadSettings = await screen.findByRole("dialog", { name: "Settings" });
+      expect(within(aheadSettings).getByText("v1.10.0")).toBeInTheDocument();
+      expect(within(aheadSettings).queryByRole("link", { name: /Latest:/i })).not.toBeInTheDocument();
     } finally {
       vi.unstubAllGlobals();
     }

@@ -59,7 +59,7 @@ export function AppReleaseBanner({
     >
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <ArrowUpCircle size={16} strokeWidth={1.5} className="shrink-0 text-accent" aria-hidden="true" />
-        <span className="font-medium">New version available:</span>
+        <span className="font-medium">New App Release:</span>
         <span className="font-mono text-[12px] text-ink-2 tnum">
           {appRelease.current_version} → {appRelease.latest_version}
         </span>
@@ -93,7 +93,7 @@ export function AppReleaseBanner({
         <button
           type="button"
           onClick={() => onDismiss(appRelease.latest_version!)}
-          aria-label={`Dismiss ${appRelease.latest_version} update`}
+          aria-label={`Dismiss App Release ${appRelease.latest_version}`}
           className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[12px] text-ink-2 transition-all duration-150 ease-out hover:bg-soft hover:text-ink active:scale-[0.98]"
         >
           <X size={13} aria-hidden="true" />

@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -199,7 +198,7 @@ func (s *Server) handlePostSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.appRelease != nil {
-		s.appRelease.TriggerRefresh(context.Background())
+		s.appRelease.TriggerRefresh(nil)
 	}
 	writeJSON(w, http.StatusOK, run)
 }

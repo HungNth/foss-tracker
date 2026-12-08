@@ -54,6 +54,7 @@ type Checker struct {
 
 	mu          sync.RWMutex
 	snapshot    domain.AppReleaseStatus
+	baseCtx     context.Context
 	lastAttempt time.Time
 	inFlight    bool
 }
@@ -137,6 +138,13 @@ func (c *Checker) Start(ctx context.Context) {
 	if !c.enabled {
 		return
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	c.mu.Lock()
+	c.baseCtx = ctx
+	c.mu.Unlock()
+
 	go func() {
 		if err := c.CheckNow(ctx); err != nil && !errors.Is(err, context.Canceled) {
 			log.Printf("app release check: %v", err)
@@ -156,26 +164,43 @@ func (c *Checker) Start(ctx context.Context) {
 	}()
 }
 
-// TriggerRefresh schedules an asynchronous App Release refresh if outside the manual cooldown window.
-func (c *Checker) TriggerRefresh(ctx context.Context) bool {
+func (c *Checker) tryBeginCheck(respectCooldown bool) (context.Context, bool) {
 	if !c.enabled {
-		return false
+		return nil, false
 	}
 	c.mu.Lock()
-	if c.inFlight || (!c.lastAttempt.IsZero() && c.now().Sub(c.lastAttempt) < c.manualCooldown) {
-		c.mu.Unlock()
-		return false
+	defer c.mu.Unlock()
+	if c.inFlight {
+		return nil, false
+	}
+	if respectCooldown && !c.lastAttempt.IsZero() && c.now().Sub(c.lastAttempt) < c.manualCooldown {
+		return nil, false
 	}
 	c.inFlight = true
 	c.lastAttempt = c.now()
-	c.mu.Unlock()
+	return c.baseCtx, true
+}
 
+func (c *Checker) finishCheck() {
+	c.mu.Lock()
+	c.inFlight = false
+	c.mu.Unlock()
+}
+
+// TriggerRefresh schedules an asynchronous App Release refresh if outside the manual cooldown window.
+func (c *Checker) TriggerRefresh(ctx context.Context) bool {
+	baseCtx, ok := c.tryBeginCheck(true)
+	if !ok {
+		return false
+	}
+	if ctx == nil {
+		ctx = baseCtx
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	go func() {
-		defer func() {
-			c.mu.Lock()
-			c.inFlight = false
-			c.mu.Unlock()
-		}()
+		defer c.finishCheck()
 		if err := c.performCheck(ctx); err != nil && !errors.Is(err, context.Canceled) {
 			log.Printf("app release check: %v", err)
 		}
@@ -185,23 +210,17 @@ func (c *Checker) TriggerRefresh(ctx context.Context) bool {
 
 // CheckNow executes a synchronous App Release check, preserving cached data if the check fails.
 func (c *Checker) CheckNow(ctx context.Context) error {
-	if !c.enabled {
+	baseCtx, ok := c.tryBeginCheck(false)
+	if !ok {
 		return nil
 	}
-	c.mu.Lock()
-	if c.inFlight {
-		c.mu.Unlock()
-		return nil
+	defer c.finishCheck()
+	if ctx == nil {
+		ctx = baseCtx
 	}
-	c.inFlight = true
-	c.lastAttempt = c.now()
-	c.mu.Unlock()
-
-	defer func() {
-		c.mu.Lock()
-		c.inFlight = false
-		c.mu.Unlock()
-	}()
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	return c.performCheck(ctx)
 }
 
@@ -235,7 +254,41 @@ func (c *Checker) allowPrerelease() bool {
 	return ok && cur.Prerelease != ""
 }
 
+func (c *Checker) considerCandidate(
+	best *releaseCandidate,
+	rawTag string,
+	isPrerelease bool,
+	rawURL string,
+	pubTime *time.Time,
+	allowPre bool,
+) *releaseCandidate {
+	sv, ok := ParseSemVer(rawTag)
+	if !ok {
+		return best
+	}
+	if !allowPre && (isPrerelease || sv.Prerelease != "") {
+		return best
+	}
+	if best != nil && CompareSemVer(sv, best.version) <= 0 {
+		return best
+	}
+	u := strings.TrimSpace(rawURL)
+	if u == "" {
+		u = fmt.Sprintf("https://github.com/%s/releases/tag/%s", c.repo, sv.Raw)
+	}
+	var pubCopy *time.Time
+	if pubTime != nil {
+		t := pubTime.UTC()
+		pubCopy = &t
+	}
+	return &releaseCandidate{version: sv, url: u, publishedAt: pubCopy}
+}
+
 func (c *Checker) fetchLatestCandidate(ctx context.Context) (releaseCandidate, bool, error) {
+	const (
+		perPage  = 100
+		maxPages = 3
+	)
 	allowPre := c.allowPrerelease()
 
 	type ghRelease struct {
@@ -246,69 +299,50 @@ func (c *Checker) fetchLatestCandidate(ctx context.Context) (releaseCandidate, b
 		PublishedAt *time.Time `json:"published_at"`
 		CreatedAt   *time.Time `json:"created_at"`
 	}
-	var releases []ghRelease
-	err := c.getJSON(ctx, fmt.Sprintf("/repos/%s/releases?per_page=20", c.repo), &releases)
-	if err != nil && !errors.Is(err, errNotFound) {
-		return releaseCandidate{}, false, err
-	}
-	if err == nil {
-		var best *releaseCandidate
+	var bestRelease *releaseCandidate
+	for page := 1; page <= maxPages; page++ {
+		var releases []ghRelease
+		err := c.getJSON(ctx, fmt.Sprintf("/repos/%s/releases?per_page=%d&page=%d", c.repo, perPage, page), &releases)
+		if err != nil {
+			if errors.Is(err, errNotFound) {
+				break
+			}
+			return releaseCandidate{}, false, err
+		}
 		for _, rel := range releases {
 			if rel.Draft {
 				continue
 			}
-			sv, ok := ParseSemVer(rel.TagName)
-			if !ok {
-				continue
+			pub := rel.PublishedAt
+			if pub == nil {
+				pub = rel.CreatedAt
 			}
-			if !allowPre && (rel.Prerelease || sv.Prerelease != "") {
-				continue
-			}
-			if best == nil || CompareSemVer(sv, best.version) > 0 {
-				pub := rel.PublishedAt
-				if pub == nil {
-					pub = rel.CreatedAt
-				}
-				var pubCopy *time.Time
-				if pub != nil {
-					t := pub.UTC()
-					pubCopy = &t
-				}
-				u := strings.TrimSpace(rel.HTMLURL)
-				if u == "" {
-					u = fmt.Sprintf("https://github.com/%s/releases/tag/%s", c.repo, sv.Raw)
-				}
-				best = &releaseCandidate{version: sv, url: u, publishedAt: pubCopy}
-			}
+			bestRelease = c.considerCandidate(bestRelease, rel.TagName, rel.Prerelease, rel.HTMLURL, pub, allowPre)
 		}
-		if best != nil {
-			return *best, true, nil
+		if len(releases) < perPage || bestRelease != nil {
+			break
 		}
+	}
+	if bestRelease != nil {
+		return *bestRelease, true, nil
 	}
 
-	var tags []struct {
-		Name string `json:"name"`
-	}
-	if err := c.getJSON(ctx, fmt.Sprintf("/repos/%s/tags?per_page=30", c.repo), &tags); err != nil {
-		if errors.Is(err, errNotFound) {
-			return releaseCandidate{}, false, nil
-		}
-		return releaseCandidate{}, false, err
-	}
 	var bestTag *releaseCandidate
-	for _, tg := range tags {
-		sv, ok := ParseSemVer(tg.Name)
-		if !ok {
-			continue
+	for page := 1; page <= maxPages; page++ {
+		var tags []struct {
+			Name string `json:"name"`
 		}
-		if !allowPre && sv.Prerelease != "" {
-			continue
-		}
-		if bestTag == nil || CompareSemVer(sv, bestTag.version) > 0 {
-			bestTag = &releaseCandidate{
-				version: sv,
-				url:     fmt.Sprintf("https://github.com/%s/releases/tag/%s", c.repo, sv.Raw),
+		if err := c.getJSON(ctx, fmt.Sprintf("/repos/%s/tags?per_page=%d&page=%d", c.repo, perPage, page), &tags); err != nil {
+			if errors.Is(err, errNotFound) {
+				break
 			}
+			return releaseCandidate{}, false, err
+		}
+		for _, tg := range tags {
+			bestTag = c.considerCandidate(bestTag, tg.Name, false, "", nil, allowPre)
+		}
+		if len(tags) < perPage {
+			break
 		}
 	}
 	if bestTag == nil {

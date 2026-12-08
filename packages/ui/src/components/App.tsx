@@ -363,10 +363,10 @@ export function App({ adapter, now }: AppProps) {
       setPageSize(normalized);
       setPage(1);
       adapter.writePageParam?.(1, "replace");
-      await adapter.savePreferences?.({ viewMode, theme, pageSize: normalized, dismissedAppVersion });
+      await adapter.savePreferences?.({ pageSize: normalized });
       void loadFeed({ page: 1, pageSize: normalized, scrollToTop: true });
     },
-    [adapter, dismissedAppVersion, loadFeed, theme, viewMode]
+    [adapter, loadFeed]
   );
 
   const handleRepoUpdatedInPlace = useCallback(
@@ -604,17 +604,17 @@ export function App({ adapter, now }: AppProps) {
 
   const handleViewModeChange = (mode: ViewMode) => {
     setViewMode(mode);
-    void adapter.savePreferences?.({ viewMode: mode, theme, pageSize, dismissedAppVersion });
+    void adapter.savePreferences?.({ viewMode: mode });
   };
 
   const handleThemeChange = (nextTheme: ThemeMode) => {
     setTheme(nextTheme);
-    void adapter.savePreferences?.({ viewMode, theme: nextTheme, pageSize, dismissedAppVersion });
+    void adapter.savePreferences?.({ theme: nextTheme });
   };
 
   const handleDismissAppRelease = (version: string) => {
     setDismissedAppVersion(version);
-    void adapter.savePreferences?.({ viewMode, theme, pageSize, dismissedAppVersion: version });
+    void adapter.savePreferences?.({ dismissedAppVersion: version });
   };
 
   const handleLogout = async () => {

@@ -914,7 +914,7 @@ export function SettingsModal({
               </span>
             </div>
             {appRelease?.latest_version &&
-              appRelease.latest_version !== appRelease.current_version &&
+              (appRelease.update_available || appRelease.current_version === "dev") &&
               (() => {
                 const latestHref = safeHttpsUrl(appRelease.release_url);
                 if (!latestHref) return null;

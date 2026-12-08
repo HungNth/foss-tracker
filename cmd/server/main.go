@@ -54,7 +54,6 @@ func main() {
 
 	appReleaseChecker := apprelease.New(apprelease.Options{
 		CurrentVersion: buildinfo.Version,
-		Repo:           strings.TrimSpace(os.Getenv("APP_UPDATE_REPO")),
 		RESTBaseURL:    apprelease.RESTBaseURLFromGraphQL(ghEndpoint),
 		Token:          ghToken,
 		Enabled:        envBoolOrDefault("APP_UPDATE_CHECK", true),

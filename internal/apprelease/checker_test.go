@@ -317,3 +317,46 @@ func TestCheckerTriggerRefreshCooldown(t *testing.T) {
 		t.Fatalf("calls = %d, want 2", calls.Load())
 	}
 }
+
+func TestCheckerPaginatesPastPrereleasesOnPage1(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/repos/HungNth/foss-tracker/releases" {
+			page := r.URL.Query().Get("page")
+			if page == "1" || page == "" {
+				page1 := make([]map[string]any, 100)
+				for i := range page1 {
+					page1[i] = map[string]any{
+						"tag_name":   "v2.0.0-rc.1",
+						"prerelease": true,
+					}
+				}
+				_ = json.NewEncoder(w).Encode(page1)
+				return
+			}
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"tag_name": "v1.5.0",
+					"html_url": "https://github.com/HungNth/foss-tracker/releases/tag/v1.5.0",
+				},
+			})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	chk := apprelease.New(apprelease.Options{
+		CurrentVersion: "v1.0.0",
+		RESTBaseURL:    srv.URL,
+		Enabled:        true,
+	})
+	if err := chk.CheckNow(context.Background()); err != nil {
+		t.Fatalf("CheckNow: %v", err)
+	}
+	snap := chk.Snapshot()
+	if snap.LatestVersion != "v1.5.0" || !snap.UpdateAvailable {
+		t.Fatalf("expected v1.5.0 from page 2, got %+v", snap)
+	}
+}
