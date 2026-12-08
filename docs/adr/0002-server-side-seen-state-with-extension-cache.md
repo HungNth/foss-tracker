@@ -4,7 +4,7 @@ status: accepted
 
 # Server-side Seen Marker with Extension local cache
 
-We store each Tracked Repo's Seen Marker centrally in the server's SQLite database rather than in `chrome.storage.sync` or browser `localStorage`. The Manifest V3 New Tab Extension caches the latest feed snapshot in `chrome.storage.local` for instant (<50ms) tab rendering, applies optimistic UI updates when marking items seen while posting changes to the server, refreshes periodically via `chrome.alarms`, and uses `chrome.storage.sync` only for lightweight connection and UI preferences (`server_url`, `api_token`, theme, layout mode).
+We store each Tracked Repo's Seen Marker centrally in the server's SQLite database rather than in `chrome.storage.sync` or browser `localStorage`. The Manifest V3 New Tab Extension caches the latest feed snapshot and stores its `Access token (AUTH_TOKEN)` locally in `chrome.storage.local` (so secret tokens stay local to the device and cached tabs render in <50ms), applies optimistic UI updates when marking items seen while posting changes to the server, refreshes periodically via `chrome.alarms`, and uses `chrome.storage.sync` only for lightweight non-secret connection and UI preferences (`serverUrl`, refresh interval, theme, layout mode, page size).
 
 ## Considered Options
 

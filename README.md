@@ -106,18 +106,22 @@ curl -sf -X POST http://localhost:8080/api/sync
 docker compose down
 ```
 
-### 5. Optional: Manifest V3 New Tab Browser Extension
+### 5. Optional: Manifest V3 New Tab Browser Extension (Chrome)
 
-Build the unpacked Chromium extension bundle and load it locally:
+Download the prebuilt release archive directly from [GitHub Releases](https://github.com/HungNth/foss-tracker/releases/latest) (`foss-tracker-extension-chrome.zip`) and load it in Chrome:
 
 ```bash
-pnpm install --frozen-lockfile
-pnpm build:extension
+curl -fsSLO https://github.com/HungNth/foss-tracker/releases/latest/download/foss-tracker-extension-chrome.zip
+unzip foss-tracker-extension-chrome.zip -d foss-tracker-extension
 ```
 
-1. Open `chrome://extensions` (or your Chromium browser's extensions page) and enable **Developer mode**.
-2. Click **Load unpacked** and select `apps/extension/dist`.
-3. Open a new tab, open **Settings**, enter your self-hosted **Server URL** (e.g., `http://localhost:8080`) and optional **Auth Token**, and click **Save connection**.
+1. Open `chrome://extensions` (or another Chromium browser's extensions page) and enable **Developer mode**.
+2. Click **Load unpacked** and select the extracted `foss-tracker-extension` folder.
+3. Open a new tab:
+   - If your server has `AUTH_TOKEN` disabled, open **Settings → Extension Connection**, enter your **Server URL** (e.g., `http://localhost:8080`), and click **Save connection**.
+   - If `AUTH_TOKEN` is enabled, the **FOSS Tracker Sign In** screen appears with an editable **Server URL** and **Access token (AUTH_TOKEN)** — sign in directly (the token is stored locally on that browser in `chrome.storage.local`, never in `chrome.storage.sync`).
+
+> **Building from source (optional):** Run `pnpm install --frozen-lockfile && pnpm build:extension` and load `apps/extension/dist` unpacked (or run `pnpm package:extension --tag v1.0.0` to create a versioned zip).
 
 ## AI Agent Integration (MCP Server)
 
@@ -208,7 +212,7 @@ A curated workflow guide for agents ships in [the FOSS Tracker Curator Skill](.a
 | `HOST_PORT` | `8080` | Host port mapped to container port `8080` in Docker Compose. |
 | `PUID` | `1000` | Host user ID used via `su-exec` inside Docker for `/data` and `/config` ownership. |
 | `PGID` | `1000` | Host group ID used via `su-exec` inside Docker for `/data` and `/config` ownership. |
-| `AUTH_TOKEN` | *(empty)* | Optional shared secret enabling HMAC-signed cookie login (Web) and `Authorization: Bearer` auth (API, Extension, and `/mcp`). Leave empty on trusted LAN/Tailscale. |
+| `AUTH_TOKEN` | *(empty)* | Optional shared secret. Web uses a fixed 30-day `HttpOnly` `HMAC-SHA256` session cookie (invalidated immediately if `AUTH_TOKEN` changes); Extension sends `Authorization: Bearer` stored locally in `chrome.storage.local`; API and `/mcp` accept `Authorization: Bearer`. Leave empty on trusted LAN/Tailscale. |
 | `CORS_ORIGINS` | `chrome-extension://*,moz-extension://*` | Comma-separated allowed CORS origins (supports scheme wildcards). |
 | `CONFIG_PATH` | `/config/config.yaml` | Live 2-way external YAML path inside the container (configure `schedule_hours` inside `config/config.yaml`). |
 | `DB_PATH` | `/data/foss-tracker.db` | SQLite WAL/FTS5 database file path (stored in host `./data:/data`). |

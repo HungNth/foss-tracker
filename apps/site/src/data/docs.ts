@@ -128,7 +128,8 @@ export const ENV_VARS = [
   {
     name: "AUTH_TOKEN",
     defaultVal: "(empty)",
-    description: "Optional shared secret enabling cookie login (Web) and Authorization: Bearer auth (API, Extension, /mcp).",
+    description:
+      "Optional shared secret. Web uses a 30-day HttpOnly HMAC cookie; Extension stores its Bearer token locally in chrome.storage.local; API & /mcp accept Authorization: Bearer.",
   },
   {
     name: "CORS_ORIGINS",

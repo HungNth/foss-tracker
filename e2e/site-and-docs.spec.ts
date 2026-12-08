@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { execSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -194,6 +195,9 @@ test.describe("Seam 1: Canonical 12-Shot HiDPI Asset Verification", () => {
     expect(releaseWf).toContain("gh release create");
     expect(releaseWf).toContain("docker-compose.yml");
     expect(releaseWf).toContain(".env.example");
+    expect(releaseWf).toContain("foss-tracker-extension-chrome.zip");
+    expect(releaseWf).toContain("scripts/package-extension.mjs");
+    expect(releaseWf).toContain("foss-tracker-extension-chrome");
     expect(releaseWf).toContain("--generate-notes");
 
     const readme = fs.readFileSync(path.join(REPO_ROOT, "README.md"), "utf8");
@@ -203,6 +207,50 @@ test.describe("Seam 1: Canonical 12-Shot HiDPI Asset Verification", () => {
     expect(readme).toContain("FOSS_TRACKER_VERSION");
     expect(readme).toContain("APP_UPDATE_CHECK");
     expect(readme).toContain("foss_tracker_data");
+    expect(readme).toContain("foss-tracker-extension-chrome.zip");
+    expect(readme).toContain("chrome.storage.local");
+    expect(readme).toContain("30-day `HttpOnly`");
+
+    const adr2 = fs.readFileSync(
+      path.join(REPO_ROOT, "docs", "adr", "0002-server-side-seen-state-with-extension-cache.md"),
+      "utf8"
+    );
+    expect(adr2).toContain("chrome.storage.local");
+    expect(adr2).not.toContain("`api_token`");
+  });
+
+  test("scripts/package-extension.mjs stamps Chrome MV3 manifest versions and writes flat zip root without modifying source", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ext-pkg-test-"));
+    const sourceManifestPath = path.join(REPO_ROOT, "apps", "extension", "public", "manifest.json");
+    const sourceBefore = fs.readFileSync(sourceManifestPath, "utf8");
+    try {
+      const stableZip = path.join(tmpDir, "stable.zip");
+      const preZip = path.join(tmpDir, "pre.zip");
+      execSync(`node scripts/package-extension.mjs --tag v1.2.3 --out "${stableZip}"`, {
+        cwd: REPO_ROOT,
+        stdio: "pipe",
+      });
+      execSync(`node scripts/package-extension.mjs --tag v1.2.3-rc.1 --out "${preZip}"`, {
+        cwd: REPO_ROOT,
+        stdio: "pipe",
+      });
+
+      const entries = execSync(`unzip -Z1 "${stableZip}"`, { encoding: "utf8" }).trim().split(/\r?\n/);
+      expect(entries).toContain("manifest.json");
+      expect(entries).toContain("newtab.html");
+      expect(entries).toContain("background.js");
+
+      const stableManifest = JSON.parse(execSync(`unzip -p "${stableZip}" manifest.json`, { encoding: "utf8" }));
+      expect(stableManifest.version).toBe("1.2.3");
+      expect(stableManifest.version_name).toBeUndefined();
+
+      const preManifest = JSON.parse(execSync(`unzip -p "${preZip}" manifest.json`, { encoding: "utf8" }));
+      expect(preManifest.version).toBe("1.2.3");
+      expect(preManifest.version_name).toBe("1.2.3-rc.1");
+      expect(fs.readFileSync(sourceManifestPath, "utf8")).toBe(sourceBefore);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -326,11 +374,13 @@ test.describe("Seam 2: Showcase Website Build & Browser E2E under /foss-tracker/
       await expect(mcpSection.getByText(tool, { exact: true })).toBeVisible();
     }
 
-    // Quick Start highlights no-clone GHCR pull & ./data persistence
+    // Quick Start highlights no-clone GHCR pull, ./data persistence, and Chrome Extension release zip
     const quickstart = page.locator("#quickstart");
     await expect(quickstart).toContainText("ghcr.io/hungnth/foss-tracker");
     await expect(quickstart).toContainText("docker compose pull && docker compose up -d");
     await expect(quickstart).toContainText("./data/foss-tracker.db");
+    await expect(quickstart).toContainText("foss-tracker-extension-chrome.zip");
+    await expect(quickstart).toContainText("chrome.storage.local");
 
     expect(errors).toEqual([]);
     await context.close();
@@ -404,14 +454,17 @@ test.describe("Seam 2: Showcase Website Build & Browser E2E under /foss-tracker/
     await expect(page.getByRole("heading", { name: "Embedded MCP Server (/mcp)" })).toBeVisible();
     await verifyMcpClientTabs(main);
 
-    // Verify Docs deployment & env sections cover GHCR pull, FOSS_TRACKER_VERSION, and APP_UPDATE_CHECK
+    // Verify Docs deployment & env sections cover GHCR pull, Extension zip, and Web/Extension AUTH_TOKEN storage
     await page.goto(`${siteUrl}#docs/deployment`);
     await expect(main).toContainText("ghcr.io/hungnth/foss-tracker");
     await expect(main).toContainText("docker compose pull && docker compose up -d");
+    await expect(main).toContainText("foss-tracker-extension-chrome.zip");
     await page.goto(`${siteUrl}#docs/env`);
     await expect(main).toContainText("FOSS_TRACKER_VERSION");
     await expect(main).toContainText("APP_UPDATE_CHECK");
     await expect(main).toContainText("./data:/data");
+    await expect(main).toContainText("30-day HttpOnly HMAC cookie");
+    await expect(main).toContainText("chrome.storage.local");
 
     await context.close();
 

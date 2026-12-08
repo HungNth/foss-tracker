@@ -132,6 +132,7 @@ curl -fsSL https://raw.githubusercontent.com/HungNth/foss-tracker/main/.env.exam
 # Edit .env and set GITHUB_TOKEN=github_pat_...
 docker compose pull && docker compose up -d`;
 
-export const EXTENSION_BUILD_SNIPPET = `pnpm install --frozen-lockfile
-pnpm build:extension
-# Load apps/extension/dist unpacked in chrome://extensions`;
+export const EXTENSION_BUILD_SNIPPET = `curl -fsSLO https://github.com/HungNth/foss-tracker/releases/latest/download/foss-tracker-extension-chrome.zip
+unzip foss-tracker-extension-chrome.zip -d foss-tracker-extension
+# Load foss-tracker-extension unpacked in chrome://extensions
+# (Or build from source: pnpm install --frozen-lockfile && pnpm build:extension)`;
