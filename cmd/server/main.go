@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/HungNth/foss-tracker/internal/apprelease"
+	"github.com/HungNth/foss-tracker/internal/buildinfo"
 	"github.com/HungNth/foss-tracker/internal/collector"
 	"github.com/HungNth/foss-tracker/internal/configsync"
 	"github.com/HungNth/foss-tracker/internal/notify"
@@ -50,22 +52,33 @@ func main() {
 		ChatPace: notify.DefaultChatPaceFromEnv(os.Getenv("NOTIFY_PACE_MS")),
 	})
 
+	appReleaseChecker := apprelease.New(apprelease.Options{
+		CurrentVersion: buildinfo.Version,
+		Repo:           strings.TrimSpace(os.Getenv("APP_UPDATE_REPO")),
+		RESTBaseURL:    apprelease.RESTBaseURLFromGraphQL(ghEndpoint),
+		Token:          ghToken,
+		Enabled:        envBoolOrDefault("APP_UPDATE_CHECK", true),
+	})
+
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
 	dispatcher.Start(ctx)
 	syncer.SetOnUpdates(dispatcher.Enqueue)
 	cfgSync.Start(ctx)
+	appReleaseChecker.Start(ctx)
 	syncer.StartScheduler(ctx)
 	syncer.MaybeStartInitialSync(ctx)
 
 	addr := envOrDefault("LISTEN_ADDR", ":8080")
 	srv := server.New(st, syncer, server.Config{
 		Addr:            addr,
+		Version:         buildinfo.Version,
 		AuthToken:       strings.TrimSpace(os.Getenv("AUTH_TOKEN")),
 		CORSOrigins:     splitCSV(os.Getenv("CORS_ORIGINS")),
 		TelegramBaseURL: tgBaseURL,
 		NotifyRegistry:  notifyRegistry,
+		AppRelease:      appReleaseChecker,
 		OnConfigMutated: func() {
 			if err := cfgSync.SyncToFile(); err != nil {
 				log.Printf("warning: write config %q: %v", configPath, err)
@@ -101,6 +114,19 @@ func envOrDefault(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func envBoolOrDefault(key string, fallback bool) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(key))) {
+	case "":
+		return fallback
+	case "false", "0", "no", "off":
+		return false
+	case "true", "1", "yes", "on":
+		return true
+	default:
+		return fallback
+	}
 }
 
 func splitCSV(raw string) []string {
