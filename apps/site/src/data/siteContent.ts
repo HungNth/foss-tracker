@@ -126,11 +126,11 @@ export const MCP_TOOLS = [
   { name: "upsert_group", purpose: "Create or update a Group and persist to config/config.yaml." },
 ] as const;
 
-export const DOCKER_QUICKSTART_SNIPPET = `git clone https://github.com/HungNth/foss-tracker.git
-cd foss-tracker
-cp .env.example .env
+export const DOCKER_QUICKSTART_SNIPPET = `mkdir -p foss-tracker && cd foss-tracker
+curl -fsSLO https://raw.githubusercontent.com/HungNth/foss-tracker/main/docker-compose.yml
+curl -fsSL https://raw.githubusercontent.com/HungNth/foss-tracker/main/.env.example -o .env
 # Edit .env and set GITHUB_TOKEN=github_pat_...
-docker compose up -d --build`;
+docker compose pull && docker compose up -d`;
 
 export const EXTENSION_BUILD_SNIPPET = `pnpm install --frozen-lockfile
 pnpm build:extension

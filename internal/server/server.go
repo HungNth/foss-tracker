@@ -1,6 +1,8 @@
 package server
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -10,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/HungNth/foss-tracker/internal/apprelease"
+	"github.com/HungNth/foss-tracker/internal/buildinfo"
 	"github.com/HungNth/foss-tracker/internal/collector"
 	"github.com/HungNth/foss-tracker/internal/domain"
 	"github.com/HungNth/foss-tracker/internal/notify"
@@ -20,11 +24,13 @@ import (
 // Config configures HTTP server behavior from environment variables.
 type Config struct {
 	Addr            string
+	Version         string
 	AuthToken       string
 	CORSOrigins     []string
 	OnConfigMutated func()
 	TelegramBaseURL string
 	NotifyRegistry  *notify.Registry
+	AppRelease      *apprelease.Checker
 }
 
 // Server serves the JSON API and embedded Web Dashboard.
@@ -32,6 +38,8 @@ type Server struct {
 	store          *store.Store
 	syncer         *collector.Syncer
 	notifyRegistry *notify.Registry
+	appRelease     *apprelease.Checker
+	version        string
 	cfg            Config
 	mux            *http.ServeMux
 	now            func() time.Time
@@ -43,10 +51,16 @@ func New(st *store.Store, syncer *collector.Syncer, cfg Config) *Server {
 	if reg == nil {
 		reg = notify.NewRegistry(notify.NewTelegramNotifier(cfg.TelegramBaseURL, nil))
 	}
+	version := strings.TrimSpace(cfg.Version)
+	if version == "" {
+		version = buildinfo.Version
+	}
 	s := &Server{
 		store:          st,
 		syncer:         syncer,
 		notifyRegistry: reg,
+		appRelease:     cfg.AppRelease,
+		version:        version,
 		cfg:            cfg,
 		mux:            http.NewServeMux(),
 		now:            func() time.Time { return time.Now().UTC() },
@@ -105,7 +119,10 @@ func (s *Server) registerRoutes() {
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	writeJSON(w, http.StatusOK, map[string]string{
+		"status":  "ok",
+		"version": s.version,
+	})
 }
 
 func parseBoolParam(raw string) *bool {
@@ -156,6 +173,14 @@ func (s *Server) handleGetFeed(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if s.appRelease != nil {
+		snap := s.appRelease.Snapshot()
+		feed.AppRelease = &snap
+		if payload, mErr := json.Marshal(feed); mErr == nil {
+			sum := sha256.Sum256(payload)
+			etag = `"` + hex.EncodeToString(sum[:16]) + `"`
+		}
+	}
 
 	w.Header().Set("ETag", etag)
 	w.Header().Set("Cache-Control", "no-cache")
@@ -171,6 +196,9 @@ func (s *Server) handlePostSync(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if s.appRelease != nil {
+		s.appRelease.TriggerRefresh(nil)
 	}
 	writeJSON(w, http.StatusOK, run)
 }

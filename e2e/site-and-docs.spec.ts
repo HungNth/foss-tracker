@@ -153,6 +153,57 @@ test.describe("Seam 1: Canonical 12-Shot HiDPI Asset Verification", () => {
     expect(detailsBlock).toContain("agy mcp add foss-tracker http://localhost:8080/mcp");
     expect(detailsBlock).toContain('agy mcp add --header "Authorization: Bearer <YOUR_AUTH_TOKEN>" foss-tracker http://localhost:8080/mcp');
   });
+
+  test("container, compose, release workflow, and README align with GHCR distribution and ./data persistence", () => {
+    const dockerfile = fs.readFileSync(path.join(REPO_ROOT, "Dockerfile"), "utf8");
+    expect(dockerfile).toContain("COPY apps/site/package.json");
+    expect(dockerfile).toContain("ARG VERSION=dev");
+    expect(dockerfile).toContain("-X github.com/HungNth/foss-tracker/internal/buildinfo.Version=${VERSION}");
+    expect(dockerfile).toContain('org.opencontainers.image.source="https://github.com/HungNth/foss-tracker"');
+
+    const compose = fs.readFileSync(path.join(REPO_ROOT, "docker-compose.yml"), "utf8");
+    expect(compose).toContain("ghcr.io/hungnth/foss-tracker:${FOSS_TRACKER_VERSION:-latest}");
+    expect(compose).not.toMatch(/^\s*build:/m);
+    expect(compose).toContain("./data:/data");
+    expect(compose).toContain("./config:/config");
+    expect(compose).not.toContain("foss_tracker_data");
+    expect(compose).toContain("APP_UPDATE_CHECK");
+
+    const composeDev = fs.readFileSync(path.join(REPO_ROOT, "docker-compose.dev.yml"), "utf8");
+    expect(composeDev).toContain("build:");
+    expect(composeDev).toContain("VERSION:");
+
+    const envExample = fs.readFileSync(path.join(REPO_ROOT, ".env.example"), "utf8");
+    expect(envExample).toContain("FOSS_TRACKER_VERSION=latest");
+    expect(envExample).toContain("APP_UPDATE_CHECK=true");
+
+    const gitignore = fs.readFileSync(path.join(REPO_ROOT, ".gitignore"), "utf8");
+    expect(gitignore).toMatch(/^\/data\/$/m);
+
+    const releaseWfPath = path.join(REPO_ROOT, ".github", "workflows", "release.yml");
+    expect(fs.existsSync(releaseWfPath), "Missing .github/workflows/release.yml").toBe(true);
+    const releaseWf = fs.readFileSync(releaseWfPath, "utf8");
+    expect(releaseWf).toContain('"v*"');
+    expect(releaseWf).toContain("workflow_dispatch:");
+    expect(releaseWf).toContain("go test -race ./...");
+    expect(releaseWf).toContain("pnpm typecheck");
+    expect(releaseWf).toContain("pnpm test");
+    expect(releaseWf).toContain("linux/amd64,linux/arm64");
+    expect(releaseWf).toContain("ghcr.io/hungnth/foss-tracker");
+    expect(releaseWf).toContain("is_prerelease");
+    expect(releaseWf).toContain("gh release create");
+    expect(releaseWf).toContain("docker-compose.yml");
+    expect(releaseWf).toContain(".env.example");
+    expect(releaseWf).toContain("--generate-notes");
+
+    const readme = fs.readFileSync(path.join(REPO_ROOT, "README.md"), "utf8");
+    expect(readme).toContain("ghcr.io/hungnth/foss-tracker");
+    expect(readme).toContain("docker compose pull && docker compose up -d");
+    expect(readme).toContain("./data/foss-tracker.db");
+    expect(readme).toContain("FOSS_TRACKER_VERSION");
+    expect(readme).toContain("APP_UPDATE_CHECK");
+    expect(readme).toContain("foss_tracker_data");
+  });
 });
 
 async function verifyMcpClientTabs(scope: import("@playwright/test").Locator) {
@@ -275,6 +326,12 @@ test.describe("Seam 2: Showcase Website Build & Browser E2E under /foss-tracker/
       await expect(mcpSection.getByText(tool, { exact: true })).toBeVisible();
     }
 
+    // Quick Start highlights no-clone GHCR pull & ./data persistence
+    const quickstart = page.locator("#quickstart");
+    await expect(quickstart).toContainText("ghcr.io/hungnth/foss-tracker");
+    await expect(quickstart).toContainText("docker compose pull && docker compose up -d");
+    await expect(quickstart).toContainText("./data/foss-tracker.db");
+
     expect(errors).toEqual([]);
     await context.close();
 
@@ -346,6 +403,15 @@ test.describe("Seam 2: Showcase Website Build & Browser E2E under /foss-tracker/
     await page.reload();
     await expect(page.getByRole("heading", { name: "Embedded MCP Server (/mcp)" })).toBeVisible();
     await verifyMcpClientTabs(main);
+
+    // Verify Docs deployment & env sections cover GHCR pull, FOSS_TRACKER_VERSION, and APP_UPDATE_CHECK
+    await page.goto(`${siteUrl}#docs/deployment`);
+    await expect(main).toContainText("ghcr.io/hungnth/foss-tracker");
+    await expect(main).toContainText("docker compose pull && docker compose up -d");
+    await page.goto(`${siteUrl}#docs/env`);
+    await expect(main).toContainText("FOSS_TRACKER_VERSION");
+    await expect(main).toContainText("APP_UPDATE_CHECK");
+    await expect(main).toContainText("./data:/data");
 
     await context.close();
 

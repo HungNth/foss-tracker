@@ -34,11 +34,11 @@ export function QuickStartSection({ onNavigate }: QuickStartSectionProps) {
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <div className="space-y-3">
-            <h3 className="text-[16px] font-semibold text-ink">1. Docker Compose Server</h3>
+            <h3 className="text-[16px] font-semibold text-ink">1. Docker Compose Server (GHCR)</h3>
             <p className="text-[14px] text-ink-2">
-              Requires Docker Compose and a read-only <code className="font-mono text-[12px]">GITHUB_TOKEN</code>. Data persists in SQLite volume <code className="font-mono text-[12px]">foss_tracker_data</code> and live config in <code className="font-mono text-[12px]">./config</code>.
+              Pulls <code className="font-mono text-[12px]">ghcr.io/hungnth/foss-tracker</code> directly without cloning the repo. Persists SQLite data in <code className="font-mono text-[12px]">./data/foss-tracker.db</code> and live config in <code className="font-mono text-[12px]">./config</code>.
             </p>
-            <CodeSnippetBlock label="Shell — Docker Compose" code={DOCKER_QUICKSTART_SNIPPET} />
+            <CodeSnippetBlock label="Shell — Docker Compose (GHCR)" code={DOCKER_QUICKSTART_SNIPPET} />
           </div>
 
           <div className="space-y-3">

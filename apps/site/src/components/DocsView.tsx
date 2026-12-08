@@ -97,7 +97,12 @@ export function DocsView({ sectionId, onSelectSection, onBackToOverview }: DocsV
               <div className="rounded-xl border border-line bg-card p-5 space-y-2">
                 <h2 className="text-[16px] font-semibold text-ink">Prerequisites</h2>
                 <ul className="space-y-1.5 text-[14px] text-ink-2">
-                  <li>• Docker and Docker Compose v2.</li>
+                  <li>
+                    • Docker and Docker Compose v2 (pulls prebuilt multi-arch images from{" "}
+                    <code className="font-mono text-[12px]">ghcr.io/hungnth/foss-tracker</code>, storing data in{" "}
+                    <code className="font-mono text-[12px]">./data</code> and config in{" "}
+                    <code className="font-mono text-[12px]">./config</code>).
+                  </li>
                   <li>
                     • A GitHub Personal Access Token (<code className="font-mono text-[12px]">GITHUB_TOKEN</code>) with
                     read-only access to public repositories (and starred repositories if using Stars sync).

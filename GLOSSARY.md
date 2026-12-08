@@ -68,6 +68,10 @@ _Avoid_: New (as a domain state), dirty, pending
 A scheduled or manually triggered pass that reconciles GitHub Stars and fetches fresh repository metadata and Updates from GitHub.
 _Avoid_: Crawl, scrape, poll, build
 
+**App Release**:
+A published `v*` release or Git tag of FOSS Tracker itself (`HungNth/foss-tracker`), compared against the running server's embedded build version to notify the user when an upgrade is available.
+_Avoid_: Update, repo update, version alert
+
 ### Notifications
 
 **Notification Channel**:

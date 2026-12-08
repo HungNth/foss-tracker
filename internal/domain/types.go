@@ -178,6 +178,16 @@ type FeedPagination struct {
 	FilteredUnreadCount int `json:"filtered_unread_count"`
 }
 
+// AppReleaseStatus summarizes the latest known App Release relative to the running server version.
+type AppReleaseStatus struct {
+	CurrentVersion  string     `json:"current_version"`
+	LatestVersion   string     `json:"latest_version,omitempty"`
+	ReleaseURL      string     `json:"release_url,omitempty"`
+	PublishedAt     *time.Time `json:"published_at,omitempty"`
+	UpdateAvailable bool       `json:"update_available"`
+	CheckedAt       *time.Time `json:"checked_at,omitempty"`
+}
+
 // FeedResponse is the stable JSON contract returned by GET /api/feed.
 type FeedResponse struct {
 	SchemaVersion        int                  `json:"schema_version"`
@@ -186,6 +196,7 @@ type FeedResponse struct {
 	SyncStatus           *SyncRun             `json:"sync_status,omitempty"`
 	Stats                FeedStats            `json:"stats"`
 	NotificationsSummary NotificationsSummary `json:"notifications_summary"`
+	AppRelease           *AppReleaseStatus    `json:"app_release,omitempty"`
 	Groups               []Group              `json:"groups"`
 	Pagination           FeedPagination       `json:"pagination"`
 	Repos                []TrackedRepo        `json:"repos"`

@@ -2164,4 +2164,133 @@ describe("Server-Side Feed Pagination, Bulk Seen & Lazy Notifications Projection
       window.history.replaceState(null, "", "/");
     }
   });
+
+  it("shows dismissible App Release banner on Web & Extension, persists per-version dismiss, and displays server version in Settings", async () => {
+    const user = userEvent.setup();
+    const baseFeed = cloneFeed(KNOWN_TOTALS_FEED);
+    baseFeed.app_release = {
+      current_version: "v0.1.0",
+      latest_version: "v0.2.0",
+      release_url: "https://github.com/HungNth/foss-tracker/releases/tag/v0.2.0",
+      update_available: true,
+    };
+
+    const { adapter } = createTestAdapter(baseFeed);
+    let storedPrefs: { dismissedAppVersion?: string; theme?: "dark" | "light" | "system"; viewMode?: "cards" | "compact"; pageSize?: 50 | 100 | 300 } = {};
+    adapter.kind = "extension";
+    adapter.loadPreferences = vi.fn(async () => storedPrefs);
+    adapter.savePreferences = vi.fn(async (next) => {
+      storedPrefs = { ...storedPrefs, ...next };
+    });
+
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", {
+      ...navigator,
+      clipboard: { writeText: writeTextMock },
+    });
+
+    try {
+      const { unmount } = render(<App adapter={adapter} now={FIXTURE_NOW} />);
+      const banner = await screen.findByTestId("app-release-banner");
+      expect(banner).toHaveTextContent("v0.1.0");
+      expect(banner).toHaveTextContent("v0.2.0");
+
+      const releaseLink = within(banner).getByRole("link", { name: /View release/i });
+      expect(releaseLink).toHaveAttribute("href", "https://github.com/HungNth/foss-tracker/releases/tag/v0.2.0");
+      expect(releaseLink).toHaveAttribute("target", "_blank");
+      expect(releaseLink).toHaveAttribute("rel", "noopener noreferrer");
+
+      // One-click copy upgrade command
+      await user.click(within(banner).getByRole("button", { name: /Copy upgrade cmd/i }));
+      await waitFor(() => expect(writeTextMock).toHaveBeenCalledWith("docker compose pull && docker compose up -d"));
+      expect(await within(banner).findByText("Copied")).toBeInTheDocument();
+
+      // Open Settings modal -> displays running server version and latest App Release link
+      await user.click(screen.getByRole("button", { name: "Settings" }));
+      const settingsDialog = await screen.findByRole("dialog", { name: "Settings" });
+      expect(within(settingsDialog).getByText("Server version")).toBeInTheDocument();
+      expect(within(settingsDialog).getByText("v0.1.0")).toBeInTheDocument();
+      expect(within(settingsDialog).getByRole("link", { name: /Latest:\s*v0\.2\.0/i })).toHaveAttribute(
+        "href",
+        "https://github.com/HungNth/foss-tracker/releases/tag/v0.2.0"
+      );
+      await user.click(within(settingsDialog).getByRole("button", { name: "Close" }));
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).not.toBeInTheDocument());
+
+      // Dismiss hides v0.2.0 across remounts/reloads
+      await user.click(within(banner).getByRole("button", { name: /Dismiss/i }));
+      expect(screen.queryByTestId("app-release-banner")).not.toBeInTheDocument();
+      expect(storedPrefs.dismissedAppVersion).toBe("v0.2.0");
+      unmount();
+
+      // Remount with same v0.2.0 -> still hidden
+      const secondMount = render(<App adapter={adapter} now={FIXTURE_NOW} />);
+      await screen.findByTestId("repo-card-1");
+      expect(screen.queryByTestId("app-release-banner")).not.toBeInTheDocument();
+      secondMount.unmount();
+
+      // Newer version v0.3.0 with unsafe URL -> banner reappears, unsafe link stripped, failed clipboard keeps button uncopied
+      const writeTextFail = vi.fn().mockRejectedValue(new Error("clipboard denied"));
+      vi.stubGlobal("navigator", {
+        ...navigator,
+        clipboard: { writeText: writeTextFail },
+      });
+      const newerFeed = cloneFeed(KNOWN_TOTALS_FEED);
+      newerFeed.app_release = {
+        current_version: "v0.1.0",
+        latest_version: "v0.3.0",
+        release_url: "javascript:alert(1)",
+        update_available: true,
+      };
+      const { adapter: adapter3 } = createTestAdapter(newerFeed);
+      adapter3.loadPreferences = vi.fn(async () => storedPrefs);
+      const thirdMount = render(<App adapter={adapter3} now={FIXTURE_NOW} />);
+      const banner3 = await screen.findByTestId("app-release-banner");
+      expect(banner3).toHaveTextContent("v0.3.0");
+      expect(within(banner3).queryByRole("link")).not.toBeInTheDocument();
+      await user.click(within(banner3).getByRole("button", { name: /Copy upgrade cmd/i }));
+      await waitFor(() => expect(writeTextFail).toHaveBeenCalledTimes(1));
+      expect(within(banner3).queryByText("Copied")).not.toBeInTheDocument();
+      thirdMount.unmount();
+
+      // dev build -> banner suppressed even if update_available is false while Settings shows dev
+      const devFeed = cloneFeed(KNOWN_TOTALS_FEED);
+      devFeed.app_release = {
+        current_version: "dev",
+        latest_version: "v0.3.0",
+        release_url: "https://github.com/HungNth/foss-tracker/releases/tag/v0.3.0",
+        update_available: false,
+      };
+      const { adapter: devAdapter } = createTestAdapter(devFeed);
+      const devMount = render(<App adapter={devAdapter} now={FIXTURE_NOW} />);
+      await screen.findByTestId("repo-card-1");
+      expect(screen.queryByTestId("app-release-banner")).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Settings" }));
+      const devSettings = await screen.findByRole("dialog", { name: "Settings" });
+      expect(within(devSettings).getByText("dev")).toBeInTheDocument();
+      expect(within(devSettings).getByRole("link", { name: /Latest:\s*v0\.3\.0/i })).toBeInTheDocument();
+      await user.click(within(devSettings).getByRole("button", { name: "Close" }));
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).not.toBeInTheDocument());
+      devMount.unmount();
+
+      // Newer running version than GitHub latest (update_available=false) hides both banner and older "Latest:" link
+      const aheadFeed = cloneFeed(KNOWN_TOTALS_FEED);
+      aheadFeed.app_release = {
+        current_version: "v1.10.0",
+        latest_version: "v1.2.0",
+        release_url: "https://github.com/HungNth/foss-tracker/releases/tag/v1.2.0",
+        update_available: false,
+      };
+      const { adapter: aheadAdapter } = createTestAdapter(aheadFeed);
+      render(<App adapter={aheadAdapter} now={FIXTURE_NOW} />);
+      await screen.findByTestId("repo-card-1");
+      expect(screen.queryByTestId("app-release-banner")).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Settings" }));
+      const aheadSettings = await screen.findByRole("dialog", { name: "Settings" });
+      expect(within(aheadSettings).getByText("v1.10.0")).toBeInTheDocument();
+      expect(within(aheadSettings).queryByRole("link", { name: /Latest:/i })).not.toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

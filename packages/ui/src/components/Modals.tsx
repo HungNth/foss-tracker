@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { Check, Copy, Download, Plus, Trash2, Upload, X } from "lucide-react";
+import { Check, Copy, Download, ExternalLink, Plus, Trash2, Upload, X } from "lucide-react";
 import type {
+  AppReleaseStatus,
   ExtensionConnectionSettings,
   Group,
   Priority,
@@ -12,7 +13,7 @@ import { BrandLogo } from "./BrandLogo";
 import { useBackdropDismiss } from "./useBackdropDismiss";
 import { useBodyScrollLock } from "./useBodyScrollLock";
 import { useOverlayPresence } from "./useOverlayPresence";
-import { copyTextToClipboard, looksLikeGist } from "../utils";
+import { copyTextToClipboard, looksLikeGist, safeHttpsUrl } from "../utils";
 
 const MODAL_EXIT_MS = 150;
 
@@ -447,6 +448,7 @@ export function SettingsModal({
   groups,
   adapter,
   authEnabled = false,
+  appRelease,
   onClose,
   onUpdated,
 }: {
@@ -454,6 +456,7 @@ export function SettingsModal({
   groups: Group[];
   adapter: RuntimeAdapter;
   authEnabled?: boolean;
+  appRelease?: AppReleaseStatus;
   onClose: () => void;
   onUpdated: () => Promise<void>;
 }) {
@@ -900,6 +903,33 @@ export function SettingsModal({
               aria-label="config.yaml content"
               className="w-full rounded-lg border border-line bg-card p-2 font-mono text-[12px] text-ink"
             />
+          </div>
+
+          {/* Running Server Version */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-page px-3.5 py-2.5 text-[12px]">
+            <div className="flex items-center gap-2">
+              <span className="text-muted">Server version</span>
+              <span className="font-mono font-medium text-ink tnum">
+                {appRelease?.current_version ?? "unknown"}
+              </span>
+            </div>
+            {appRelease?.latest_version &&
+              (appRelease.update_available || appRelease.current_version === "dev") &&
+              (() => {
+                const latestHref = safeHttpsUrl(appRelease.release_url);
+                if (!latestHref) return null;
+                return (
+                  <a
+                    href={latestHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-mono text-accent hover:underline tnum"
+                  >
+                    <span>Latest: {appRelease.latest_version}</span>
+                    <ExternalLink size={11} aria-hidden="true" />
+                  </a>
+                );
+              })()}
           </div>
         </div>
       </div>
