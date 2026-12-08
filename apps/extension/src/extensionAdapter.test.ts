@@ -399,5 +399,11 @@ describe("Ticket 09: Manifest V3 Extension Adapter & Background Cache", () => {
     const snapMulti = await adapter.readCachedFeed!();
     expect(snapMulti.feed?.pagination.filtered_unread_count).toBe(0);
     expect(snapMulti.feed?.stats.unread_total).toBe(0);
+
+    // Persists dismissedAppVersion without clobbering existing preferences
+    await adapter.savePreferences?.({ dismissedAppVersion: "v1.1.0" });
+    const prefsAfterDismiss = await adapter.loadPreferences?.();
+    expect(prefsAfterDismiss?.dismissedAppVersion).toBe("v1.1.0");
+    expect(prefsAfterDismiss?.pageSize).toBe(100);
   });
 });

@@ -23,6 +23,7 @@ import {
 import { ExcludedReposView } from "./ExcludedReposView";
 import { FeedToolbar } from "./FeedToolbar";
 import { Header } from "./Header";
+import { AppReleaseBanner } from "./AppReleaseBanner";
 import { KpiStrip, type KpiFilterKey } from "./KpiStrip";
 import { DetailDrawer } from "./DetailDrawer";
 import { AddRepoModal, GroupManagerModal, LoginScreen, SettingsModal } from "./Modals";
@@ -54,6 +55,7 @@ export function App({ adapter, now }: AppProps) {
   const [viewMode, setViewMode] = useState<ViewMode>("cards");
   const [theme, setTheme] = useState<ThemeMode>("dark");
   const [pageSize, setPageSize] = useState<FeedPageSize>(DEFAULT_FEED_PAGE_SIZE);
+  const [dismissedAppVersion, setDismissedAppVersion] = useState<string | undefined>(undefined);
   const [page, setPage] = useState<number>(() => adapter.readPageParam?.() ?? 1);
   const [filter, setFilter] = useState<ClientFilterState>(DEFAULT_FILTER);
   const [authEnabled, setAuthEnabled] = useState(false);
@@ -263,6 +265,9 @@ export function App({ adapter, now }: AppProps) {
         queryStateRef.current = { ...queryStateRef.current, pageSize: resolvedPageSize };
         setPageSize(resolvedPageSize);
       }
+      if (prefs?.dismissedAppVersion) {
+        setDismissedAppVersion(prefs.dismissedAppVersion);
+      }
       await loadFeed({ pageSize: resolvedPageSize });
     })();
     return () => {
@@ -358,10 +363,10 @@ export function App({ adapter, now }: AppProps) {
       setPageSize(normalized);
       setPage(1);
       adapter.writePageParam?.(1, "replace");
-      await adapter.savePreferences?.({ viewMode, theme, pageSize: normalized });
+      await adapter.savePreferences?.({ viewMode, theme, pageSize: normalized, dismissedAppVersion });
       void loadFeed({ page: 1, pageSize: normalized, scrollToTop: true });
     },
-    [adapter, loadFeed, theme, viewMode]
+    [adapter, dismissedAppVersion, loadFeed, theme, viewMode]
   );
 
   const handleRepoUpdatedInPlace = useCallback(
@@ -599,12 +604,17 @@ export function App({ adapter, now }: AppProps) {
 
   const handleViewModeChange = (mode: ViewMode) => {
     setViewMode(mode);
-    void adapter.savePreferences?.({ viewMode: mode, theme, pageSize });
+    void adapter.savePreferences?.({ viewMode: mode, theme, pageSize, dismissedAppVersion });
   };
 
   const handleThemeChange = (nextTheme: ThemeMode) => {
     setTheme(nextTheme);
-    void adapter.savePreferences?.({ viewMode, theme: nextTheme, pageSize });
+    void adapter.savePreferences?.({ viewMode, theme: nextTheme, pageSize, dismissedAppVersion });
+  };
+
+  const handleDismissAppRelease = (version: string) => {
+    setDismissedAppVersion(version);
+    void adapter.savePreferences?.({ viewMode, theme, pageSize, dismissedAppVersion: version });
   };
 
   const handleLogout = async () => {
@@ -657,6 +667,12 @@ export function App({ adapter, now }: AppProps) {
           onLogout={authEnabled ? () => void handleLogout() : undefined}
           onOpenNewTab={adapter.openBrowserNewTab}
           onOpenBookmarks={adapter.openBrowserBookmarks}
+        />
+
+        <AppReleaseBanner
+          appRelease={feed?.app_release}
+          dismissedVersion={dismissedAppVersion}
+          onDismiss={handleDismissAppRelease}
         />
 
         {errorBanner && (
@@ -803,6 +819,7 @@ export function App({ adapter, now }: AppProps) {
         groups={feed?.groups ?? []}
         adapter={adapter}
         authEnabled={authEnabled}
+        appRelease={feed?.app_release}
         onClose={() => setSettingsOpen(false)}
         onUpdated={async () => {
           await loadFeed();

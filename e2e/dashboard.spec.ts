@@ -351,6 +351,11 @@ test.describe.serial("Real-Binary E2E & dashboard-design Visual QA", () => {
     };
 
     fakeGhServer = http.createServer((req, res) => {
+      if (req.method === "GET" && (req.url ?? "").startsWith("/repos/HungNth/foss-tracker/")) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end("[]");
+        return;
+      }
       if (req.method === "GET" && (req.url ?? "").startsWith("/gists/starred")) {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(
@@ -1424,5 +1429,163 @@ repos:
     expect(phoneOverflow.scrollWidth).toBe(phoneOverflow.innerWidth);
 
     await context.close();
+  });
+});
+
+test.describe("Real-Binary App Release Notification E2E", () => {
+  test("versioned Go binary surfaces App Release banner, copies upgrade command, displays version in Settings, and persists Dismiss at 1440x900 & 375x812", async ({
+    browser,
+  }) => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "foss-tracker-release-e2e-"));
+    const versionedBin = path.join(tmpRoot, "foss-tracker-v010");
+    let mockGhSrv: http.Server | undefined;
+    let proc: ChildProcess | undefined;
+
+    try {
+      execSync("pnpm build:web", { cwd: REPO_ROOT, stdio: "inherit" });
+      execSync(
+        `go build -ldflags="-X github.com/HungNth/foss-tracker/internal/buildinfo.Version=v0.1.0" -o ${versionedBin} ./cmd/server`,
+        {
+          cwd: REPO_ROOT,
+          env: { ...process.env, CGO_ENABLED: "0" },
+          stdio: "inherit",
+        }
+      );
+
+      mockGhSrv = http.createServer((req, res) => {
+        if (req.method === "GET" && (req.url ?? "").startsWith("/repos/HungNth/foss-tracker/releases")) {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify([
+              {
+                tag_name: "v0.2.0",
+                html_url: "https://github.com/HungNth/foss-tracker/releases/tag/v0.2.0",
+                draft: false,
+                prerelease: false,
+                published_at: "2026-12-08T09:00:00Z",
+              },
+            ])
+          );
+          return;
+        }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ data: { viewer: { starredRepositories: { pageInfo: { hasNextPage: false, endCursor: "" }, nodes: [] } } }, errors: [] }));
+      });
+      await new Promise<void>((resolve) => mockGhSrv!.listen(0, "127.0.0.1", resolve));
+      const ghPort = (mockGhSrv.address() as { port: number }).port;
+
+      const apiPort = await new Promise<number>((resolve) => {
+        const s = http.createServer();
+        s.listen(0, "127.0.0.1", () => {
+          const p = (s.address() as { port: number }).port;
+          s.close(() => resolve(p));
+        });
+      });
+      const url = `http://127.0.0.1:${apiPort}`;
+      const seedYaml = path.join(tmpRoot, "config.yaml");
+      fs.writeFileSync(
+        seedYaml,
+        `schedule_hours: 3
+stars:
+  enabled: false
+  default_group: core
+  default_priority: 2
+  exclude_private: true
+groups:
+  - id: core
+    name: Core Apps
+    order: 1
+repos: []
+`
+      );
+
+      proc = spawn(versionedBin, [], {
+        env: {
+          ...process.env,
+          DB_PATH: path.join(tmpRoot, "release-e2e.db"),
+          CONFIG_PATH: seedYaml,
+          LISTEN_ADDR: `127.0.0.1:${apiPort}`,
+          GITHUB_TOKEN: "e2e-gh-token",
+          GITHUB_GRAPHQL_URL: `http://127.0.0.1:${ghPort}`,
+          APP_UPDATE_CHECK: "true",
+        },
+        stdio: "inherit",
+      });
+
+      for (let i = 0; i < 40; i++) {
+        try {
+          const r = await fetch(`${url}/api/health`);
+          if (r.ok) {
+            const health = (await r.json()) as { status: string; version: string };
+            expect(health).toEqual({ status: "ok", version: "v0.1.0" });
+            break;
+          }
+        } catch {
+          // retry
+        }
+        await new Promise((r) => setTimeout(r, 150));
+      }
+
+      // Wait until initial async App Release check populates cached v0.2.0
+      for (let i = 0; i < 40; i++) {
+        const f = (await (await fetch(`${url}/api/feed`)).json()) as {
+          app_release?: { latest_version?: string; update_available?: boolean };
+        };
+        if (f.app_release?.update_available && f.app_release.latest_version === "v0.2.0") break;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+
+      const context = await browser.newContext({
+        viewport: { width: 1440, height: 900 },
+        permissions: ["clipboard-read", "clipboard-write"],
+      });
+      const page = await context.newPage();
+      await page.goto(url);
+
+      const banner = page.getByTestId("app-release-banner");
+      await expect(banner).toBeVisible();
+      await expect(banner).toContainText("v0.1.0 → v0.2.0");
+      await expect(banner.getByRole("link", { name: /View release/i })).toHaveAttribute(
+        "href",
+        "https://github.com/HungNth/foss-tracker/releases/tag/v0.2.0"
+      );
+
+      await banner.getByRole("button", { name: /Copy upgrade cmd/i }).click();
+      await expect(banner.getByText("Copied")).toBeVisible();
+      const copied = await page.evaluate(() => navigator.clipboard.readText());
+      expect(copied).toBe("docker compose pull && docker compose up -d");
+
+      // Settings shows running server version + latest link
+      await page.getByRole("button", { name: "Settings", exact: true }).click();
+      const settingsDialog = page.getByRole("dialog", { name: "Settings" });
+      await expect(settingsDialog.getByText("Server version")).toBeVisible();
+      await expect(settingsDialog.getByText("v0.1.0")).toBeVisible();
+      await expect(settingsDialog.getByRole("link", { name: /Latest:\s*v0\.2\.0/i })).toBeVisible();
+      await settingsDialog.getByRole("button", { name: "Close" }).click();
+      await expect(settingsDialog).toBeHidden();
+
+      // Mobile 375x812 viewport holds cleanly with zero horizontal overflow while banner is visible
+      await page.setViewportSize({ width: 375, height: 812 });
+      await expect(banner).toBeVisible();
+      const overflow = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+      }));
+      expect(overflow.scrollWidth).toBe(overflow.innerWidth);
+
+      // Dismiss hides banner across reload
+      await banner.getByRole("button", { name: /Dismiss/i }).click();
+      await expect(banner).toBeHidden();
+      await page.reload();
+      await expect(page.getByRole("region", { name: "Key metrics" })).toBeVisible();
+      await expect(page.getByTestId("app-release-banner")).toBeHidden();
+
+      await context.close();
+    } finally {
+      proc?.kill("SIGTERM");
+      mockGhSrv?.closeAllConnections?.();
+      mockGhSrv?.close();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
   });
 });

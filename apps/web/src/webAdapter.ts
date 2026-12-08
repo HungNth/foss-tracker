@@ -2,9 +2,9 @@ import {
   serializeFeedQueryParams,
   type AuthStatus,
   type BulkSeenInput,
+  type ClientPreferences,
   type CreateRepoInput,
   type ExcludedRepo,
-  type FeedPageSize,
   type FeedQuery,
   type FeedResponse,
   type Group,
@@ -19,10 +19,8 @@ import {
   type RuntimeAdapter,
   type Settings,
   type SyncRun,
-  type ThemeMode,
   type TrackedRepo,
   type Update,
-  type ViewMode,
 } from "@foss-tracker/ui";
 
 const PREFS_KEY = "foss_tracker_ui_prefs";
@@ -199,14 +197,16 @@ export function createWebAdapter(): RuntimeAdapter {
       try {
         const raw = localStorage.getItem(PREFS_KEY);
         if (!raw) return {};
-        return JSON.parse(raw) as { theme?: ThemeMode; viewMode?: ViewMode; pageSize?: FeedPageSize };
+        return JSON.parse(raw) as ClientPreferences;
       } catch {
         return {};
       }
     },
     async savePreferences(prefs) {
       try {
-        localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+        const raw = localStorage.getItem(PREFS_KEY);
+        const existing = raw ? (JSON.parse(raw) as ClientPreferences) : {};
+        localStorage.setItem(PREFS_KEY, JSON.stringify({ ...existing, ...prefs }));
       } catch {
         // ignore storage restrictions
       }

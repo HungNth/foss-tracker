@@ -254,6 +254,22 @@ export interface NotificationRepoOption {
   notifications_muted?: boolean;
 }
 
+export interface AppReleaseStatus {
+  current_version: string;
+  latest_version?: string;
+  release_url?: string;
+  published_at?: string;
+  update_available: boolean;
+  checked_at?: string;
+}
+
+export interface ClientPreferences {
+  theme?: ThemeMode;
+  viewMode?: ViewMode;
+  pageSize?: FeedPageSize;
+  dismissedAppVersion?: string;
+}
+
 export interface FeedResponse {
   schema_version: number;
   generated_at: string;
@@ -261,6 +277,7 @@ export interface FeedResponse {
   sync_status?: SyncRun;
   stats: FeedStats;
   notifications_summary?: NotificationsSummary;
+  app_release?: AppReleaseStatus;
   groups: Group[];
   pagination: FeedPagination;
   repos: TrackedRepo[];
@@ -350,8 +367,8 @@ export interface RuntimeAdapter {
   saveExtensionSettings?: (next: ExtensionConnectionSettings) => Promise<void>;
   openBrowserNewTab?: () => void;
   openBrowserBookmarks?: () => void;
-  loadPreferences?: () => Promise<{ theme?: ThemeMode; viewMode?: ViewMode; pageSize?: FeedPageSize }>;
-  savePreferences?: (prefs: { theme?: ThemeMode; viewMode?: ViewMode; pageSize?: FeedPageSize }) => Promise<void>;
+  loadPreferences?: () => Promise<ClientPreferences>;
+  savePreferences?: (prefs: ClientPreferences) => Promise<void>;
   readPageParam?: () => number;
   writePageParam?: (page: number, mode: "push" | "replace") => void;
   subscribePageParam?: (onChange: (page: number) => void) => () => void;

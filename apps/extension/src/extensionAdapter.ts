@@ -339,7 +339,12 @@ export function createExtensionAdapter(deps: ExtensionAdapterDeps = {}): Runtime
     },
     async loadPreferences() {
       const s = await readSyncSettings(storage);
-      return { theme: s.theme, viewMode: s.viewMode, pageSize: normalizePageSize(s.pageSize) };
+      return {
+        theme: s.theme,
+        viewMode: s.viewMode,
+        pageSize: normalizePageSize(s.pageSize),
+        dismissedAppVersion: s.dismissedAppVersion,
+      };
     },
     async savePreferences(prefs) {
       const prev = await readSyncSettings(storage);

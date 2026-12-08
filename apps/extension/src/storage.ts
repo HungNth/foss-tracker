@@ -24,6 +24,7 @@ export interface ExtensionSyncState extends ExtensionConnectionSettings {
   theme?: ThemeMode;
   viewMode?: ViewMode;
   pageSize?: FeedPageSize;
+  dismissedAppVersion?: string;
 }
 
 export interface ExtensionLocalSnapshot {
@@ -54,7 +55,15 @@ export function defaultChromeStorage(): ChromeStorageLike {
 }
 
 export async function readSyncSettings(storage: ChromeStorageLike): Promise<ExtensionSyncState> {
-  const raw = await storage.sync.get(["serverUrl", "apiToken", "refreshMinutes", "theme", "viewMode", "pageSize"]);
+  const raw = await storage.sync.get([
+    "serverUrl",
+    "apiToken",
+    "refreshMinutes",
+    "theme",
+    "viewMode",
+    "pageSize",
+    "dismissedAppVersion",
+  ]);
   return {
     serverUrl: typeof raw.serverUrl === "string" && raw.serverUrl.trim() ? raw.serverUrl.trim() : DEFAULT_SYNC_SETTINGS.serverUrl,
     apiToken: typeof raw.apiToken === "string" ? raw.apiToken : "",
@@ -62,6 +71,10 @@ export async function readSyncSettings(storage: ChromeStorageLike): Promise<Exte
     theme: (raw.theme as ThemeMode) ?? "dark",
     viewMode: (raw.viewMode as ViewMode) ?? "cards",
     pageSize: normalizePageSize(raw.pageSize),
+    dismissedAppVersion:
+      typeof raw.dismissedAppVersion === "string" && raw.dismissedAppVersion.trim()
+        ? raw.dismissedAppVersion.trim()
+        : undefined,
   };
 }
 
@@ -73,6 +86,7 @@ export async function writeSyncSettings(storage: ChromeStorageLike, next: Partia
   if (next.theme !== undefined) payload.theme = next.theme;
   if (next.viewMode !== undefined) payload.viewMode = next.viewMode;
   if (next.pageSize !== undefined) payload.pageSize = normalizePageSize(next.pageSize);
+  if (next.dismissedAppVersion !== undefined) payload.dismissedAppVersion = next.dismissedAppVersion;
   if (Object.keys(payload).length > 0) {
     await storage.sync.set(payload);
   }
