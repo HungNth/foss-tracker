@@ -215,22 +215,45 @@ A curated workflow guide for agents ships in [the FOSS Tracker Curator Skill](.a
 | `LISTEN_ADDR` | `:8080` | Internal HTTP server bind address. |
 | `APP_UPDATE_CHECK` | `true` | Background check on `HungNth/foss-tracker` for newer `v*` App Releases; set `false` when offline. |
 
-## Local Development & Testing
+## Development
+
+### Run Locally (No Docker, Port `8081`)
 
 ```bash
-# Backend vet + race tests
-go vet ./...
-go test -race ./...
-
-# Frontend typecheck, unit tests, and builds
 pnpm install --frozen-lockfile
-pnpm typecheck
-pnpm test
 pnpm build:web
-pnpm build:extension
+GITHUB_TOKEN=github_pat_... LISTEN_ADDR=:8081 DB_PATH=./data/dev.db CONFIG_PATH=./config/dev-config.yaml go run ./cmd/server
+```
 
-# End-to-end Playwright suite (requires built web assets)
+### Run Local Docker Build Side-by-Side (`foss-tracker-dev`, Port `8081`)
+
+`docker-compose.dev.yml` is an override for `docker-compose.yml` (inheriting `DB_PATH`, `CONFIG_PATH`, `./data:/data`, and `./config:/config` from `docker-compose.yml` while overriding `build`, `container_name: foss-tracker-dev`, and `${DEV_HOST_PORT:-8081}:8080` so it does not clash with a production instance on `:8080`):
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
+docker compose -f docker-compose.yml -f docker-compose.dev.yml down
+```
+
+### Test & Build
+
+```bash
+# Backend
+go vet ./... && go test -race ./...
+
+# Frontend & showcase site
+pnpm typecheck && pnpm test
+pnpm build:web && pnpm build:extension && pnpm build:site
+
+# End-to-end Playwright suite
 pnpm test:e2e
+```
+
+### Publish a New App Release
+
+Pushing a `v*` SemVer tag triggers `.github/workflows/release.yml` (test gate → multi-arch `ghcr.io/hungnth/foss-tracker` image → GitHub Release):
+
+```bash
+git tag v1.0.1 && git push origin v1.0.1
 ```
 
 ## Documentation

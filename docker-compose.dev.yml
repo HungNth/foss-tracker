@@ -5,3 +5,6 @@ services:
       args:
         VERSION: "${FOSS_TRACKER_VERSION:-dev}"
     image: foss-tracker:dev
+    container_name: foss-tracker-dev
+    ports: !override
+      - "${DEV_HOST_PORT:-8081}:8080"
