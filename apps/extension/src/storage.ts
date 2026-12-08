@@ -13,6 +13,7 @@ import {
 export interface StorageAreaLike {
   get(keys: string | string[]): Promise<Record<string, unknown>>;
   set(items: Record<string, unknown>): Promise<void>;
+  remove(keys: string | string[]): Promise<void>;
 }
 
 export interface ChromeStorageLike {
@@ -20,7 +21,7 @@ export interface ChromeStorageLike {
   sync: StorageAreaLike;
 }
 
-export interface ExtensionSyncState extends ExtensionConnectionSettings {
+export interface ExtensionSyncState extends Omit<ExtensionConnectionSettings, "apiToken"> {
   theme?: ThemeMode;
   viewMode?: ViewMode;
   pageSize?: FeedPageSize;
@@ -35,12 +36,19 @@ export interface ExtensionLocalSnapshot {
 
 export const DEFAULT_SYNC_SETTINGS: ExtensionSyncState = {
   serverUrl: "http://localhost:8080",
-  apiToken: "",
   refreshMinutes: 60,
   theme: "dark",
   viewMode: "cards",
   pageSize: DEFAULT_FEED_PAGE_SIZE,
 };
+
+export function normalizeServerUrl(url: string): string {
+  return url.trim().replace(/\/+$/, "");
+}
+
+export function buildAuthHeaders(token: string): Record<string, string> {
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
 
 export function clampRefreshMinutes(minutes: number): number {
   if (!Number.isFinite(minutes)) return 60;
@@ -57,16 +65,15 @@ export function defaultChromeStorage(): ChromeStorageLike {
 export async function readSyncSettings(storage: ChromeStorageLike): Promise<ExtensionSyncState> {
   const raw = await storage.sync.get([
     "serverUrl",
-    "apiToken",
     "refreshMinutes",
     "theme",
     "viewMode",
     "pageSize",
     "dismissedAppVersion",
   ]);
+  const normalizedUrl = typeof raw.serverUrl === "string" ? normalizeServerUrl(raw.serverUrl) : "";
   return {
-    serverUrl: typeof raw.serverUrl === "string" && raw.serverUrl.trim() ? raw.serverUrl.trim() : DEFAULT_SYNC_SETTINGS.serverUrl,
-    apiToken: typeof raw.apiToken === "string" ? raw.apiToken : "",
+    serverUrl: normalizedUrl || DEFAULT_SYNC_SETTINGS.serverUrl,
     refreshMinutes: clampRefreshMinutes(typeof raw.refreshMinutes === "number" ? raw.refreshMinutes : 60),
     theme: (raw.theme as ThemeMode) ?? "dark",
     viewMode: (raw.viewMode as ViewMode) ?? "cards",
@@ -80,8 +87,7 @@ export async function readSyncSettings(storage: ChromeStorageLike): Promise<Exte
 
 export async function writeSyncSettings(storage: ChromeStorageLike, next: Partial<ExtensionSyncState>): Promise<void> {
   const payload: Record<string, unknown> = {};
-  if (next.serverUrl !== undefined) payload.serverUrl = next.serverUrl.trim().replace(/\/+$/, "");
-  if (next.apiToken !== undefined) payload.apiToken = next.apiToken;
+  if (next.serverUrl !== undefined) payload.serverUrl = normalizeServerUrl(next.serverUrl);
   if (next.refreshMinutes !== undefined) payload.refreshMinutes = clampRefreshMinutes(next.refreshMinutes);
   if (next.theme !== undefined) payload.theme = next.theme;
   if (next.viewMode !== undefined) payload.viewMode = next.viewMode;
@@ -90,6 +96,34 @@ export async function writeSyncSettings(storage: ChromeStorageLike, next: Partia
   if (Object.keys(payload).length > 0) {
     await storage.sync.set(payload);
   }
+}
+
+export async function readAuthToken(storage: ChromeStorageLike): Promise<string> {
+  const raw = await storage.local.get("apiToken");
+  return typeof raw.apiToken === "string" ? raw.apiToken.trim() : "";
+}
+
+export async function writeAuthToken(storage: ChromeStorageLike, token: string): Promise<void> {
+  const trimmed = token.trim();
+  if (!trimmed) {
+    await storage.local.remove("apiToken");
+    return;
+  }
+  await storage.local.set({ apiToken: trimmed });
+}
+
+export async function clearLocalCache(
+  storage: ChromeStorageLike,
+  options?: { clearError?: boolean }
+): Promise<void> {
+  const keys = options?.clearError
+    ? ["cached_feed", "cached_etag", "last_fetch_error"]
+    : ["cached_feed", "cached_etag"];
+  await storage.local.remove(keys);
+}
+
+export async function clearAuthSession(storage: ChromeStorageLike): Promise<void> {
+  await storage.local.remove(["apiToken", "cached_feed", "cached_etag", "last_fetch_error"]);
 }
 
 export async function readLocalSnapshot(storage: ChromeStorageLike): Promise<ExtensionLocalSnapshot> {

@@ -27,6 +27,12 @@ function createMemoryStorage(): {
       onSet?.();
       Object.assign(store, items);
     },
+    async remove(keys) {
+      const list = Array.isArray(keys) ? keys : [keys];
+      for (const k of list) {
+        delete store[k];
+      }
+    },
   });
 
   return {
@@ -63,7 +69,7 @@ describe("Ticket 09: Manifest V3 Extension Adapter & Background Cache", () => {
   it("background refresh sends ETag If-None-Match, skips local write on 304, and updates on 200", async () => {
     const mem = createMemoryStorage();
     mem.syncData.serverUrl = "https://tracker.local";
-    mem.syncData.apiToken = "secret-bearer";
+    mem.localData.apiToken = "secret-bearer";
 
     const fetch200 = vi.fn().mockResolvedValue(
       new Response(JSON.stringify(KNOWN_TOTALS_FEED), {
@@ -95,7 +101,7 @@ describe("Ticket 09: Manifest V3 Extension Adapter & Background Cache", () => {
     const mem = createMemoryStorage();
     mem.localData.cached_feed = JSON.parse(JSON.stringify(KNOWN_TOTALS_FEED));
     mem.syncData.serverUrl = "https://tracker.local";
-    mem.syncData.apiToken = "bearer-tok";
+    mem.localData.apiToken = "bearer-tok";
 
     // Offline failure reverts optimistic local cache and surfaces clear message
     const offlineFetch = vi.fn().mockRejectedValue(new Error("Network offline"));
@@ -125,11 +131,13 @@ describe("Ticket 09: Manifest V3 Extension Adapter & Background Cache", () => {
       })
     );
 
-    // Save preferences & extension settings: sync storage must contain ONLY lightweight config
+    // Save preferences & extension settings: sync storage must contain ONLY lightweight non-secret config
     await onlineAdapter.savePreferences?.({ theme: "dark", viewMode: "compact", pageSize: 100 });
     await onlineAdapter.saveExtensionSettings?.({ serverUrl: "https://tracker.local", apiToken: "bearer-tok", refreshMinutes: 90 });
-    expect(Object.keys(mem.syncData).sort()).toEqual(["apiToken", "pageSize", "refreshMinutes", "serverUrl", "theme", "viewMode"]);
+    expect(Object.keys(mem.syncData).sort()).toEqual(["pageSize", "refreshMinutes", "serverUrl", "theme", "viewMode"]);
+    expect(mem.localData.apiToken).toBe("bearer-tok");
     expect(mem.syncData.pageSize).toBe(100);
+    expect(mem.syncData).not.toHaveProperty("apiToken");
     expect(mem.syncData).not.toHaveProperty("repos");
     expect(mem.syncData).not.toHaveProperty("seen_map");
   });
@@ -405,5 +413,117 @@ describe("Ticket 09: Manifest V3 Extension Adapter & Background Cache", () => {
     const prefsAfterDismiss = await adapter.loadPreferences?.();
     expect(prefsAfterDismiss?.dismissedAppVersion).toBe("v1.1.0");
     expect(prefsAfterDismiss?.pageSize).toBe(100);
+  });
+
+  it("queries real /api/auth/status with local Bearer token, validates login before persisting, clears cache on 401/logout, and keeps cache offline", async () => {
+    const mem = createMemoryStorage();
+    mem.syncData.serverUrl = "https://wrong.local";
+    mem.localData.apiToken = "stale-tok";
+    mem.localData.cached_feed = JSON.parse(JSON.stringify(KNOWN_TOTALS_FEED));
+    mem.localData.cached_etag = '"old-etag"';
+
+    const fetchFn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const authHeader = (init?.headers as Record<string, string> | undefined)?.Authorization;
+      if (url === "https://wrong.local/api/auth/status") {
+        if (authHeader === "Bearer valid-tok") {
+          return new Response(JSON.stringify({ enabled: true, authenticated: true }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(JSON.stringify({ enabled: true, authenticated: false }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url === "https://open.local/api/auth/status") {
+        return new Response(JSON.stringify({ enabled: false, authenticated: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url === "https://unreachable.local/api/auth/status") {
+        throw new Error("Network failure");
+      }
+      return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401 });
+    });
+
+    const adapter = createExtensionAdapter({ storage: mem.storage, fetchFn });
+
+    // Unauthenticated status clears cached feed & etag while keeping serverUrl
+    const statusBefore = await adapter.getAuthStatus();
+    expect(statusBefore).toEqual({ enabled: true, authenticated: false });
+    expect(mem.localData.cached_feed).toBeUndefined();
+    expect(mem.localData.cached_etag).toBeUndefined();
+
+    // Invalid token login throws and preserves previous serverUrl and token
+    await expect(adapter.login("bad-tok", { serverUrl: "https://wrong.local" })).rejects.toThrow(
+      "Invalid Access token (AUTH_TOKEN)"
+    );
+    expect(mem.syncData.serverUrl).toBe("https://wrong.local");
+    expect(mem.localData.apiToken).toBe("stale-tok");
+
+    // Empty token on auth-enabled server throws required message
+    await expect(adapter.login("", { serverUrl: "https://wrong.local" })).rejects.toThrow(
+      "Access token (AUTH_TOKEN) is required"
+    );
+
+    // Unreachable server throws and leaves saved settings untouched
+    await expect(adapter.login("valid-tok", { serverUrl: "https://unreachable.local/" })).rejects.toThrow(
+      "Cannot reach server at https://unreachable.local"
+    );
+    expect(mem.syncData.serverUrl).toBe("https://wrong.local");
+
+    // Valid login updates serverUrl (sync) and apiToken (local), and resets stale cache/etag
+    const okLogin = await adapter.login("  valid-tok  ", { serverUrl: "https://wrong.local/" });
+    expect(okLogin).toEqual({ enabled: true, authenticated: true });
+    expect(mem.syncData.serverUrl).toBe("https://wrong.local");
+    expect(mem.syncData.apiToken).toBeUndefined();
+    expect(mem.localData.apiToken).toBe("valid-tok");
+
+    const connCfg = await adapter.getExtensionSettings!();
+    expect(connCfg.serverUrl).toBe("https://wrong.local");
+    expect(connCfg.apiToken).toBe("valid-tok");
+
+    // Logout clears local secret and cache while retaining serverUrl
+    mem.localData.cached_feed = JSON.parse(JSON.stringify(KNOWN_TOTALS_FEED));
+    mem.localData.cached_etag = '"etag-x"';
+    mem.localData.last_fetch_error = "stale err";
+    await adapter.logout();
+    expect(mem.localData.apiToken).toBeUndefined();
+    expect(mem.localData.cached_feed).toBeUndefined();
+    expect(mem.localData.cached_etag).toBeUndefined();
+    expect(mem.localData.last_fetch_error).toBeUndefined();
+    expect(mem.syncData.serverUrl).toBe("https://wrong.local");
+
+    // Switching to an auth-disabled server allows empty token and succeeds
+    const openLogin = await adapter.login("", { serverUrl: "https://open.local/" });
+    expect(openLogin).toEqual({ enabled: false, authenticated: true });
+    expect(mem.syncData.serverUrl).toBe("https://open.local");
+    expect(mem.localData.apiToken).toBeUndefined();
+
+    // 401 in background refresh clears cached_feed & cached_etag and sets Access token error message; offline preserves cached_feed
+    mem.localData.cached_feed = JSON.parse(JSON.stringify(KNOWN_TOTALS_FEED));
+    mem.localData.cached_etag = '"keep-until-401"';
+    const fetchNetworkErr = vi.fn().mockRejectedValue(new Error("Offline"));
+    const offlineOut = await refreshCachedFeed(mem.storage, fetchNetworkErr);
+    expect(offlineOut.status).toBe("error");
+    expect(mem.localData.cached_feed).toBeDefined();
+    expect(mem.localData.cached_etag).toBe('"keep-until-401"');
+
+    const fetch401 = vi.fn().mockResolvedValue(new Response(null, { status: 401 }));
+    const unauthOut = await refreshCachedFeed(mem.storage, fetch401);
+    expect(unauthOut).toEqual({ status: "error", error: "Unauthorized: verify Access token (AUTH_TOKEN)" });
+    expect(mem.localData.cached_feed).toBeUndefined();
+    expect(mem.localData.cached_etag).toBeUndefined();
+
+    // HTTP 401 on /api/auth/status clears local cache and reports unauthenticated
+    mem.localData.cached_feed = JSON.parse(JSON.stringify(KNOWN_TOTALS_FEED));
+    mem.localData.cached_etag = '"etag-before-401-status"';
+    const statusAdapter = createExtensionAdapter({ storage: mem.storage, fetchFn: fetch401 });
+    expect(await statusAdapter.getAuthStatus()).toEqual({ enabled: true, authenticated: false });
+    expect(mem.localData.cached_feed).toBeUndefined();
+    expect(mem.localData.cached_etag).toBeUndefined();
   });
 });
