@@ -134,7 +134,46 @@ curl -sf -X POST http://localhost:8080/api/sync
 docker compose down
 ```
 
-### 5. Optional: Manifest V3 New Tab Browser Extension (Chrome)
+### 5. Automated Backups with rclone
+
+Download `scripts/backup.sh` into the same directory as `docker-compose.yml` and `.env`:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/HungNth/foss-tracker/main/scripts/backup.sh
+chmod +x backup.sh
+```
+
+**Host prerequisites:**
+
+- Install and configure [`rclone`](https://rclone.org/) (`rclone config`). Because each archive contains `.env` (`GITHUB_TOKEN`, `AUTH_TOKEN`, Telegram credentials) and `data/foss-tracker.db`, use an [`rclone crypt`](https://rclone.org/crypt/) remote when backing up to cloud storage.
+- Optional: install the `sqlite3` CLI on the host for zero-downtime hot SQLite WAL snapshots (`.backup`). If `sqlite3` is absent and the `foss-tracker` container is running, the script briefly stops it while copying `./data` and restarts it immediately before uploading.
+
+**Configure `.env` and run:**
+
+Set `BACKUP_RCLONE_REMOTE` (and optionally `BACKUP_RCLONE_PATH`, `BACKUP_TIME`, `BACKUP_KEEP_LOCAL`, `BACKUP_KEEP_REMOTE`, and `BACKUP_TELEGRAM_*`) in `.env`. Backup Telegram alerts default to failures only (`BACKUP_TELEGRAM_NOTIFY_ON_SUCCESS=false`) and stay independent from the app's SQLite Notification Channels so alerts still fire if the container or database is down.
+
+```bash
+# Run an immediate backup into ./backups/foss-tracker-backup-YYYYMMDD-HHMMSS.tar.gz and upload via rclone
+./backup.sh
+
+# Install or update the daily cron job from BACKUP_TIME (24h HH:MM)
+./backup.sh --install-cron
+
+# Remove the cron job for this deployment
+./backup.sh --uninstall-cron
+```
+
+Logs are written to `./backups/backup.log`. Old archives beyond `BACKUP_KEEP_LOCAL` and `BACKUP_KEEP_REMOTE` are pruned only after both archive creation and `rclone` upload succeed.
+
+**Restore from an archive:**
+
+```bash
+docker compose down
+tar -xzf backups/foss-tracker-backup-YYYYMMDD-HHMMSS.tar.gz
+docker compose up -d
+```
+
+### 6. Optional: Manifest V3 New Tab Browser Extension (Chrome)
 
 Download the prebuilt `foss-tracker-extension-chrome.zip` archive from [GitHub Releases](https://github.com/HungNth/foss-tracker/releases/latest) and unpack it:
 
@@ -247,6 +286,16 @@ An agent curation workflow ships in [the FOSS Tracker Curator Skill](.agents/ski
 | `DB_PATH` | `/data/foss-tracker.db` | SQLite WAL/FTS5 database path (stored on the host via `./data:/data`). |
 | `LISTEN_ADDR` | `:8080` | Internal HTTP server bind address. |
 | `APP_UPDATE_CHECK` | `true` | Background check on `HungNth/foss-tracker` for newer `v*` App Releases; set `false` when offline. |
+| `BACKUP_TIME` | `02:00` | Daily backup time in 24-hour `HH:MM` format used by `./backup.sh --install-cron`. |
+| `BACKUP_RCLONE_REMOTE` | *(empty)* | `rclone` remote name used by `backup.sh` (prefer an `rclone crypt` remote for cloud storage). |
+| `BACKUP_RCLONE_PATH` | `foss-tracker` | Destination folder path inside `BACKUP_RCLONE_REMOTE`. |
+| `BACKUP_KEEP_LOCAL` | `7` | Number of recent `.tar.gz` archives retained in `./backups/` (`0` disables local pruning). |
+| `BACKUP_KEEP_REMOTE` | `30` | Number of recent `.tar.gz` archives retained on the `rclone` remote (`0` disables remote pruning). |
+| `BACKUP_TELEGRAM_ENABLED` | `false` | Enable standalone Telegram notifications for `backup.sh`. |
+| `BACKUP_TELEGRAM_BOT_TOKEN` | *(empty)* | Telegram Bot API token for backup alerts. |
+| `BACKUP_TELEGRAM_CHAT_ID` | *(empty)* | Target Telegram chat, group, or channel ID for backup alerts. |
+| `BACKUP_TELEGRAM_THREAD_ID` | *(empty)* | Optional Telegram Forum topic ID (`message_thread_id`) for backup alerts. |
+| `BACKUP_TELEGRAM_NOTIFY_ON_SUCCESS` | `false` | Send a Telegram summary on successful backups (`false` sends alerts on failures only). |
 
 ## Development
 
