@@ -381,6 +381,8 @@ test.describe("Seam 2: Showcase Website Build & Browser E2E under /foss-tracker/
     await expect(quickstart).toContainText("./data/foss-tracker.db");
     await expect(quickstart).toContainText("foss-tracker-extension-chrome.zip");
     await expect(quickstart).toContainText("chrome.storage.local");
+    await expect(quickstart).toContainText("scripts/backup.sh");
+    await expect(quickstart).toContainText("--install-cron");
 
     expect(errors).toEqual([]);
     await context.close();
@@ -407,7 +409,7 @@ test.describe("Seam 2: Showcase Website Build & Browser E2E under /foss-tracker/
     await mobileCtx.close();
   });
 
-  test("integrated Docs view handles all 6 sections, survives reload on #docs/mcp under /foss-tracker/, holds 375px mobile, and has valid Pages workflow", async ({
+  test("integrated Docs view handles all 7 sections, survives reload on #docs/mcp under /foss-tracker/, holds 375px mobile, and has valid Pages workflow", async ({
     browser,
   }) => {
     const context = await browser.newContext({
@@ -432,6 +434,7 @@ test.describe("Seam 2: Showcase Website Build & Browser E2E under /foss-tracker/
       ["deployment", "Quick Start & Deployment", "Quick Start & Deployment"],
       ["config", "Live config.yaml", "Live config.yaml"],
       ["notifications", "Notifications", "Telegram Notification Channels"],
+      ["backups", "Automated Backups", "Automated Backups with rclone"],
       ["mcp", "MCP Server", "Embedded MCP Server (/mcp)"],
       ["env", "Environment Variables", "Environment Variables"],
       ["architecture", "Architecture & ADRs", "Architecture & ADRs"],
@@ -459,12 +462,21 @@ test.describe("Seam 2: Showcase Website Build & Browser E2E under /foss-tracker/
     await expect(main).toContainText("ghcr.io/hungnth/foss-tracker");
     await expect(main).toContainText("docker compose pull && docker compose up -d");
     await expect(main).toContainText("foss-tracker-extension-chrome.zip");
+    await page.goto(`${siteUrl}#docs/backups`);
+    await expect(main).toContainText("scripts/backup.sh");
+    await expect(main).toContainText("rclone crypt");
+    await expect(main).toContainText("--install-cron");
+    await expect(main).toContainText("tar -xzf backups/");
     await page.goto(`${siteUrl}#docs/env`);
     await expect(main).toContainText("FOSS_TRACKER_VERSION");
     await expect(main).toContainText("APP_UPDATE_CHECK");
     await expect(main).toContainText("./data:/data");
     await expect(main).toContainText("30-day HttpOnly HMAC cookie");
     await expect(main).toContainText("chrome.storage.local");
+    await expect(main).toContainText("BACKUP_RCLONE_REMOTE");
+    await expect(main).toContainText("BACKUP_TIME");
+    await expect(main).toContainText("BACKUP_KEEP_LOCAL");
+    await expect(main).toContainText("BACKUP_TELEGRAM_NOTIFY_ON_SUCCESS");
 
     await context.close();
 
@@ -475,7 +487,7 @@ test.describe("Seam 2: Showcase Website Build & Browser E2E under /foss-tracker/
       permissions: ["clipboard-read", "clipboard-write"],
     });
     const mobilePage = await mobileCtx.newPage();
-    for (const mobileDocsRoute of ["#docs/env", "#docs/mcp"]) {
+    for (const mobileDocsRoute of ["#docs/backups", "#docs/env", "#docs/mcp"]) {
       await mobilePage.goto(`${siteUrl}${mobileDocsRoute}`);
       await expect(mobilePage.getByRole("heading", { level: 1 })).toBeVisible();
       if (mobileDocsRoute === "#docs/mcp") {

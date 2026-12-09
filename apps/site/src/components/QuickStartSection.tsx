@@ -1,5 +1,5 @@
 import { ArrowRight } from "lucide-react";
-import { DOCKER_QUICKSTART_SNIPPET, EXTENSION_BUILD_SNIPPET } from "../data/siteContent";
+import { BACKUP_QUICKSTART_SNIPPET, DOCKER_QUICKSTART_SNIPPET, EXTENSION_BUILD_SNIPPET } from "../data/siteContent";
 import { CodeSnippetBlock } from "./CodeSnippetBlock";
 
 interface QuickStartSectionProps {
@@ -57,6 +57,33 @@ export function QuickStartSection({ onNavigate }: QuickStartSectionProps) {
             </p>
             <CodeSnippetBlock label="Shell — Chrome Extension (GitHub Release)" code={EXTENSION_BUILD_SNIPPET} />
           </div>
+        </div>
+
+        <div className="space-y-3 border-t border-line pt-6">
+          <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
+            <h3 className="text-[16px] font-semibold text-ink">3. Automated Backups with rclone (Optional)</h3>
+            <a
+              href="#docs/backups"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate("#docs/backups");
+              }}
+              className="inline-flex items-center gap-1.5 text-[13px] font-medium text-accent hover:underline"
+            >
+              <span>Backup &amp; Restore Docs</span>
+              <ArrowRight size={14} aria-hidden="true" />
+            </a>
+          </div>
+          <p className="text-[14px] text-ink-2">
+            Download <code className="font-mono text-[12px]">scripts/backup.sh</code> beside{" "}
+            <code className="font-mono text-[12px]">docker-compose.yml</code> and{" "}
+            <code className="font-mono text-[12px]">.env</code> to archive{" "}
+            <code className="font-mono text-[12px]">./data</code> and{" "}
+            <code className="font-mono text-[12px]">./config</code> into{" "}
+            <code className="font-mono text-[12px]">./backups/</code>, upload to an{" "}
+            <code className="font-mono text-[12px]">rclone crypt</code> remote with local and remote retention, and receive standalone Telegram alerts on failures.
+          </p>
+          <CodeSnippetBlock label="Shell: Automated Backups (rclone)" code={BACKUP_QUICKSTART_SNIPPET} />
         </div>
       </div>
     </section>

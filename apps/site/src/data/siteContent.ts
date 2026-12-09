@@ -136,3 +136,9 @@ export const EXTENSION_BUILD_SNIPPET = `curl -fsSLO https://github.com/HungNth/f
 unzip foss-tracker-extension-chrome.zip -d foss-tracker-extension
 # Load foss-tracker-extension unpacked in chrome://extensions
 # (Or build from source: pnpm install --frozen-lockfile && pnpm build:extension)`;
+
+export const BACKUP_QUICKSTART_SNIPPET = `curl -fsSLO https://raw.githubusercontent.com/HungNth/foss-tracker/main/scripts/backup.sh
+chmod +x backup.sh
+# Edit .env: set BACKUP_RCLONE_REMOTE (and optional BACKUP_TIME, retention, Telegram)
+./backup.sh
+./backup.sh --install-cron`;

@@ -1,5 +1,9 @@
 import { ArrowLeft, ExternalLink } from "lucide-react";
 import {
+  BACKUP_DOWNLOAD_SNIPPET,
+  BACKUP_NOTES,
+  BACKUP_RESTORE_SNIPPET,
+  BACKUP_RUN_SNIPPET,
   DEPLOY_OPS_SNIPPET,
   DOC_ADRS,
   DOCS_SECTIONS,
@@ -112,6 +116,27 @@ export function DocsView({ sectionId, onSelectSection, onBackToOverview }: DocsV
               <CodeSnippetBlock label="1. First-Time Setup" code={DOCKER_QUICKSTART_SNIPPET} />
               <CodeSnippetBlock label="2. Health Check, Sync Run & Upgrade" code={DEPLOY_OPS_SNIPPET} />
               <CodeSnippetBlock label="3. Chrome Extension (GitHub Release ZIP)" code={EXTENSION_BUILD_SNIPPET} />
+              <div className="flex flex-col gap-3 rounded-xl border border-line bg-card p-5 sm:flex-row sm:items-center sm:justify-between">
+                <div className="space-y-1">
+                  <h2 className="text-[15px] font-semibold text-ink">4. Automated Backups with rclone</h2>
+                  <p className="text-[14px] text-ink-2">
+                    Schedule off-site <code className="font-mono text-[12px]">.tar.gz</code> backups of{" "}
+                    <code className="font-mono text-[12px]">.env</code>,{" "}
+                    <code className="font-mono text-[12px]">./data</code>, and{" "}
+                    <code className="font-mono text-[12px]">./config</code> with retention and Telegram alerts.
+                  </p>
+                </div>
+                <a
+                  href="#docs/backups"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onSelectSection("backups");
+                  }}
+                  className="shrink-0 text-[13px] font-medium text-accent hover:underline"
+                >
+                  Open Automated Backups
+                </a>
+              </div>
             </div>
           )}
 
@@ -143,6 +168,31 @@ export function DocsView({ sectionId, onSelectSection, onBackToOverview }: DocsV
                   <p className="text-[14px] leading-relaxed text-ink-2">{note.detail}</p>
                 </div>
               ))}
+            </div>
+          )}
+
+          {activeId === "backups" && (
+            <div className="space-y-6">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                {BACKUP_NOTES.map((note) => (
+                  <div key={note.title} className="rounded-xl border border-line bg-card p-5 space-y-2 card-surface">
+                    <h2 className="text-[15px] font-semibold text-ink">{note.title}</h2>
+                    <p className="text-[14px] leading-relaxed text-ink-2">{note.detail}</p>
+                  </div>
+                ))}
+              </div>
+              <CodeSnippetBlock label="1. Download & Configure backup.sh" code={BACKUP_DOWNLOAD_SNIPPET} />
+              <CodeSnippetBlock label="2. Run Manually & Schedule Cron" code={BACKUP_RUN_SNIPPET} />
+              <CodeSnippetBlock label="3. Restore from Archive" code={BACKUP_RESTORE_SNIPPET} />
+              <a
+                href={`${REPO_URL}/blob/main/scripts/backup.sh`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center justify-between rounded-xl border border-line bg-card px-4 py-3 text-[14px] font-medium text-ink hover:border-line-strong hover:bg-soft"
+              >
+                <span>View scripts/backup.sh on GitHub</span>
+                <ExternalLink size={14} aria-hidden="true" className="text-muted" />
+              </a>
             </div>
           )}
 

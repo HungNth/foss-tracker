@@ -4,6 +4,7 @@ export type DocsSectionId =
   | "deployment"
   | "config"
   | "notifications"
+  | "backups"
   | "mcp"
   | "env"
   | "architecture";
@@ -33,6 +34,13 @@ export const DOCS_SECTIONS: DocsSectionMeta[] = [
     navLabel: "Notifications",
     title: "Telegram Notification Channels",
     summary: "Route Instant or Digest Update alerts across multiple Telegram Notification Channels, topics, and Notification Rules.",
+  },
+  {
+    id: "backups",
+    navLabel: "Automated Backups",
+    title: "Automated Backups with rclone",
+    summary:
+      "Archive .env, docker-compose.yml, ./data, and ./config into ./backups/, upload via rclone, enforce retention, and send standalone Telegram alerts.",
   },
   {
     id: "mcp",
@@ -99,6 +107,47 @@ export const NOTIFICATION_RULE_NOTES = [
   },
 ] as const;
 
+export const BACKUP_DOWNLOAD_SNIPPET = `curl -fsSLO https://raw.githubusercontent.com/HungNth/foss-tracker/main/scripts/backup.sh
+chmod +x backup.sh
+# Configure BACKUP_RCLONE_REMOTE, BACKUP_RCLONE_PATH, BACKUP_TIME,
+# BACKUP_KEEP_LOCAL, BACKUP_KEEP_REMOTE, and optional BACKUP_TELEGRAM_* in .env`;
+
+export const BACKUP_RUN_SNIPPET = `# Run an immediate backup into ./backups/foss-tracker-backup-YYYYMMDD-HHMMSS.tar.gz
+./backup.sh
+
+# Install or update the daily cron job from BACKUP_TIME (24h HH:MM)
+./backup.sh --install-cron
+
+# Remove the cron job for this deployment
+./backup.sh --uninstall-cron`;
+
+export const BACKUP_RESTORE_SNIPPET = `docker compose down
+tar -xzf backups/foss-tracker-backup-YYYYMMDD-HHMMSS.tar.gz
+docker compose up -d`;
+
+export const BACKUP_NOTES = [
+  {
+    title: "SQLite WAL Safety",
+    detail:
+      "Uses sqlite3 .backup for zero-downtime hot snapshots when the sqlite3 CLI is installed on the host. When absent and foss-tracker is running, the script briefly stops the container while copying ./data and restarts it before uploading.",
+  },
+  {
+    title: "Local & Remote Retention",
+    detail:
+      "Saves timestamped .tar.gz archives (mode 600) in ./backups/ and uploads via rclone copy. Archives beyond BACKUP_KEEP_LOCAL (default 7) and BACKUP_KEEP_REMOTE (default 30) are pruned only after both archive creation and upload succeed.",
+  },
+  {
+    title: "Encryption via rclone crypt",
+    detail:
+      "Each archive contains .env (GITHUB_TOKEN, AUTH_TOKEN, Telegram credentials) and data/foss-tracker.db. Point BACKUP_RCLONE_REMOTE at an rclone crypt remote when backing up to cloud storage.",
+  },
+  {
+    title: "Standalone Telegram Alerts",
+    detail:
+      "Configured in .env separately from in-app SQLite Notification Channels so failure alerts still fire if the container or database is down. Failures always notify when enabled; set BACKUP_TELEGRAM_NOTIFY_ON_SUCCESS=true to also report successes.",
+  },
+] as const;
+
 export const ENV_VARS = [
   {
     name: "GITHUB_TOKEN",
@@ -155,6 +204,56 @@ export const ENV_VARS = [
     name: "APP_UPDATE_CHECK",
     defaultVal: "true",
     description: "Check HungNth/foss-tracker periodically for newer v* App Releases (set false offline).",
+  },
+  {
+    name: "BACKUP_TIME",
+    defaultVal: "02:00",
+    description: "Daily backup time in 24-hour HH:MM format used by ./backup.sh --install-cron.",
+  },
+  {
+    name: "BACKUP_RCLONE_REMOTE",
+    defaultVal: "(empty)",
+    description: "rclone remote name used by backup.sh (prefer an rclone crypt remote for cloud storage).",
+  },
+  {
+    name: "BACKUP_RCLONE_PATH",
+    defaultVal: "foss-tracker",
+    description: "Destination folder path inside BACKUP_RCLONE_REMOTE.",
+  },
+  {
+    name: "BACKUP_KEEP_LOCAL",
+    defaultVal: "7",
+    description: "Number of recent .tar.gz archives retained in ./backups/ (0 disables local pruning).",
+  },
+  {
+    name: "BACKUP_KEEP_REMOTE",
+    defaultVal: "30",
+    description: "Number of recent .tar.gz archives retained on the rclone remote (0 disables remote pruning).",
+  },
+  {
+    name: "BACKUP_TELEGRAM_ENABLED",
+    defaultVal: "false",
+    description: "Enable standalone Telegram notifications for backup.sh.",
+  },
+  {
+    name: "BACKUP_TELEGRAM_BOT_TOKEN",
+    defaultVal: "(empty)",
+    description: "Telegram Bot API token for backup alerts.",
+  },
+  {
+    name: "BACKUP_TELEGRAM_CHAT_ID",
+    defaultVal: "(empty)",
+    description: "Target Telegram chat, group, or channel ID for backup alerts.",
+  },
+  {
+    name: "BACKUP_TELEGRAM_THREAD_ID",
+    defaultVal: "(empty)",
+    description: "Optional Telegram Forum topic ID (message_thread_id) for backup alerts.",
+  },
+  {
+    name: "BACKUP_TELEGRAM_NOTIFY_ON_SUCCESS",
+    defaultVal: "false",
+    description: "Send a Telegram summary on successful backups (false sends alerts on failures only).",
   },
 ] as const;
 
