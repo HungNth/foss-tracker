@@ -62,6 +62,7 @@ func (s *Server) mcpHandler() http.Handler {
 		Unorganized *bool  `json:"unorganized,omitempty" jsonschema:"Set true to list only unorganized starred repos (origin == 'starred')"`
 		HasNote     *bool  `json:"has_note,omitempty" jsonschema:"Filter by whether a personal note is present"`
 		Sort        string `json:"sort,omitempty" jsonschema:"Sort order: priority (default), stars, updated, or name"`
+		Order       string `json:"order,omitempty" jsonschema:"Sort direction: 'asc' or 'desc' (defaults to 'desc' for stars/updated and 'asc' for priority/name)"`
 		Limit       int    `json:"limit,omitempty" jsonschema:"Page size (default 25, max 100)"`
 		Offset      int    `json:"offset,omitempty" jsonschema:"Pagination offset (default 0)"`
 	}
@@ -83,6 +84,7 @@ func (s *Server) mcpHandler() http.Handler {
 			Unorganized: args.Unorganized,
 			HasNote:     args.HasNote,
 			Sort:        args.Sort,
+			Order:       args.Order,
 			Limit:       limit,
 			Offset:      args.Offset,
 		})

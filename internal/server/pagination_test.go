@@ -312,3 +312,138 @@ func TestNotificationReposRequiresAuthWhenEnabled(t *testing.T) {
 		t.Fatalf("expected 200 with bearer token, got %d", authResp.StatusCode)
 	}
 }
+
+func TestFeedSortStarsAscendingDescendingAndGistsLast(t *testing.T) {
+	now := time.Now().UTC()
+	gh := newFakeGitHub()
+
+	makeNode := func(name string, stars int, pubOffset time.Duration, hasRelease bool) map[string]any {
+		node := map[string]any{
+			"nameWithOwner":   name,
+			"description":     name + " desc",
+			"url":             "https://github.com/" + name,
+			"stargazerCount":  stars,
+			"primaryLanguage": map[string]any{"name": "Go"},
+		}
+		if hasRelease {
+			pub := now.Add(pubOffset).Format(time.RFC3339)
+			node["releases"] = map[string]any{
+				"nodes": []map[string]any{
+					{
+						"tagName":     "v1.0.0",
+						"name":        name + " v1.0.0",
+						"description": "notes",
+						"url":         "https://github.com/" + name + "/releases/tag/v1.0.0",
+						"publishedAt": pub,
+						"createdAt":   pub,
+					},
+				},
+			}
+		}
+		return node
+	}
+
+	gh.repos["acme/top"] = makeNode("acme/top", 5000, -4*time.Hour, true)
+	gh.repos["acme/tie-newer"] = makeNode("acme/tie-newer", 1200, -1*time.Hour, true)
+	gh.repos["acme/tie-older-a"] = makeNode("acme/tie-older-a", 1200, -3*time.Hour, true)
+	gh.repos["acme/tie-older-b"] = makeNode("acme/tie-older-b", 1200, -3*time.Hour, true)
+	gh.repos["acme/zero"] = makeNode("acme/zero", 0, -2*time.Hour, true)
+	gh.addGist(fakeGist{
+		Owner:       "octo",
+		ID:          "b2c3d4e5f60718293a4b5c6d7e8f9012",
+		Description: "Starred gist",
+		PushedAt:    now.Add(-30 * time.Minute),
+		IsPublic:    true,
+		Files:       map[string]string{"note.md": "Markdown"},
+		Commits: []fakeGistCommit{
+			{Version: "1122334455667788", CommittedAt: now.Add(-30 * time.Minute), Additions: 2, Deletions: 0},
+		},
+	})
+
+	st, syncer, apiSrv, _ := setupTestEnv(t, gh)
+	for _, r := range []struct {
+		name string
+		kind domain.ItemKind
+		mode domain.TrackMode
+	}{
+		{"acme/zero", domain.ItemRepo, domain.TrackAuto},
+		{"acme/tie-older-b", domain.ItemRepo, domain.TrackAuto},
+		{"acme/tie-older-a", domain.ItemRepo, domain.TrackAuto},
+		{"acme/tie-newer", domain.ItemRepo, domain.TrackAuto},
+		{"acme/top", domain.ItemRepo, domain.TrackAuto},
+		{"octo/b2c3d4e5f60718293a4b5c6d7e8f9012", domain.ItemGist, domain.TrackCommit},
+	} {
+		if _, err := st.UpsertCustomRepo(store.CreateRepoInput{
+			Kind:      r.kind,
+			FullName:  r.name,
+			GroupID:   "stars",
+			Priority:  domain.PriorityLow,
+			TrackMode: r.mode,
+		}); err != nil {
+			t.Fatalf("upsert %s: %v", r.name, err)
+		}
+	}
+
+	if _, err := syncer.TriggerSync(context.Background(), "manual"); err != nil {
+		t.Fatalf("TriggerSync: %v", err)
+	}
+
+	extractNames := func(repos []domain.TrackedRepo) []string {
+		out := make([]string, len(repos))
+		for i, r := range repos {
+			out[i] = r.FullName
+		}
+		return out
+	}
+
+	wantDesc := []string{
+		"acme/top",
+		"acme/tie-newer",
+		"acme/tie-older-a",
+		"acme/tie-older-b",
+		"acme/zero",
+		"octo/b2c3d4e5f60718293a4b5c6d7e8f9012",
+	}
+	wantAsc := []string{
+		"acme/zero",
+		"acme/tie-newer",
+		"acme/tie-older-a",
+		"acme/tie-older-b",
+		"acme/top",
+		"octo/b2c3d4e5f60718293a4b5c6d7e8f9012",
+	}
+
+	defaultStars, etagDefault := fetchJSONFeed(t, apiSrv.URL+"/api/feed?sort=stars")
+	explicitDesc, etagDesc := fetchJSONFeed(t, apiSrv.URL+"/api/feed?sort=stars&order=desc")
+	invalidOrder, _ := fetchJSONFeed(t, apiSrv.URL+"/api/feed?sort=stars&order=sideways")
+	explicitAsc, etagAsc := fetchJSONFeed(t, apiSrv.URL+"/api/feed?sort=stars&order=asc")
+
+	for _, tc := range []struct {
+		name string
+		got  []string
+		want []string
+	}{
+		{"omitted order", extractNames(defaultStars.Repos), wantDesc},
+		{"order=desc", extractNames(explicitDesc.Repos), wantDesc},
+		{"invalid order", extractNames(invalidOrder.Repos), wantDesc},
+		{"order=asc", extractNames(explicitAsc.Repos), wantAsc},
+	} {
+		if strings.Join(tc.got, ",") != strings.Join(tc.want, ",") {
+			t.Fatalf("%s: got %v, want %v", tc.name, tc.got, tc.want)
+		}
+	}
+
+	if etagDefault == "" || etagDesc == "" || etagAsc == "" || etagDefault != etagDesc || etagDesc == etagAsc {
+		t.Fatalf("unexpected ETags: default=%q desc=%q asc=%q", etagDefault, etagDesc, etagAsc)
+	}
+
+	// Paginated ascending verifies sort applies across the full dataset before slicing.
+	ascPage1, _ := fetchJSONFeed(t, apiSrv.URL+"/api/feed?sort=stars&order=asc&page=1&page_size=3")
+	ascPage2, _ := fetchJSONFeed(t, apiSrv.URL+"/api/feed?sort=stars&order=asc&page=2&page_size=3")
+	if strings.Join(extractNames(ascPage1.Repos), ",") != strings.Join(wantAsc[:3], ",") {
+		t.Fatalf("asc page 1 = %v, want %v", extractNames(ascPage1.Repos), wantAsc[:3])
+	}
+	if strings.Join(extractNames(ascPage2.Repos), ",") != strings.Join(wantAsc[3:], ",") {
+		t.Fatalf("asc page 2 = %v, want %v", extractNames(ascPage2.Repos), wantAsc[3:])
+	}
+}

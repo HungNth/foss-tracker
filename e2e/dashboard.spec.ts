@@ -1430,6 +1430,116 @@ repos:
 
     await context.close();
   });
+
+  test("7. Star Count display across Compact/Cards/Detail Drawer, Stars ↓/↑ sorting with Tracked Gists last, and 375px mobile overflow", async ({
+    browser,
+  }) => {
+    repoNodes["owner/zero-star-e2e"] = {
+      nameWithOwner: "owner/zero-star-e2e",
+      description: "Zero-star repository for ascending sort E2E",
+      url: "https://github.com/owner/zero-star-e2e",
+      stargazerCount: 0,
+      isArchived: false,
+      isPrivate: false,
+      primaryLanguage: { name: "Go" },
+      releases: {
+        nodes: [
+          {
+            tagName: "v0.1.0",
+            name: "v0.1.0",
+            description: "Initial zero-star release",
+            url: "https://github.com/owner/zero-star-e2e/releases/tag/v0.1.0",
+            isDraft: false,
+            isPrerelease: false,
+            publishedAt: hoursAgo(5),
+            createdAt: hoursAgo(5),
+          },
+        ],
+      },
+    };
+
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await context.newPage();
+
+    const addZeroRes = await context.request.post(`${baseUrl}/api/repos`, {
+      headers: { Authorization: "Bearer e2e-secret", "Content-Type": "application/json" },
+      data: {
+        repo: "owner/zero-star-e2e",
+        group: "dev",
+        priority: 3,
+        track_mode: "auto",
+        include_prereleases: false,
+      },
+    });
+    expect(addZeroRes.ok()).toBe(true);
+    const syncRes = await context.request.post(`${baseUrl}/api/sync`, {
+      headers: { Authorization: "Bearer e2e-secret" },
+    });
+    expect(syncRes.ok()).toBe(true);
+
+    await page.goto(baseUrl);
+    await page.getByPlaceholder("Enter AUTH_TOKEN").fill("e2e-secret");
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.getByRole("region", { name: "Key metrics" })).toBeVisible();
+
+    // Cards mode shows Star Count with exact tooltip and explicit ★ 0, omitted on Tracked Gists
+    const uvCard = page.locator('[data-testid^="repo-card-"]').filter({ hasText: "astral-sh/uv" });
+    await expect(uvCard.locator('[data-testid^="repo-stars-"]')).toHaveText("★ 41k");
+    await expect(uvCard.locator('[data-testid^="repo-stars-"]')).toHaveAttribute("title", "41,000 stars");
+
+    const zeroCard = page.locator('[data-testid^="repo-card-"]').filter({ hasText: "owner/zero-star-e2e" });
+    await expect(zeroCard.locator('[data-testid^="repo-stars-"]')).toHaveText("★ 0");
+    await expect(zeroCard.locator('[data-testid^="repo-stars-"]')).toHaveAttribute("title", "0 stars");
+
+    const manualGistCard = page.locator('[data-testid^="repo-card-"]').filter({ hasText: "Manual gist notes" });
+    await expect(manualGistCard.locator('[data-testid^="repo-stars-"]')).toHaveCount(0);
+
+    // Switch to Compact mode and sort by Stars ↓ then Stars ↑
+    await page.getByRole("button", { name: "Compact" }).click();
+    const sortGroup = page.getByRole("group", { name: "Sort order" });
+    await sortGroup.getByRole("button", { name: /^Stars/i }).click();
+
+    const rows = page.locator('[data-testid^="repo-row-"]:not([data-testid^="repo-row-index-"])');
+    await expect(rows.first()).toContainText("astral-sh/uv");
+    await expect(rows.first().locator('[data-testid^="repo-stars-"]')).toHaveText("★ 41k");
+    const countDesc = await rows.count();
+    await expect(rows.nth(countDesc - 2)).toContainText("Gist");
+    await expect(rows.last()).toContainText("Gist");
+
+    // Click Stars again -> ascending puts ★ 0 repo first while Tracked Gists remain last
+    await sortGroup.getByRole("button", { name: /Stars descending/i }).click();
+    await expect(sortGroup.getByRole("button", { name: /Stars ascending/i })).toHaveAttribute("aria-pressed", "true");
+    await expect(rows.first()).toContainText("owner/zero-star-e2e");
+    await expect(rows.first().locator('[data-testid^="repo-stars-"]')).toHaveText("★ 0");
+    const countAsc = await rows.count();
+    await expect(rows.nth(countAsc - 2)).toContainText("Gist");
+    await expect(rows.last()).toContainText("Gist");
+
+    // Detail Drawer shows exact comma-formatted Star Count on repo and omits it on Tracked Gist
+    await page.getByRole("button", { name: "astral-sh/uv", exact: true }).click();
+    const uvDrawer = page.getByRole("dialog", { name: "astral-sh/uv details" });
+    await expect(uvDrawer.getByTestId("drawer-repo-stars")).toHaveText("★ 41,000");
+    await uvDrawer.getByRole("button", { name: "Close drawer" }).click();
+    await expect(uvDrawer).toBeHidden();
+
+    await rows.last().getByRole("button").first().click();
+    const gistDrawer = page.getByRole("dialog", { name: /details$/i });
+    await expect(gistDrawer).toBeVisible();
+    await expect(gistDrawer.getByTestId("drawer-repo-stars")).toHaveCount(0);
+    await gistDrawer.getByRole("button", { name: "Close drawer" }).click();
+    await expect(gistDrawer).toBeHidden();
+
+    // Phone 375x812 viewport in Compact mode sorted by Stars ↑ has zero horizontal overflow
+    await page.setViewportSize({ width: 375, height: 812 });
+    await expect(rows.first()).toBeVisible();
+    const phoneOverflow = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+    }));
+    expect(phoneOverflow.scrollWidth).toBe(phoneOverflow.innerWidth);
+
+    await context.close();
+  });
 });
 
 test.describe("Real-Binary App Release Notification E2E", () => {

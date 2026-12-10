@@ -7,7 +7,7 @@ A personal tracker that monitors updates across selected and starred GitHub repo
 ### Tracking & Organization
 
 **Tracked Repo**:
-A GitHub repository actively monitored for updates, together with synced repository metadata (such as description, language, and GitHub topics) and personal curation (Group, Priority, Track Mode, notes, and optional local update command).
+A GitHub repository actively monitored for updates, together with synced repository metadata (such as Star Count, description, language, and GitHub topics) and personal curation (Group, Priority, Track Mode, notes, and optional local update command).
 _Avoid_: Project, package, item, entry
 
 **Tracked Gist**:
@@ -17,6 +17,10 @@ _Avoid_: Snippet, paste, Tracked Repo (when the gist distinction matters)
 **Repo Origin**:
 The provenance of a Tracked Repo: imported from GitHub Stars (`starred`), added or customized manually (`custom`), or both (`custom+starred`).
 _Avoid_: Source type, kind
+
+**Star Count**:
+The number of GitHub users who have starred a Tracked Repo, synced as repository metadata during each Sync Run; Tracked Gists do not have a Star Count.
+_Avoid_: Stars (when ambiguous with GitHub Stars), stargazers, popularity
 
 **Excluded Repo**:
 A starred GitHub repository or gist explicitly muted so automatic star synchronization skips it without unstarring it on GitHub.

@@ -19,7 +19,7 @@ Use the `foss-tracker` MCP server (`/mcp`) instead of loading or editing large `
    - Call `stats` and `list_groups` once to see existing Groups, unorganized (`origin == "starred"`) backlog count, top languages, and top topics.
    - Only create or refine Groups with `upsert_group` when clear gaps exist—avoid proliferating dozens of tiny Groups.
 2. **Fetch unorganized stars in compact pages:**
-   - Loop `search_repos(unorganized=true, sort="stars", limit=30, offset=...)` (or narrow by `language` / `query` when tackling a domain batch).
+   - Loop `search_repos(unorganized=true, sort="stars", order="desc", limit=30, offset=...)` (pass `order="asc"` to inspect lowest Star Count repos first, or narrow by `language` / `query` when tackling a domain batch).
    - Never pull thousands of repos into context at once.
 3. **Inspect sparse repositories selectively:**
    - Only call `get_repo_readme(id_or_repo=..., max_bytes=4000)` when a repository's `description` + `topics` + name are too sparse to tell what it does.

@@ -173,11 +173,19 @@ func TestMCP_StreamableHTTPAuthAndAllTools(t *testing.T) {
 	}
 	var toolNames []string
 	var evToolDesc string
+	var searchToolHasOrder bool
 	for _, tool := range toolsRes.Tools {
 		toolNames = append(toolNames, tool.Name)
 		if tool.Name == "get_repo_evidence" {
 			evToolDesc = tool.Description
 		}
+		if tool.Name == "search_repos" {
+			rawSchema, _ := json.Marshal(tool.InputSchema)
+			searchToolHasOrder = strings.Contains(string(rawSchema), `"order"`)
+		}
+	}
+	if !searchToolHasOrder {
+		t.Fatal("expected search_repos input schema to expose 'order' property")
 	}
 	if !strings.Contains(evToolDesc, "up to 5 cached Updates") {
 		t.Fatalf("expected get_repo_evidence description to mention up to 5 cached Updates, got %q", evToolDesc)
@@ -243,6 +251,23 @@ func TestMCP_StreamableHTTPAuthAndAllTools(t *testing.T) {
 	}, &searchOut)
 	if searchOut.Total != 1 || searchOut.Repos[0].FullName != "caddyserver/caddy" {
 		t.Fatalf("unexpected search_repos output: %+v", searchOut)
+	}
+
+	// search_repos supports ascending and descending Star Count order
+	var starsAsc, starsDesc domain.RepoQueryResponse
+	callMCPToolJSON(t, session, "search_repos", map[string]any{
+		"sort":  "stars",
+		"order": "asc",
+	}, &starsAsc)
+	if starsAsc.Total != 2 || starsAsc.Repos[0].FullName != "manual/keep" || starsAsc.Repos[1].FullName != "caddyserver/caddy" {
+		t.Fatalf("unexpected search_repos stars asc output: %+v", starsAsc.Repos)
+	}
+	callMCPToolJSON(t, session, "search_repos", map[string]any{
+		"sort":  "stars",
+		"order": "desc",
+	}, &starsDesc)
+	if starsDesc.Total != 2 || starsDesc.Repos[0].FullName != "caddyserver/caddy" || starsDesc.Repos[1].FullName != "manual/keep" {
+		t.Fatalf("unexpected search_repos stars desc output: %+v", starsDesc.Repos)
 	}
 
 	// Tool 5: get_repo
