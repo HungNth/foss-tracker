@@ -37,13 +37,13 @@ FOSS Tracker runs as a single Go binary backed by SQLite. It monitors selected a
 <table>
   <tr>
     <td width="50%" valign="top">
-      <p><strong>Dashboard: Cards view (dark)</strong><br />KPI tiles, Group navigation, Priority sorting, Update badges, and one-click Seen and copy actions.</p>
+      <p><strong>Dashboard: Cards view (dark)</strong><br />KPI tiles, Group navigation, Priority, Recent, and Star Count (↓/↑) sorting, Update badges, and one-click Seen and copy actions.</p>
       <a href="docs/screenshots/01-dashboard-cards-dark.png">
         <img src="docs/screenshots/01-dashboard-cards-dark.png" alt="FOSS Tracker Dashboard Cards View" width="100%" />
       </a>
     </td>
     <td width="50%" valign="top">
-      <p><strong>Detail Drawer: Update History and inline edit</strong><br />Sanitized Markdown release notes, Update History timeline, Notification Channel pins, and inline config editing.</p>
+      <p><strong>Detail Drawer: Update History and inline edit</strong><br />Exact Star Count metadata, sanitized Markdown release notes, Update History timeline, Notification Channel pins, and inline config editing.</p>
       <a href="docs/screenshots/04-detail-drawer.png">
         <img src="docs/screenshots/04-detail-drawer.png" alt="FOSS Tracker Detail Drawer and Update History" width="100%" />
       </a>
@@ -261,7 +261,7 @@ agy mcp add foss-tracker http://localhost:8080/mcp
 | Tool | Purpose |
 |---|---|
 | `list_groups` | List ordered Groups with `total_count` and `unread_count`. |
-| `search_repos` | Paginated FTS5 search (`full_name`, `description`, `topics`, `note`) and filtering (`unorganized`, `has_note`, `group`, `priority`, `language`, `archived`) with compact payloads. |
+| `search_repos` | Paginated FTS5 search (`full_name`, `description`, `topics`, `note`), filtering (`unorganized`, `has_note`, `group`, `priority`, `language`, `archived`), and `sort` (`priority`, `stars`, `updated`, `name`) + `order` (`asc` / `desc`) with compact payloads. |
 | `get_repo` | Full Tracked Repo record by numeric ID or `owner/name`. |
 | `get_repo_readme` | On-demand bounded UTF-8 README slice (`default 4000`, max `16000` bytes). |
 | `get_repo_evidence` | Local state plus up to 10 cached Updates with zero live GitHub calls. |
