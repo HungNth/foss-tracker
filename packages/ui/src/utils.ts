@@ -14,6 +14,7 @@ import type {
   NotificationScopeMode,
   Priority,
   SortMode,
+  SortOrder,
   Timeframe,
   TrackedRepo,
   UpdateKind,
@@ -119,6 +120,7 @@ export interface ClientFilterState {
   showArchivedStars: boolean;
   query: string;
   sort: SortMode;
+  order?: SortOrder;
 }
 
 export const DEFAULT_FILTER: ClientFilterState = {
@@ -167,7 +169,10 @@ export function buildFeedFilterParams(filter: ClientFilterState): FeedFilterPara
   if (q) {
     params.q = q;
   }
-  if (filter.sort && filter.sort !== "priority") {
+  if (filter.sort === "stars") {
+    params.sort = "stars";
+    params.order = filter.order ?? "desc";
+  } else if (filter.sort && filter.sort !== "priority") {
     params.sort = filter.sort;
   }
   return params;
@@ -188,6 +193,7 @@ export function isDefaultFeedQuery(query: FeedQuery | undefined, expectedPageSiz
     return false;
   }
   if (query.sort && query.sort !== "priority") return false;
+  if (query.order) return false;
   return !(
     query.group ||
     query.priority ||
@@ -217,6 +223,7 @@ export function serializeFeedQueryParams(query?: FeedQuery): URLSearchParams {
   const q = query.q?.trim();
   if (q) params.set("q", q);
   if (query.sort && query.sort !== "priority") params.set("sort", query.sort);
+  if (query.order) params.set("order", query.order);
   if (query.page && query.page > 1) params.set("page", String(query.page));
   if (query.page_size) params.set("page_size", String(normalizePageSize(query.page_size)));
   return params;
@@ -268,6 +275,16 @@ export function formatCompactStars(n: number): string {
   }
   const truncated = Math.floor(n / 100_000) / 10;
   return `${truncated}M`;
+}
+
+const exactStarsFormatter = new Intl.NumberFormat("en-US");
+
+export function formatExactStars(n: number): string {
+  return exactStarsFormatter.format(n);
+}
+
+export function formatStarsTooltip(n: number): string {
+  return `${formatExactStars(n)} ${n === 1 ? "star" : "stars"}`;
 }
 
 /** Copy text using Clipboard API when available in a secure context, falling back to execCommand for non-HTTPS LAN/Tailscale origins. */

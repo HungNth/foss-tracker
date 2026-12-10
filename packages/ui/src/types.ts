@@ -12,7 +12,8 @@ export type UpdateKind = "release" | "tag" | "commit";
 export type Priority = 1 | 2 | 3;
 export type ViewMode = "cards" | "compact";
 export type ThemeMode = "dark" | "light" | "system";
-export type SortMode = "priority" | "recent";
+export type SortMode = "priority" | "recent" | "stars";
+export type SortOrder = "asc" | "desc";
 export type Timeframe = "24h" | "7d" | "30d" | "all";
 export type NotificationProvider = "telegram";
 export type NotificationDeliveryMode = "instant" | "digest";
@@ -237,6 +238,7 @@ export interface FeedFilterParams {
   since?: Exclude<Timeframe, "all">;
   q?: string;
   sort?: SortMode;
+  order?: SortOrder;
 }
 
 export interface FeedQuery extends FeedFilterParams {

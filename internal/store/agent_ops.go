@@ -122,23 +122,27 @@ func (s *Store) QueryRepos(filter domain.RepoQueryFilter) (domain.RepoQueryRespo
 		a, b := matched[i], matched[j]
 		switch sortMode {
 		case "stars":
-			if a.Stars != b.Stars {
-				return a.Stars > b.Stars
-			}
+			return compareReposByStars(a, b, normalizeSortOrder(filter.Order, "desc") == "asc")
 		case "updated":
-			ta, tb := latestTime(a), latestTime(b)
-			if !ta.Equal(tb) {
-				return ta.After(tb)
+			asc := normalizeSortOrder(filter.Order, "desc") == "asc"
+			if less, ok := compareLatestTime(a, b, asc); ok {
+				return less
 			}
 		case "name":
+			if normalizeSortOrder(filter.Order, "asc") == "desc" {
+				return strings.ToLower(a.FullName) > strings.ToLower(b.FullName)
+			}
 			return strings.ToLower(a.FullName) < strings.ToLower(b.FullName)
 		default: // "priority"
+			desc := normalizeSortOrder(filter.Order, "asc") == "desc"
 			if a.Priority != b.Priority {
+				if desc {
+					return a.Priority > b.Priority
+				}
 				return a.Priority < b.Priority
 			}
-			ta, tb := latestTime(a), latestTime(b)
-			if !ta.Equal(tb) {
-				return ta.After(tb)
+			if less, ok := compareLatestTime(a, b, false); ok {
+				return less
 			}
 		}
 		return strings.ToLower(a.FullName) < strings.ToLower(b.FullName)
@@ -193,13 +197,6 @@ func (s *Store) QueryRepos(filter domain.RepoQueryFilter) (domain.RepoQueryRespo
 		HasMore: end < total,
 		Repos:   compact,
 	}, nil
-}
-
-func latestTime(r domain.TrackedRepo) time.Time {
-	if r.Latest == nil {
-		return time.Time{}
-	}
-	return r.Latest.PublishedAt
 }
 
 // BulkUpdateRepos applies batch curation or exclusions inside one transaction while protecting manual edits by default.

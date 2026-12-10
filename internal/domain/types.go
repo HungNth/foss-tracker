@@ -214,7 +214,8 @@ type FeedFilter struct {
 	Archived string `json:"archived,omitempty"` // "" (default: hide starred archived) | "true" | "all"
 	Since    string `json:"since,omitempty"`    // "24h" | "7d" | "30d"
 	Query    string `json:"q,omitempty"`
-	Sort     string `json:"sort,omitempty"` // "priority" (default) | "recent"
+	Sort     string `json:"sort,omitempty"`  // "priority" (default) | "recent" | "stars"
+	Order    string `json:"order,omitempty"` // "desc" | "asc"
 	Page     int    `json:"page,omitempty"`
 	PageSize int    `json:"page_size,omitempty"`
 }
@@ -321,6 +322,7 @@ type RepoQueryFilter struct {
 	Unorganized *bool
 	HasNote     *bool
 	Sort        string // "priority" (default) | "stars" | "updated" | "name"
+	Order       string // "asc" | "desc"
 	Limit       int
 	Offset      int
 }

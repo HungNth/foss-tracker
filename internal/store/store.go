@@ -679,22 +679,27 @@ func (s *Store) GetFeed(filter domain.FeedFilter, now time.Time) (domain.FeedRes
 	// Second pass: apply query filters (group, priority, kind, item_kind, unread, stale, status, since, FTS query).
 	filtered := filterReposForFeed(visibleRepos, filter, ftsMatchedIDs, now)
 
+	sortMode := strings.ToLower(strings.TrimSpace(filter.Sort))
+	starsAsc := normalizeSortOrder(filter.Order, "desc") == "asc"
 	sort.SliceStable(filtered, func(i, j int) bool {
 		a, b := filtered[i], filtered[j]
-		if filter.Sort != "recent" && a.Priority != b.Priority {
-			return a.Priority < b.Priority
+		switch sortMode {
+		case "stars":
+			return compareReposByStars(a, b, starsAsc)
+		case "recent":
+			if less, ok := compareLatestTime(a, b, false); ok {
+				return less
+			}
+			return strings.ToLower(a.FullName) < strings.ToLower(b.FullName)
+		default: // "priority"
+			if a.Priority != b.Priority {
+				return a.Priority < b.Priority
+			}
+			if less, ok := compareLatestTime(a, b, false); ok {
+				return less
+			}
+			return strings.ToLower(a.FullName) < strings.ToLower(b.FullName)
 		}
-		var ta, tb time.Time
-		if a.Latest != nil {
-			ta = a.Latest.PublishedAt
-		}
-		if b.Latest != nil {
-			tb = b.Latest.PublishedAt
-		}
-		if !ta.Equal(tb) {
-			return ta.After(tb)
-		}
-		return strings.ToLower(a.FullName) < strings.ToLower(b.FullName)
 	})
 
 	filteredUnreadCount := 0

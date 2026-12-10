@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Ban, Bell, BellOff, Check, ChevronDown, Clock, ExternalLink, FileCode2, RefreshCw, Trash2, X } from "lucide-react";
 import { renderSafeMarkdown } from "../markdown";
 import type { Group, NotificationChannel, Priority, RuntimeAdapter, TrackMode, TrackedRepo, Update } from "../types";
-import { channelRuleMatchesRepo, formatLocalDateTime, formatRelativeTime, isGist, repoDisplayName, safeHttpsUrl } from "../utils";
+import { channelRuleMatchesRepo, formatExactStars, formatLocalDateTime, formatRelativeTime, formatStarsTooltip, isGist, repoDisplayName, safeHttpsUrl } from "../utils";
 import { ConfirmDeleteRepoModal } from "./ConfirmDeleteRepoModal";
 import { useBackdropDismiss } from "./useBackdropDismiss";
 import { useBodyScrollLock } from "./useBodyScrollLock";
@@ -370,6 +370,15 @@ export function DetailDrawer({
                 </span>
               )}
               <span className="rounded border border-line bg-soft px-1.5 py-0.5 text-[11px]">{displayRepo.origin}</span>
+              {!gist && (
+                <span
+                  title={formatStarsTooltip(displayRepo.stars)}
+                  data-testid="drawer-repo-stars"
+                  className="tnum"
+                >
+                  ★ {formatExactStars(displayRepo.stars)}
+                </span>
+              )}
               {displayRepo.language && <span>{displayRepo.language}</span>}
               {displayRepo.status === "error" && (
                 <span className="inline-flex items-center gap-1 text-down">

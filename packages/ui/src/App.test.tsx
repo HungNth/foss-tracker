@@ -31,7 +31,7 @@ import {
   type Update,
 } from "./types";
 import { normalizePageSize } from "./pageSize";
-import { channelRuleMatchesRepo, looksLikeGist, matchesFeedFilter, resolveRepositoryUrl } from "./utils";
+import { channelRuleMatchesRepo, isDefaultFeedQuery, looksLikeGist, matchesFeedFilter, resolveRepositoryUrl } from "./utils";
 
 function cloneFeed(feed: FeedResponse): FeedResponse {
   return JSON.parse(JSON.stringify(feed)) as FeedResponse;
@@ -146,8 +146,16 @@ export function createTestAdapter(initial: FeedResponse = KNOWN_TOTALS_FEED): {
     const matching = allVisible.filter((r) => matchesFeedFilter(r, query, FIXTURE_NOW));
 
     const sortMode = query?.sort ?? "priority";
+    const starsAsc = query?.order === "asc";
     matching.sort((a, b) => {
-      if (sortMode !== "recent" && a.priority !== b.priority) {
+      if (sortMode === "stars") {
+        const aGist = a.kind === "gist";
+        const bGist = b.kind === "gist";
+        if (aGist !== bGist) return aGist ? 1 : -1;
+        if (!aGist && a.stars !== b.stars) {
+          return starsAsc ? a.stars - b.stars : b.stars - a.stars;
+        }
+      } else if (sortMode !== "recent" && a.priority !== b.priority) {
         return a.priority - b.priority;
       }
       const ta = a.latest?.published_at ? Date.parse(a.latest.published_at) : 0;
@@ -2386,5 +2394,199 @@ describe("Server-Side Feed Pagination, Bulk Seen & Lazy Notifications Projection
     expect(await screen.findByTestId("repo-card-1")).toBeInTheDocument();
     expect(await screen.findByRole("alert")).toHaveTextContent(/Couldn't refresh: Network failure/);
     expect(screen.queryByText("FOSS Tracker Sign In")).not.toBeInTheDocument();
+  });
+
+  it("displays Star Count in Cards, Compact, and Detail Drawer (including 0-star repos) and omits it for Tracked Gists", async () => {
+    const user = userEvent.setup();
+    const mixedFeed = cloneFeed(KNOWN_TOTALS_FEED);
+    const zeroStarRepo: TrackedRepo = {
+      ...cloneFeed(KNOWN_TOTALS_FEED).repos[3],
+      id: 90,
+      full_name: "owner/zero-stars",
+      stars: 0,
+      group: "dev",
+      priority: 3,
+      latest: {
+        kind: "release",
+        label: "v0.1.0",
+        title: "Initial release",
+        published_at: "2026-12-04T05:00:00Z",
+        url: "https://github.com/owner/zero-stars/releases/tag/v0.1.0",
+        is_prerelease: false,
+      },
+      stale_release: false,
+      unread: false,
+    };
+    const oneStarRepo: TrackedRepo = {
+      ...zeroStarRepo,
+      id: 91,
+      full_name: "owner/one-star",
+      stars: 1,
+    };
+    mixedFeed.repos.push(zeroStarRepo, oneStarRepo, JSON.parse(JSON.stringify(GIST_FIXTURE_REPO)) as TrackedRepo);
+    const syncedFeed = recomputeStats(mixedFeed);
+
+    const { adapter } = createTestAdapter(syncedFeed);
+    render(<App adapter={adapter} now={FIXTURE_NOW} />);
+
+    // Cards mode: 27.5k + exact tooltip, explicit ★ 0, singular 1 star tooltip, omitted on gist
+    const card1 = await screen.findByTestId("repo-card-1");
+    const card1Stars = within(card1).getByTestId("repo-stars-1");
+    expect(card1Stars).toHaveTextContent("★ 27.5k");
+    expect(card1Stars).toHaveAttribute("title", "27,500 stars");
+
+    const cardZeroStars = within(screen.getByTestId("repo-card-90")).getByTestId("repo-stars-90");
+    expect(cardZeroStars).toHaveTextContent("★ 0");
+    expect(cardZeroStars).toHaveAttribute("title", "0 stars");
+
+    const cardOneStar = within(screen.getByTestId("repo-card-91")).getByTestId("repo-stars-91");
+    expect(cardOneStar).toHaveTextContent("★ 1");
+    expect(cardOneStar).toHaveAttribute("title", "1 star");
+
+    const gistCard = screen.getByTestId(`repo-card-${GIST_FIXTURE_REPO.id}`);
+    expect(within(gistCard).queryByTestId(`repo-stars-${GIST_FIXTURE_REPO.id}`)).not.toBeInTheDocument();
+
+    // Compact mode: same Star Count formatting + exact tooltips + omitted on gist
+    await user.click(screen.getByRole("button", { name: "Compact" }));
+    const row1 = await screen.findByTestId("repo-row-1");
+    const row1Stars = within(row1).getByTestId("repo-stars-1");
+    expect(row1Stars).toHaveTextContent("★ 27.5k");
+    expect(row1Stars).toHaveAttribute("title", "27,500 stars");
+
+    const rowZeroStars = within(screen.getByTestId("repo-row-90")).getByTestId("repo-stars-90");
+    expect(rowZeroStars).toHaveTextContent("★ 0");
+    expect(rowZeroStars).toHaveAttribute("title", "0 stars");
+
+    const gistRow = screen.getByTestId(`repo-row-${GIST_FIXTURE_REPO.id}`);
+    expect(within(gistRow).queryByTestId(`repo-stars-${GIST_FIXTURE_REPO.id}`)).not.toBeInTheDocument();
+
+    // Detail Drawer: exact comma-formatted ★ 27,500 on repo, ★ 0 on zero-star repo, omitted on gist
+    await user.click(within(row1).getByRole("button", { name: "Devolutions/UniGetUI" }));
+    const drawerDialog = await screen.findByRole("dialog", { name: /Devolutions\/UniGetUI details/i });
+    const drawerStars = within(drawerDialog).getByTestId("drawer-repo-stars");
+    expect(drawerStars).toHaveTextContent("★ 27,500");
+    expect(drawerStars).toHaveAttribute("title", "27,500 stars");
+    await user.click(within(drawerDialog).getByRole("button", { name: "Close drawer" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: /Devolutions\/UniGetUI details/i })).not.toBeInTheDocument());
+
+    await user.click(within(screen.getByTestId("repo-row-90")).getByRole("button", { name: "owner/zero-stars" }));
+    const zeroDrawer = await screen.findByRole("dialog", { name: /owner\/zero-stars details/i });
+    expect(within(zeroDrawer).getByTestId("drawer-repo-stars")).toHaveTextContent("★ 0");
+    await user.click(within(zeroDrawer).getByRole("button", { name: "Close drawer" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: /owner\/zero-stars details/i })).not.toBeInTheDocument());
+
+    await user.click(within(gistRow).getByRole("button", { name: GIST_FIXTURE_REPO.description }));
+    const gistDrawer = await screen.findByRole("dialog", { name: new RegExp(GIST_FIXTURE_REPO.full_name, "i") });
+    expect(within(gistDrawer).queryByTestId("drawer-repo-stars")).not.toBeInTheDocument();
+  });
+
+  it("toggles Stars ↓/↑ sorting, resets to page 1, preserves sort across Reset, and keeps ADR 0006 default cache check", async () => {
+    const user = userEvent.setup();
+    const feedWithGistAndZero = cloneFeed(KNOWN_TOTALS_FEED);
+    const zeroStarRepo: TrackedRepo = {
+      ...cloneFeed(KNOWN_TOTALS_FEED).repos[3],
+      id: 92,
+      full_name: "owner/zero-star-repo",
+      stars: 0,
+      group: "dev",
+      priority: 3,
+      latest: {
+        kind: "release",
+        label: "v0.1.0",
+        title: "v0.1.0",
+        published_at: "2026-12-04T05:00:00Z",
+        url: "https://github.com/owner/zero-star-repo/releases/tag/v0.1.0",
+        is_prerelease: false,
+      },
+      stale_release: false,
+      unread: false,
+    };
+    feedWithGistAndZero.repos.push(zeroStarRepo, JSON.parse(JSON.stringify(GIST_FIXTURE_REPO)) as TrackedRepo);
+    const syncedFeed = recomputeStats(feedWithGistAndZero);
+
+    const { adapter } = createTestAdapter(syncedFeed);
+    const fetchSpy = vi.spyOn(adapter, "fetchFeed");
+
+    const view = render(<App adapter={adapter} now={FIXTURE_NOW} />);
+    await screen.findByTestId("repo-card-1");
+
+    // ADR 0006: only unfiltered Priority page-1 without order is eligible as default cache query
+    expect(isDefaultFeedQuery({ page: 1, page_size: DEFAULT_FEED_PAGE_SIZE })).toBe(true);
+    expect(isDefaultFeedQuery({ page: 1, page_size: DEFAULT_FEED_PAGE_SIZE, sort: "stars", order: "desc" })).toBe(false);
+    expect(isDefaultFeedQuery({ page: 1, page_size: DEFAULT_FEED_PAGE_SIZE, order: "asc" })).toBe(false);
+
+    // Click Stars -> sorts descending (astral-sh/uv id=3 with 41,000 stars first, Gist last)
+    const sortGroup = screen.getByRole("group", { name: "Sort order" });
+    await user.click(within(sortGroup).getByRole("button", { name: /^Stars/i }));
+
+    await waitFor(() => {
+      const lastQuery = fetchSpy.mock.calls.at(-1)?.[0];
+      expect(lastQuery).toMatchObject({ sort: "stars", order: "desc", page: 1 });
+    });
+    expect(within(sortGroup).getByRole("button", { name: /Stars descending/i })).toHaveAttribute("aria-pressed", "true");
+    const cardsDesc = screen.getAllByTestId(/^repo-card-/);
+    expect(cardsDesc[0]).toHaveAttribute("data-testid", "repo-card-3");
+    expect(cardsDesc[cardsDesc.length - 1]).toHaveAttribute("data-testid", `repo-card-${GIST_FIXTURE_REPO.id}`);
+
+    // Click Stars again -> toggles to ascending (0-star repo first, Gist still last)
+    await user.click(within(sortGroup).getByRole("button", { name: /Stars descending/i }));
+    await waitFor(() => {
+      const lastQuery = fetchSpy.mock.calls.at(-1)?.[0];
+      expect(lastQuery).toMatchObject({ sort: "stars", order: "asc", page: 1 });
+    });
+    expect(within(sortGroup).getByRole("button", { name: /Stars ascending/i })).toHaveAttribute("aria-pressed", "true");
+    const cardsAsc = screen.getAllByTestId(/^repo-card-/);
+    expect(cardsAsc[0]).toHaveAttribute("data-testid", "repo-card-92");
+    expect(cardsAsc[cardsAsc.length - 1]).toHaveAttribute("data-testid", `repo-card-${GIST_FIXTURE_REPO.id}`);
+
+    // Apply a filter, then Reset -> preserves active Stars ↑ sort/order
+    await user.click(screen.getByRole("button", { name: /^P1$/ }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /Reset/i })).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: /Reset/i }));
+    await waitFor(() => {
+      const lastQuery = fetchSpy.mock.calls.at(-1)?.[0];
+      expect(lastQuery).toMatchObject({ sort: "stars", order: "asc", page: 1 });
+    });
+
+    // Switch to Priority -> clears order; clicking Stars again starts fresh at desc
+    await user.click(within(sortGroup).getByRole("button", { name: /^Priority$/ }));
+    await waitFor(() => {
+      const lastQuery = fetchSpy.mock.calls.at(-1)?.[0];
+      expect(lastQuery?.sort).toBeUndefined();
+      expect(lastQuery?.order).toBeUndefined();
+    });
+    await user.click(within(sortGroup).getByRole("button", { name: /^Stars/i }));
+    await waitFor(() => {
+      const lastQuery = fetchSpy.mock.calls.at(-1)?.[0];
+      expect(lastQuery).toMatchObject({ sort: "stars", order: "desc", page: 1 });
+    });
+
+    // Changing sort/order from page 2 resets pagination to page 1
+    view.unmount();
+    window.history.replaceState(null, "", "/");
+    const bigFeed = buildManyReposFeed(60);
+    const { adapter: pagedAdapter } = createTestAdapter(bigFeed);
+    pagedAdapter.loadPreferences = vi.fn(async () => ({ pageSize: 50 as const }));
+    const pagedSpy = vi.spyOn(pagedAdapter, "fetchFeed");
+
+    const pagedView = render(<App adapter={pagedAdapter} now={FIXTURE_NOW} />);
+    await waitFor(() => expect(pagedView.getByTestId("pagination-summary")).toHaveTextContent("Showing 1–50 of 60"));
+    const pagedSortGroup = pagedView.getByRole("group", { name: "Sort order" });
+    await user.click(pagedView.getByRole("button", { name: "Page 2" }));
+    await waitFor(() => expect(pagedView.getByTestId("pagination-summary")).toHaveTextContent("Showing 51–60 of 60"));
+    await user.click(within(pagedSortGroup).getByRole("button", { name: /^Stars/i }));
+    await waitFor(() => {
+      const lastQuery = pagedSpy.mock.calls.at(-1)?.[0];
+      expect(lastQuery).toMatchObject({ sort: "stars", order: "desc", page: 1 });
+    });
+    expect(pagedView.getByTestId("pagination-summary")).toHaveTextContent("Showing 1–50 of 60");
+    await user.click(pagedView.getByRole("button", { name: "Page 2" }));
+    await waitFor(() => expect(pagedView.getByTestId("pagination-summary")).toHaveTextContent("Showing 51–60 of 60"));
+    await user.click(within(pagedSortGroup).getByRole("button", { name: /Stars descending/i }));
+    await waitFor(() => {
+      const lastQuery = pagedSpy.mock.calls.at(-1)?.[0];
+      expect(lastQuery).toMatchObject({ sort: "stars", order: "asc", page: 1 });
+    });
+    expect(pagedView.getByTestId("pagination-summary")).toHaveTextContent("Showing 1–50 of 60");
   });
 });

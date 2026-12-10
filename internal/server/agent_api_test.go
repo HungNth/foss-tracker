@@ -219,3 +219,130 @@ func TestAgentAPI_QueryPaginationBulkProtectionAndReadme(t *testing.T) {
 		t.Fatal("GetRepoEvidence unexpectedly made outbound GitHub requests")
 	}
 }
+
+func TestAgentAPI_SortAndOrderAcrossKeys(t *testing.T) {
+	now := time.Now().UTC()
+	gh := newFakeGitHub()
+
+	gh.repos["repo/high"] = map[string]any{
+		"nameWithOwner":  "repo/high",
+		"description":    "High stars",
+		"url":            "https://github.com/repo/high",
+		"stargazerCount": 9000,
+		"releases":       map[string]any{"nodes": []map[string]any{{"tagName": "v2.0.0", "publishedAt": now.Add(-4 * time.Hour).Format(time.RFC3339)}}},
+	}
+	gh.repos["repo/tie-new"] = map[string]any{
+		"nameWithOwner":  "repo/tie-new",
+		"description":    "Tie newer",
+		"url":            "https://github.com/repo/tie-new",
+		"stargazerCount": 500,
+		"releases":       map[string]any{"nodes": []map[string]any{{"tagName": "v1.1.0", "publishedAt": now.Add(-1 * time.Hour).Format(time.RFC3339)}}},
+	}
+	gh.repos["repo/tie-old"] = map[string]any{
+		"nameWithOwner":  "repo/tie-old",
+		"description":    "Tie older",
+		"url":            "https://github.com/repo/tie-old",
+		"stargazerCount": 500,
+		"releases":       map[string]any{"nodes": []map[string]any{{"tagName": "v1.0.0", "publishedAt": now.Add(-3 * time.Hour).Format(time.RFC3339)}}},
+	}
+	gh.repos["repo/zero-no-release"] = map[string]any{
+		"nameWithOwner":  "repo/zero-no-release",
+		"description":    "Zero stars without updates",
+		"url":            "https://github.com/repo/zero-no-release",
+		"stargazerCount": 0,
+	}
+	gh.addGist(fakeGist{
+		Owner:       "octo",
+		ID:          "c3d4e5f60718293a4b5c6d7e8f901234",
+		Description: "Test gist",
+		PushedAt:    now.Add(-30 * time.Minute),
+		IsPublic:    true,
+		Files:       map[string]string{"script.sh": "Shell"},
+		Commits:     []fakeGistCommit{{Version: "aabbccddeeff0011", CommittedAt: now.Add(-30 * time.Minute), Additions: 1, Deletions: 0}},
+	})
+
+	st, syncer, apiSrv, _ := setupTestEnv(t, gh)
+	for _, r := range []struct {
+		name string
+		kind domain.ItemKind
+		prio domain.Priority
+		mode domain.TrackMode
+	}{
+		{"repo/zero-no-release", domain.ItemRepo, domain.PriorityHigh, domain.TrackAuto},
+		{"repo/tie-old", domain.ItemRepo, domain.PriorityMedium, domain.TrackAuto},
+		{"repo/tie-new", domain.ItemRepo, domain.PriorityLow, domain.TrackAuto},
+		{"repo/high", domain.ItemRepo, domain.PriorityMedium, domain.TrackAuto},
+		{"octo/c3d4e5f60718293a4b5c6d7e8f901234", domain.ItemGist, domain.PriorityLow, domain.TrackCommit},
+	} {
+		if _, err := st.UpsertCustomRepo(store.CreateRepoInput{
+			Kind:      r.kind,
+			FullName:  r.name,
+			GroupID:   "stars",
+			Priority:  r.prio,
+			TrackMode: r.mode,
+		}); err != nil {
+			t.Fatalf("upsert %s: %v", r.name, err)
+		}
+	}
+
+	if _, err := syncer.TriggerSync(context.Background(), "manual"); err != nil {
+		t.Fatalf("TriggerSync: %v", err)
+	}
+
+	queryNames := func(qs string) []string {
+		t.Helper()
+		resp, err := http.Get(apiSrv.URL + "/api/repos/query?" + qs)
+		if err != nil {
+			t.Fatalf("GET query %s: %v", qs, err)
+		}
+		defer resp.Body.Close()
+		var out domain.RepoQueryResponse
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+			t.Fatalf("decode %s: %v", qs, err)
+		}
+		names := make([]string, len(out.Repos))
+		for i, r := range out.Repos {
+			names[i] = r.FullName
+		}
+		return names
+	}
+
+	assertOrder := func(qs string, want []string) {
+		t.Helper()
+		got := queryNames(qs)
+		if strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Fatalf("query %q = %v, want %v", qs, got, want)
+		}
+	}
+
+	assertOrder("sort=stars", []string{
+		"repo/high", "repo/tie-new", "repo/tie-old", "repo/zero-no-release", "octo/c3d4e5f60718293a4b5c6d7e8f901234",
+	})
+	assertOrder("sort=stars&order=asc", []string{
+		"repo/zero-no-release", "repo/tie-new", "repo/tie-old", "repo/high", "octo/c3d4e5f60718293a4b5c6d7e8f901234",
+	})
+	assertOrder("sort=stars&order=bogus", []string{
+		"repo/high", "repo/tie-new", "repo/tie-old", "repo/zero-no-release", "octo/c3d4e5f60718293a4b5c6d7e8f901234",
+	})
+	// updated: nil latest stays last in both desc and asc
+	assertOrder("sort=updated&order=desc", []string{
+		"octo/c3d4e5f60718293a4b5c6d7e8f901234", "repo/tie-new", "repo/tie-old", "repo/high", "repo/zero-no-release",
+	})
+	assertOrder("sort=updated&order=asc", []string{
+		"repo/high", "repo/tie-old", "repo/tie-new", "octo/c3d4e5f60718293a4b5c6d7e8f901234", "repo/zero-no-release",
+	})
+	// priority: asc (P1->P3) vs desc (P3->P1)
+	assertOrder("sort=priority", []string{
+		"repo/zero-no-release", "repo/tie-old", "repo/high", "octo/c3d4e5f60718293a4b5c6d7e8f901234", "repo/tie-new",
+	})
+	assertOrder("sort=priority&order=desc", []string{
+		"octo/c3d4e5f60718293a4b5c6d7e8f901234", "repo/tie-new", "repo/tie-old", "repo/high", "repo/zero-no-release",
+	})
+	// name: asc vs desc
+	assertOrder("sort=name", []string{
+		"octo/c3d4e5f60718293a4b5c6d7e8f901234", "repo/high", "repo/tie-new", "repo/tie-old", "repo/zero-no-release",
+	})
+	assertOrder("sort=name&order=desc", []string{
+		"repo/zero-no-release", "repo/tie-old", "repo/tie-new", "repo/high", "octo/c3d4e5f60718293a4b5c6d7e8f901234",
+	})
+}

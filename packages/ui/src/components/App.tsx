@@ -344,7 +344,7 @@ export function App({ adapter, now }: AppProps) {
 
   const handleResetFilters = useCallback(() => {
     const { filter: cur, page: curPage } = queryStateRef.current;
-    const next: ClientFilterState = { ...DEFAULT_FILTER, sort: cur.sort };
+    const next: ClientFilterState = { ...DEFAULT_FILTER, sort: cur.sort, order: cur.order };
     const changed =
       cur.sidebarView !== next.sidebarView ||
       cur.priority !== next.priority ||

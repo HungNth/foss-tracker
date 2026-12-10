@@ -149,6 +149,7 @@ func (s *Server) handleGetFeed(w http.ResponseWriter, r *http.Request) {
 		Since:    strings.TrimSpace(q.Get("since")),
 		Query:    strings.TrimSpace(q.Get("q")),
 		Sort:     strings.TrimSpace(q.Get("sort")),
+		Order:    strings.TrimSpace(q.Get("order")),
 		Unread:   parseBoolParam(q.Get("unread")),
 		Stale:    parseBoolParam(q.Get("stale")),
 	}
@@ -637,6 +638,7 @@ func (s *Server) handleQueryRepos(w http.ResponseWriter, r *http.Request) {
 		Language: strings.TrimSpace(q.Get("language")),
 		Archived: strings.TrimSpace(q.Get("archived")),
 		Sort:     strings.TrimSpace(q.Get("sort")),
+		Order:    strings.TrimSpace(q.Get("order")),
 	}
 	if p := strings.TrimSpace(q.Get("priority")); p != "" {
 		if v, err := strconv.Atoi(p); err == nil && v >= 1 && v <= 3 {

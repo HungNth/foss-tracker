@@ -19,6 +19,8 @@ import {
   formatCompactStars,
   formatLocalDateTime,
   formatRelativeTime,
+  formatStarsTooltip,
+  isGist,
   repoDisplayName,
   safeHttpsUrl,
 } from "../utils";
@@ -276,6 +278,15 @@ export const RepoList = memo(function RepoList({
                       <span>{grp.name}</span>
                     </span>
                   )}
+                  {!isGist(repo) && (
+                    <span
+                      title={formatStarsTooltip(repo.stars)}
+                      data-testid={`repo-stars-${repo.id}`}
+                      className="tnum inline-flex shrink-0 items-center text-[12px] text-muted"
+                    >
+                      ★ {formatCompactStars(repo.stars)}
+                    </span>
+                  )}
                   <KindBadge repo={repo} />
                   {repo.latest && updateUrl && (
                     <a
@@ -405,7 +416,15 @@ export const RepoList = memo(function RepoList({
                         <span>{grp.name}</span>
                       </span>
                     )}
-                    {repo.stars > 0 && <span className="tnum">★ {formatCompactStars(repo.stars)}</span>}
+                    {!isGist(repo) && (
+                      <span
+                        title={formatStarsTooltip(repo.stars)}
+                        data-testid={`repo-stars-${repo.id}`}
+                        className="tnum"
+                      >
+                        ★ {formatCompactStars(repo.stars)}
+                      </span>
+                    )}
                     {repo.language && <span>{repo.language}</span>}
                   </div>
                 </div>

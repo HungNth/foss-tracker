@@ -1,5 +1,5 @@
 import type { RefObject } from "react";
-import { CheckCheck, Plus, Search, X } from "lucide-react";
+import { ArrowDown, ArrowUp, CheckCheck, Plus, Search, X } from "lucide-react";
 import type { Priority, SortMode, Timeframe, UpdateKind } from "../types";
 import type { ClientFilterState } from "../utils";
 
@@ -65,13 +65,13 @@ export function FeedToolbar({
               [
                 { id: "priority", label: "Priority" },
                 { id: "recent", label: "Recent" },
-              ] as Array<{ id: SortMode; label: string }>
+              ] as Array<{ id: Extract<SortMode, "priority" | "recent">; label: string }>
             ).map((opt) => (
               <button
                 key={opt.id}
                 type="button"
                 aria-pressed={filter.sort === opt.id}
-                onClick={() => onChangeFilter({ sort: opt.id })}
+                onClick={() => onChangeFilter({ sort: opt.id, order: undefined })}
                 className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition-all duration-150 ease-out active:scale-[0.98] ${
                   filter.sort === opt.id ? "bg-accent/[.10] text-ink" : "text-muted hover:text-ink"
                 }`}
@@ -79,6 +79,46 @@ export function FeedToolbar({
                 {opt.label}
               </button>
             ))}
+            {(() => {
+              const isStarsActive = filter.sort === "stars";
+              const starsOrder = filter.order ?? "desc";
+              const ariaLabel = isStarsActive
+                ? starsOrder === "asc"
+                  ? "Stars ascending (click to sort descending)"
+                  : "Stars descending (click to sort ascending)"
+                : "Stars (sort highest first)";
+              const title = isStarsActive
+                ? starsOrder === "asc"
+                  ? "Sorted by Star Count ascending — click to sort descending"
+                  : "Sorted by Star Count descending — click to sort ascending"
+                : "Sort by Star Count (highest first)";
+              return (
+                <button
+                  type="button"
+                  aria-pressed={isStarsActive}
+                  aria-label={ariaLabel}
+                  title={title}
+                  onClick={() =>
+                    onChangeFilter(
+                      isStarsActive
+                        ? { sort: "stars", order: starsOrder === "asc" ? "desc" : "asc" }
+                        : { sort: "stars", order: "desc" }
+                    )
+                  }
+                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[12px] font-medium transition-all duration-150 ease-out active:scale-[0.98] ${
+                    isStarsActive ? "bg-accent/[.10] text-ink" : "text-muted hover:text-ink"
+                  }`}
+                >
+                  <span>Stars</span>
+                  {isStarsActive &&
+                    (starsOrder === "asc" ? (
+                      <ArrowUp size={12} strokeWidth={1.6} aria-hidden="true" />
+                    ) : (
+                      <ArrowDown size={12} strokeWidth={1.6} aria-hidden="true" />
+                    ))}
+                </button>
+              );
+            })()}
           </div>
 
           <button
