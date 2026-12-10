@@ -117,7 +117,10 @@ export const MCP_CLIENT_TABS: McpClientTab[] = [
 
 export const MCP_TOOLS = [
   { name: "list_groups", purpose: "List ordered Groups with total_count and unread_count." },
-  { name: "search_repos", purpose: "Paginated SQLite FTS5 search and multi-facet filtering." },
+  {
+    name: "search_repos",
+    purpose: "Paginated SQLite FTS5 search, multi-facet filtering, and ascending/descending sorting (priority, stars, updated, name).",
+  },
   { name: "get_repo", purpose: "Fetch complete Tracked Repo metadata by ID or owner/name." },
   { name: "get_repo_readme", purpose: "On-demand bounded UTF-8 README slice (up to 16,000 bytes)." },
   { name: "get_repo_evidence", purpose: "Deterministic local state + up to 10 cached Updates (zero live GitHub calls)." },

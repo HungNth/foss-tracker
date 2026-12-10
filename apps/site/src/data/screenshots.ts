@@ -25,7 +25,7 @@ export const SHOWCASE_SCREENSHOTS: ShowcaseScreenshot[] = [
     file: "01-dashboard-cards-dark.png",
     title: "Dashboard — Cards View (Dark Theme)",
     caption:
-      "KPI strip, ordered Group sidebar, Priority P1–P3 cards, Pre-release and Gist badges, and one-click Seen & Copy cmd actions.",
+      "KPI strip, ordered Group sidebar, Priority P1–P3 cards with Star Count, Priority | Recent | Stars ↓/↑ sorting, Pre-release and Gist badges, and one-click Seen & Copy cmd actions.",
     category: "dashboard",
     width: 2880,
     height: 1800,
@@ -44,7 +44,7 @@ export const SHOWCASE_SCREENSHOTS: ShowcaseScreenshot[] = [
     file: "03-dashboard-compact-dark.png",
     title: "Compact List View & Server-Side Pagination",
     caption:
-      "Dense row view with continuous global sequence index, persisted Per page selector (50 / 100 / 300), and windowed page buttons.",
+      "Dense row view with continuous global sequence index, compact Star Count (★), persisted Per page selector (50 / 100 / 300), and windowed page buttons.",
     category: "dashboard",
     width: 2880,
     height: 1800,
@@ -54,7 +54,7 @@ export const SHOWCASE_SCREENSHOTS: ShowcaseScreenshot[] = [
     file: "04-detail-drawer.png",
     title: "Detail Drawer — Update History & Inline Edit",
     caption:
-      "Sanitized Markdown release notes, Update History timeline, Track Mode & Priority controls, and Notification Channel pinning.",
+      "Exact Star Count metadata, sanitized Markdown release notes, Update History timeline, Track Mode & Priority controls, and Notification Channel pinning.",
     category: "workflows",
     width: 2880,
     height: 1800,

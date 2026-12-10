@@ -7,7 +7,7 @@ All twelve HiDPI (`2x`) captures below are generated deterministically against t
 <table>
   <tr>
     <td width="50%" valign="top">
-      <p><strong>1. Dashboard — Cards View (Dark Theme)</strong><br />KPI strip, ordered Group sidebar, Priority <code>P1</code>–<code>P3</code> cards, <code>Pre-release</code> and <code>Gist</code> badges, and quick copy/seen actions.</p>
+      <p><strong>1. Dashboard — Cards View (Dark Theme)</strong><br />KPI strip, ordered Group sidebar, Priority <code>P1</code>–<code>P3</code> cards with Star Count, <code>Priority | Recent | Stars ↓/↑</code> sort toggle, <code>Pre-release</code> and <code>Gist</code> badges, and quick copy/seen actions.</p>
       <a href="./01-dashboard-cards-dark.png">
         <img src="./01-dashboard-cards-dark.png" alt="FOSS Tracker Dashboard Cards View in Dark Theme" width="100%" />
       </a>
@@ -21,13 +21,13 @@ All twelve HiDPI (`2x`) captures below are generated deterministically against t
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <p><strong>3. Compact View &amp; Server-Side Pagination</strong><br />High-density row list with continuous global index numbers, persisted <code>Per page</code> selector, and windowed pagination.</p>
+      <p><strong>3. Compact View &amp; Server-Side Pagination</strong><br />High-density row list with continuous global index numbers, compact Star Count (<code>★</code>), persisted <code>Per page</code> selector, and windowed pagination.</p>
       <a href="./03-dashboard-compact-dark.png">
         <img src="./03-dashboard-compact-dark.png" alt="FOSS Tracker Compact List View with Pagination Bar" width="100%" />
       </a>
     </td>
     <td width="50%" valign="top">
-      <p><strong>4. Detail Drawer — Update History &amp; Inline Edit</strong><br />Inspect sanitized Markdown release notes, manage Group/Priority/Track Mode, pin Notification Channels, or update notes in place.</p>
+      <p><strong>4. Detail Drawer — Update History &amp; Inline Edit</strong><br />Inspect exact Star Count and sanitized Markdown release notes, manage Group/Priority/Track Mode, pin Notification Channels, or update notes in place.</p>
       <a href="./04-detail-drawer.png">
         <img src="./04-detail-drawer.png" alt="FOSS Tracker Detail Drawer with Update History and Release Notes" width="100%" />
       </a>
