@@ -73,6 +73,55 @@ export function formatLocalDateTime(iso: string | undefined): string {
   });
 }
 
+export function formatShortLocalDateTime(iso: string | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString(undefined, {
+    month: "short",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+export function formatShortRelativeAge(iso: string | undefined, now: Date = new Date()): string {
+  if (!iso) return "";
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return "";
+  const diffSec = Math.max(0, Math.floor((now.getTime() - ts) / 1000));
+  if (diffSec < 60) return "<1m";
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h`;
+  const diffDays = Math.floor(diffHr / 24);
+  if (diffDays < 30) return `${diffDays}d`;
+  const diffMonths = Math.floor(diffDays / 30);
+  if (diffMonths < 12) return `${diffMonths}mo`;
+  return `${Math.floor(diffMonths / 12)}y`;
+}
+
+export function isNotFoundError(repo: Pick<TrackedRepo, "status" | "error_kind">): boolean {
+  return repo.status === "error" && repo.error_kind === "not_found";
+}
+
+export function formatSyncErrorTooltip(
+  repo: Pick<TrackedRepo, "status" | "error" | "error_kind" | "error_since" | "last_ok_at">
+): string {
+  const parts: string[] = [isNotFoundError(repo) ? "Not found (404)" : "Sync error"];
+  if (repo.error_since) {
+    parts.push(`Detected: ${formatLocalDateTime(repo.error_since)}`);
+  }
+  if (repo.last_ok_at) {
+    parts.push(`Last OK: ${formatLocalDateTime(repo.last_ok_at)}`);
+  }
+  if (repo.error) {
+    parts.push(repo.error);
+  }
+  return parts.join(" · ");
+}
+
 export function safeHttpsUrl(raw: string | undefined): string | null {
   if (!raw) return null;
   try {

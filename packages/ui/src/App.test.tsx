@@ -2589,4 +2589,92 @@ describe("Server-Side Feed Pagination, Bulk Seen & Lazy Notifications Projection
     });
     expect(pagedView.getByTestId("pagination-summary")).toHaveTextContent("Showing 1–50 of 60");
   });
+
+  it("displays Not found (404) and general Sync Error badges, failure windows, and Detail Drawer callout across Views", async () => {
+    const user = userEvent.setup();
+    const feed = cloneFeed(KNOWN_TOTALS_FEED);
+    const gatewayErrRepo: TrackedRepo = {
+      id: 93,
+      kind: "repo",
+      full_name: "owner/gateway-error",
+      description: "Repo failing on initial fetch",
+      html_url: "https://github.com/owner/gateway-error",
+      stars: 42,
+      language: "TypeScript",
+      archived: false,
+      is_private: false,
+      group: "dev",
+      priority: 2,
+      origin: "custom",
+      track_mode: "auto",
+      include_prereleases: false,
+      stale_release: false,
+      unread: false,
+      status: "error",
+      error: "502 Bad Gateway",
+      error_kind: "fetch_error",
+      error_since: "2026-12-04T09:00:00Z",
+      last_fetched_at: "2026-12-04T11:45:00Z",
+    };
+    feed.repos.push(gatewayErrRepo);
+    const syncedFeed = recomputeStats(feed);
+
+    const { adapter } = createTestAdapter(syncedFeed);
+    render(<App adapter={adapter} now={FIXTURE_NOW} />);
+    await screen.findByTestId("repo-card-7");
+
+    // 1. Cards view: 404 repo shows Not found (404) + Missing since / Last OK; fetch_error without last_ok_at omits Last OK
+    expect(screen.getByTestId("repo-error-badge-7")).toHaveTextContent("Not found (404)");
+    expect(screen.getByTestId("repo-error-window-7")).toHaveTextContent(/Missing since 2d ago\s*·\s*Last OK/);
+
+    expect(screen.getByTestId("repo-error-badge-93")).toHaveTextContent("Error");
+    expect(screen.getByTestId("repo-error-window-93")).toHaveTextContent("Failing since 3h ago");
+    expect(screen.getByTestId("repo-error-window-93")).not.toHaveTextContent("Last OK");
+
+    // 2. Click Sync Errors KPI tile -> filters cleanly to both failing items
+    const kpiSection = screen.getByRole("region", { name: "Key metrics" });
+    await user.click(within(kpiSection).getByRole("button", { name: /Sync Errors/i }));
+    await waitFor(() => {
+      expect(screen.queryByTestId("repo-card-1")).not.toBeInTheDocument();
+      expect(screen.getByTestId("repo-card-7")).toBeInTheDocument();
+      expect(screen.getByTestId("repo-card-93")).toBeInTheDocument();
+    });
+
+    // 3. Compact mode shows short age chips and full local-timestamp tooltips
+    await user.click(screen.getByRole("button", { name: "Compact" }));
+    const compact404Badge = screen.getByTestId("repo-error-badge-7");
+    expect(compact404Badge).toHaveTextContent("Not found · 2d");
+    const compact404Title = compact404Badge.getAttribute("title") ?? "";
+    expect(compact404Title).toContain("Not found (404)");
+    expect(compact404Title).toContain("Detected:");
+    expect(compact404Title).toContain("Last OK:");
+    expect(compact404Title).toContain("404 Not Found");
+
+    const compactFetchBadge = screen.getByTestId("repo-error-badge-93");
+    expect(compactFetchBadge).toHaveTextContent("Error · 3h");
+    const compactFetchTitle = compactFetchBadge.getAttribute("title") ?? "";
+    expect(compactFetchTitle).toContain("Sync error");
+    expect(compactFetchTitle).toContain("Detected:");
+    expect(compactFetchTitle).not.toContain("Last OK:");
+
+    // 4. Detail Drawer shows structured 3-timestamp callout for 404 and "Never" for never-OK repo
+    await user.click(within(screen.getByTestId("repo-row-7")).getByRole("button", { name: "owner/broken-repo" }));
+    let drawer = await screen.findByRole("dialog", { name: "owner/broken-repo details" });
+    expect(within(drawer).getByTestId("drawer-header-error-badge")).toHaveTextContent("Not found (404)");
+    const callout404 = within(drawer).getByTestId("drawer-error-callout");
+    expect(callout404).toHaveTextContent("Repository unavailable (404)");
+    expect(callout404).toHaveTextContent("Last accessible");
+    expect(callout404).toHaveTextContent("(2d ago)");
+    expect(callout404).toHaveTextContent("First detected");
+    expect(callout404).toHaveTextContent("Last checked");
+    expect(callout404).toHaveTextContent("Stored Update History, notes, and metadata remain preserved until you delete this repository.");
+    await user.click(within(drawer).getByRole("button", { name: "Close drawer" }));
+
+    await user.click(within(screen.getByTestId("repo-row-93")).getByRole("button", { name: "owner/gateway-error" }));
+    drawer = await screen.findByRole("dialog", { name: "owner/gateway-error details" });
+    expect(within(drawer).getByTestId("drawer-header-error-badge")).toHaveTextContent("Sync error");
+    const calloutNever = within(drawer).getByTestId("drawer-error-callout");
+    expect(calloutNever).toHaveTextContent("Sync error");
+    expect(calloutNever).toHaveTextContent("Last accessibleNever");
+  });
 });

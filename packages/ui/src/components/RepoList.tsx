@@ -19,8 +19,12 @@ import {
   formatCompactStars,
   formatLocalDateTime,
   formatRelativeTime,
+  formatShortLocalDateTime,
+  formatShortRelativeAge,
   formatStarsTooltip,
+  formatSyncErrorTooltip,
   isGist,
+  isNotFoundError,
   repoDisplayName,
   safeHttpsUrl,
 } from "../utils";
@@ -316,12 +320,21 @@ export const RepoList = memo(function RepoList({
                       <span>Archived</span>
                     </span>
                   )}
-                  {repo.status === "error" && (
-                    <span title={repo.error} className="inline-flex shrink-0 items-center gap-0.5 rounded bg-down/15 px-1.5 py-0.5 text-[11px] font-medium text-down">
-                      <AlertTriangle size={11} />
-                      <span>Error</span>
-                    </span>
-                  )}
+                  {repo.status === "error" && (() => {
+                    const notFound = isNotFoundError(repo);
+                    const age = formatShortRelativeAge(repo.error_since, now);
+                    const label = notFound ? (age ? `Not found · ${age}` : "Not found") : (age ? `Error · ${age}` : "Error");
+                    return (
+                      <span
+                        title={formatSyncErrorTooltip(repo)}
+                        data-testid={`repo-error-badge-${repo.id}`}
+                        className="tnum inline-flex shrink-0 items-center gap-0.5 rounded bg-down/15 px-1.5 py-0.5 text-[11px] font-medium text-down"
+                      >
+                        <AlertTriangle size={11} />
+                        <span>{label}</span>
+                      </span>
+                    );
+                  })()}
                   <span className="hidden max-w-[260px] truncate text-[12px] text-muted xl:inline">
                     {repo.latest?.summary || repo.latest?.title || repo.description || ""}
                   </span>
@@ -476,11 +489,12 @@ export const RepoList = memo(function RepoList({
                 )}
                 {repo.status === "error" && (
                   <span
-                    title={repo.error}
+                    title={formatSyncErrorTooltip(repo)}
+                    data-testid={`repo-error-badge-${repo.id}`}
                     className="inline-flex items-center gap-1 rounded bg-down/15 px-1.5 py-0.5 text-[11px] font-medium text-down"
                   >
                     <AlertTriangle size={11} />
-                    <span>Error</span>
+                    <span>{isNotFoundError(repo) ? "Not found (404)" : "Error"}</span>
                   </span>
                 )}
                 <span title={exactTime} className="tnum ml-auto text-[12px] text-muted">
@@ -489,8 +503,28 @@ export const RepoList = memo(function RepoList({
               </div>
 
               {/* Summary / Title / Error line */}
-              {repo.status === "error" && repo.error ? (
-                <p className="line-clamp-2 text-[13px] text-down">{repo.error}</p>
+              {repo.status === "error" ? (
+                <div className="space-y-1">
+                  {repo.error && <p className="line-clamp-2 text-[13px] text-down">{repo.error}</p>}
+                  {(repo.error_since || repo.last_ok_at) && (
+                    <div
+                      data-testid={`repo-error-window-${repo.id}`}
+                      className="tnum flex flex-wrap items-center gap-x-1.5 text-[11px] text-muted"
+                    >
+                      {repo.error_since && (
+                        <span title={formatLocalDateTime(repo.error_since)}>
+                          {isNotFoundError(repo) ? "Missing since" : "Failing since"} {formatRelativeTime(repo.error_since, now)}
+                        </span>
+                      )}
+                      {repo.error_since && repo.last_ok_at && <span aria-hidden="true">·</span>}
+                      {repo.last_ok_at && (
+                        <span title={formatLocalDateTime(repo.last_ok_at)}>
+                          Last OK {formatShortLocalDateTime(repo.last_ok_at)}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
               ) : (
                 <p className="line-clamp-2 text-[13px] text-ink-2">
                   {repo.latest?.summary || repo.latest?.title || repo.description || "—"}

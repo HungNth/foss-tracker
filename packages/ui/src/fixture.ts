@@ -327,6 +327,10 @@ export const KNOWN_TOTALS_FEED: FeedResponse = {
       unread: false,
       status: "error",
       error: "404 Not Found",
+      error_kind: "not_found",
+      error_since: "2026-12-02T12:00:00Z",
+      last_ok_at: "2026-12-02T09:00:00Z",
+      last_fetched_at: "2026-12-04T11:45:00Z",
     },
     {
       id: 8,

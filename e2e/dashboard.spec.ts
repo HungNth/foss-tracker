@@ -1699,3 +1699,182 @@ repos: []
     }
   });
 });
+
+test.describe("Real-Binary 404 Starred Repo Retention & Sync Error Windows E2E", () => {
+  test("retains a vanished 404 starred repo with Update History, shows failure windows across views, and deletes cleanly", async ({
+    browser,
+  }) => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "foss-tracker-404-e2e-"));
+    const binPath = path.join(tmpRoot, "foss-tracker-404");
+    let mockGhSrv: http.Server | undefined;
+    let proc: ChildProcess | undefined;
+    let vanishRepo = false;
+
+    try {
+      execSync("pnpm build:web", { cwd: REPO_ROOT, stdio: "inherit" });
+      execSync(`go build -o ${binPath} ./cmd/server`, {
+        cwd: REPO_ROOT,
+        env: { ...process.env, CGO_ENABLED: "0" },
+        stdio: "inherit",
+      });
+
+      mockGhSrv = http.createServer(async (req, res) => {
+        const urlPath = req.url ?? "";
+        if (req.method === "GET" && urlPath.startsWith("/gists/starred")) {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify([]));
+          return;
+        }
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) chunks.push(chunk as Buffer);
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}") as { query?: string };
+        const q = body.query ?? "";
+        const data: Record<string, unknown> = {};
+
+        if (q.includes("StarredRepos")) {
+          data.viewer = {
+            starredRepositories: {
+              pageInfo: { hasNextPage: false, endCursor: "" },
+              nodes: vanishRepo ? [] : [{ nameWithOwner: "alice/vanish-star", isPrivate: false }],
+            },
+          };
+        } else if (q.includes("BatchRepos")) {
+          const matches = [...q.matchAll(/(r\d+):\s*repository\(owner:\s*"([^"]+)",\s*name:\s*"([^"]+)"\)/g)];
+          for (const [, alias, owner, name] of matches) {
+            if (owner === "alice" && name === "vanish-star" && !vanishRepo) {
+              data[alias] = {
+                nameWithOwner: "alice/vanish-star",
+                description: "Vanishing starred repository",
+                url: "https://github.com/alice/vanish-star",
+                stargazerCount: 320,
+                isArchived: false,
+                isPrivate: false,
+                primaryLanguage: { name: "Go" },
+                releases: {
+                  nodes: [
+                    {
+                      tagName: "v1.2.3",
+                      name: "Release v1.2.3",
+                      description: "Cached release notes preserved after 404.",
+                      url: "https://github.com/alice/vanish-star/releases/tag/v1.2.3",
+                      isDraft: false,
+                      isPrerelease: false,
+                      publishedAt: "2026-12-09T09:00:00Z",
+                    },
+                  ],
+                },
+              };
+            } else {
+              data[alias] = null;
+            }
+          }
+        }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ data, errors: [] }));
+      });
+      await new Promise<void>((resolve) => mockGhSrv!.listen(0, "127.0.0.1", resolve));
+      const ghPort = (mockGhSrv.address() as { port: number }).port;
+
+      const apiPort = await new Promise<number>((resolve) => {
+        const s = http.createServer();
+        s.listen(0, "127.0.0.1", () => {
+          const p = (s.address() as { port: number }).port;
+          s.close(() => resolve(p));
+        });
+      });
+      const url = `http://127.0.0.1:${apiPort}`;
+      const seedYaml = path.join(tmpRoot, "config.yaml");
+      fs.writeFileSync(
+        seedYaml,
+        `schedule_hours: 3
+stars:
+  enabled: true
+  default_group: stars
+  default_priority: 3
+  exclude_private: true
+groups:
+  - id: stars
+    name: GitHub Stars
+    order: 99
+repos: []
+`
+      );
+
+      proc = spawn(binPath, [], {
+        env: {
+          ...process.env,
+          DB_PATH: path.join(tmpRoot, "404-e2e.db"),
+          CONFIG_PATH: seedYaml,
+          LISTEN_ADDR: `127.0.0.1:${apiPort}`,
+          GITHUB_TOKEN: "e2e-gh-token",
+          GITHUB_GRAPHQL_URL: `http://127.0.0.1:${ghPort}`,
+        },
+        stdio: "inherit",
+      });
+
+      for (let i = 0; i < 40; i++) {
+        try {
+          const r = await fetch(`${url}/api/health`);
+          if (r.ok) break;
+        } catch {
+          // retry
+        }
+        await new Promise((r) => setTimeout(r, 150));
+      }
+
+      // Sync 1 (healthy) -> Sync 2 (alice/vanish-star dropped from Stars & 404)
+      const sync1 = await fetch(`${url}/api/sync`, { method: "POST" });
+      expect(sync1.ok).toBe(true);
+      vanishRepo = true;
+      const sync2 = await fetch(`${url}/api/sync`, { method: "POST" });
+      expect(sync2.ok).toBe(true);
+
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      const page = await context.newPage();
+      await page.goto(url);
+
+      const kpiSection = page.getByRole("region", { name: "Key metrics" });
+      await expect(kpiSection.getByRole("button", { name: /Sync Errors/i })).toContainText("1");
+      await kpiSection.getByRole("button", { name: /Sync Errors/i }).click();
+
+      // Cards mode: retained 404 starred repo with badge + failure window
+      const card = page.getByTestId("repo-card-1");
+      await expect(card).toContainText("alice/vanish-star");
+      await expect(page.getByTestId("repo-error-badge-1")).toHaveText("Not found (404)");
+      const windowLine = page.getByTestId("repo-error-window-1");
+      await expect(windowLine).toContainText("Missing since");
+      await expect(windowLine).toContainText("Last OK");
+
+      // Compact mode: Not found badge + exact tooltip
+      await page.getByRole("button", { name: "Compact" }).click();
+      const compactBadge = page.getByTestId("repo-error-badge-1");
+      await expect(compactBadge).toContainText("Not found");
+      const tip = await compactBadge.getAttribute("title");
+      expect(tip).toContain("Detected:");
+      expect(tip).toContain("Last OK:");
+
+      // Detail Drawer: 3 timestamps + preserved Update History -> Delete cleans up
+      await page.getByTestId("repo-row-1").getByRole("button", { name: "alice/vanish-star" }).click();
+      const drawer = page.getByRole("dialog", { name: "alice/vanish-star details" });
+      const callout = drawer.getByTestId("drawer-error-callout");
+      await expect(callout).toContainText("Repository unavailable (404)");
+      await expect(callout).toContainText("Last accessible");
+      await expect(callout).not.toContainText("Never");
+      await expect(callout).toContainText("First detected");
+      await expect(callout).toContainText("Last checked");
+      await expect(drawer).toContainText("Release v1.2.3");
+
+      await drawer.getByRole("button", { name: "Delete" }).click();
+      const confirmDialog = page.getByRole("dialog", { name: "Confirm delete repository" });
+      await confirmDialog.getByRole("button", { name: "Delete repo" }).click();
+      await expect(kpiSection.getByRole("button", { name: /Sync Errors/i })).toContainText("0");
+
+      await context.close();
+    } finally {
+      proc?.kill("SIGTERM");
+      mockGhSrv?.closeAllConnections?.();
+      mockGhSrv?.close();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+});

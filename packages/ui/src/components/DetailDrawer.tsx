@@ -2,7 +2,18 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Ban, Bell, BellOff, Check, ChevronDown, Clock, ExternalLink, FileCode2, RefreshCw, Trash2, X } from "lucide-react";
 import { renderSafeMarkdown } from "../markdown";
 import type { Group, NotificationChannel, Priority, RuntimeAdapter, TrackMode, TrackedRepo, Update } from "../types";
-import { channelRuleMatchesRepo, formatExactStars, formatLocalDateTime, formatRelativeTime, formatStarsTooltip, isGist, repoDisplayName, safeHttpsUrl } from "../utils";
+import {
+  channelRuleMatchesRepo,
+  formatExactStars,
+  formatLocalDateTime,
+  formatRelativeTime,
+  formatStarsTooltip,
+  formatSyncErrorTooltip,
+  isGist,
+  isNotFoundError,
+  repoDisplayName,
+  safeHttpsUrl,
+} from "../utils";
 import { ConfirmDeleteRepoModal } from "./ConfirmDeleteRepoModal";
 import { useBackdropDismiss } from "./useBackdropDismiss";
 import { useBodyScrollLock } from "./useBodyScrollLock";
@@ -381,9 +392,13 @@ export function DetailDrawer({
               )}
               {displayRepo.language && <span>{displayRepo.language}</span>}
               {displayRepo.status === "error" && (
-                <span className="inline-flex items-center gap-1 text-down">
-                  <AlertTriangle size={12} />
-                  <span>{displayRepo.error || "Fetch error"}</span>
+                <span
+                  title={formatSyncErrorTooltip(displayRepo)}
+                  data-testid="drawer-header-error-badge"
+                  className="inline-flex items-center gap-1 rounded bg-down/15 px-1.5 py-0.5 text-[11px] font-medium text-down"
+                >
+                  <AlertTriangle size={11} />
+                  <span>{isNotFoundError(displayRepo) ? "Not found (404)" : "Sync error"}</span>
                 </span>
               )}
             </div>
@@ -399,6 +414,48 @@ export function DetailDrawer({
         </div>
 
         <div data-testid="drawer-scroll-body" className="flex-1 space-y-5 overflow-y-auto overscroll-contain px-5 py-4">
+          {displayRepo.status === "error" && (
+            <section
+              data-testid="drawer-error-callout"
+              aria-label="Sync error details"
+              className="space-y-2 rounded-xl border border-down/30 bg-down/10 px-3.5 py-3 text-[12px]"
+            >
+              <div className="flex items-center gap-1.5 font-semibold text-down">
+                <AlertTriangle size={14} strokeWidth={1.6} />
+                <span>
+                  {isNotFoundError(displayRepo)
+                    ? gist
+                      ? "Gist unavailable (404)"
+                      : "Repository unavailable (404)"
+                    : "Sync error"}
+                </span>
+              </div>
+              <p className="text-ink-2">{displayRepo.error || "Fetch error"}</p>
+              <dl className="tnum grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 border-t border-down/20 pt-2 text-[11px]">
+                <dt className="text-muted">Last accessible</dt>
+                <dd className="text-ink">
+                  {displayRepo.last_ok_at
+                    ? `${formatLocalDateTime(displayRepo.last_ok_at)} (${formatRelativeTime(displayRepo.last_ok_at, now)})`
+                    : "Never"}
+                </dd>
+                <dt className="text-muted">First detected</dt>
+                <dd className="text-ink">
+                  {displayRepo.error_since
+                    ? `${formatLocalDateTime(displayRepo.error_since)} (${formatRelativeTime(displayRepo.error_since, now)})`
+                    : "Unknown"}
+                </dd>
+                <dt className="text-muted">Last checked</dt>
+                <dd className="text-ink">
+                  {displayRepo.last_fetched_at
+                    ? `${formatLocalDateTime(displayRepo.last_fetched_at)} (${formatRelativeTime(displayRepo.last_fetched_at, now)})`
+                    : "—"}
+                </dd>
+              </dl>
+              <p className="text-[11px] text-muted">
+                {`Stored Update History, notes, and metadata remain preserved until you delete this ${gist ? "gist" : "repository"}.`}
+              </p>
+            </section>
+          )}
           {errorMsg && (
             <div role="alert" className="rounded-lg border border-down/30 bg-down/10 px-3 py-2 text-[12px] text-down">
               {errorMsg}

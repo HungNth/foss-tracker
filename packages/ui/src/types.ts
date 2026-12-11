@@ -14,6 +14,7 @@ export type ViewMode = "cards" | "compact";
 export type ThemeMode = "dark" | "light" | "system";
 export type SortMode = "priority" | "recent" | "stars";
 export type SortOrder = "asc" | "desc";
+export type ErrorKind = "" | "not_found" | "fetch_error";
 export type Timeframe = "24h" | "7d" | "30d" | "all";
 export type NotificationProvider = "telegram";
 export type NotificationDeliveryMode = "instant" | "digest";
@@ -84,6 +85,9 @@ export interface TrackedRepo {
   notifications_muted?: boolean;
   status: string;
   error?: string;
+  error_kind?: ErrorKind;
+  error_since?: string;
+  last_ok_at?: string;
   last_fetched_at?: string;
 }
 
