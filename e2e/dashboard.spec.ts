@@ -2032,7 +2032,10 @@ repos:
       const sync1 = await fetch(`${url}/api/sync`, { method: "POST" });
       expect(sync1.ok).toBe(true);
 
-      const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      const context = await browser.newContext({
+        viewport: { width: 1440, height: 900 },
+        permissions: ["clipboard-read", "clipboard-write"],
+      });
       const page = await context.newPage();
       await page.goto(url);
 
@@ -2063,15 +2066,40 @@ repos:
       await page.getByRole("button", { name: "Compact" }).click();
       await expect(page.getByTestId("repo-row-1")).not.toContainText("site-one.example.dev");
 
-      // 3. Detail Drawer displays synced homepage, edits override, survives next Sync Run + reload, and resets cleanly
+      // 3. Detail Drawer displays read-first clickable Website URL, copies URL, toggles inline Edit, survives Sync Run + reload, and resets cleanly
       await page.getByTestId("repo-row-1").getByRole("button", { name: "org/alpha" }).click();
       const drawer = page.getByRole("dialog", { name: "org/alpha details" });
       await expect(drawer.getByTestId("drawer-repo-homepage")).toHaveAttribute("href", "https://site-one.example.dev/");
       await expect(drawer.getByTestId("drawer-repo-homepage")).toHaveText("site-one.example.dev");
+      await expect(drawer.getByTestId("drawer-website-link")).toHaveAttribute("href", "https://site-one.example.dev/");
+      await expect(drawer.getByTestId("drawer-website-link")).toHaveAttribute("target", "_blank");
+      await expect(drawer.getByTestId("drawer-website-source")).toHaveText("GitHub");
 
-      await drawer.getByLabel(/Website URL/i).fill("custom-alpha.example.org/docs");
-      await drawer.getByRole("button", { name: "Save changes" }).click();
+      await drawer.getByRole("button", { name: "Copy website URL" }).click();
+      await expect(drawer.getByRole("button", { name: "Copied website URL" })).toBeVisible();
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("https://site-one.example.dev/");
+
+      // 375px mobile inside Detail Drawer: read mode and inline edit mode have zero horizontal overflow
+      await page.setViewportSize({ width: 375, height: 812 });
+      const drawerReadOverflow = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+      }));
+      expect(drawerReadOverflow.scrollWidth).toBe(drawerReadOverflow.innerWidth);
+
+      await drawer.getByRole("button", { name: "Edit website URL" }).click();
+      const drawerEditOverflow = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+      }));
+      expect(drawerEditOverflow.scrollWidth).toBe(drawerEditOverflow.innerWidth);
+
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await drawer.getByRole("textbox", { name: "Website URL" }).fill("custom-alpha.example.org/docs");
+      await drawer.getByRole("button", { name: "Save website URL" }).click();
+      await expect(drawer.getByTestId("drawer-website-link")).toHaveAttribute("href", "https://custom-alpha.example.org/docs");
       await expect(drawer.getByTestId("drawer-repo-homepage")).toHaveAttribute("href", "https://custom-alpha.example.org/docs");
+      await expect(drawer.getByTestId("drawer-website-source")).toHaveText("Custom");
 
       // Run a second Sync Run changing upstream homepageUrl -> manual override persists across sync & reload
       upstreamHomepage = "https://upstream-v2.example.dev/";
@@ -2081,11 +2109,14 @@ repos:
       await page.reload();
       await page.getByTestId("repo-row-1").getByRole("button", { name: "org/alpha" }).click();
       const reloadedDrawer = page.getByRole("dialog", { name: "org/alpha details" });
-      await expect(reloadedDrawer.getByTestId("drawer-repo-homepage")).toHaveAttribute("href", "https://custom-alpha.example.org/docs");
+      await expect(reloadedDrawer.getByTestId("drawer-website-link")).toHaveAttribute("href", "https://custom-alpha.example.org/docs");
+      await expect(reloadedDrawer.getByTestId("drawer-website-source")).toHaveText("Custom");
 
-      // Reset to GitHub reverts back to updated upstream URL
+      // Reset to GitHub inside Edit mode reverts back to updated upstream URL
+      await reloadedDrawer.getByRole("button", { name: "Edit website URL" }).click();
       await reloadedDrawer.getByRole("button", { name: "Reset to GitHub" }).click();
-      await reloadedDrawer.getByRole("button", { name: "Save changes" }).click();
+      await expect(reloadedDrawer.getByTestId("drawer-website-link")).toHaveAttribute("href", "https://upstream-v2.example.dev/");
+      await expect(reloadedDrawer.getByTestId("drawer-website-source")).toHaveText("GitHub");
       await expect(reloadedDrawer.getByTestId("drawer-repo-homepage")).toHaveAttribute("href", "https://upstream-v2.example.dev/");
       await reloadedDrawer.getByRole("button", { name: "Close drawer" }).click();
 

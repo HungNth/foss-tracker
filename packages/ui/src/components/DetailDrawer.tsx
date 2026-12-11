@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, Ban, Bell, BellOff, Check, ChevronDown, Clock, ExternalLink, FileCode2, Globe, RefreshCw, Trash2, X } from "lucide-react";
+import { AlertTriangle, Ban, Bell, BellOff, Check, ChevronDown, Clock, Copy, ExternalLink, FileCode2, Globe, Pencil, RefreshCw, Trash2, X } from "lucide-react";
 import { renderSafeMarkdown } from "../markdown";
 import type { Group, NotificationChannel, Priority, RuntimeAdapter, TrackMode, TrackedRepo, Update } from "../types";
 import {
   channelRuleMatchesRepo,
+  copyTextToClipboard,
   formatExactStars,
   formatHomepageDisplay,
   formatLocalDateTime,
@@ -43,6 +44,23 @@ function buildGitHubHistoryUrl(repo: TrackedRepo): string | null {
     return `${base}/commits`;
   }
   return `${base}/releases`;
+}
+
+function resolveHomepageOverrideToSave(
+  draft: string,
+  syncedUrl: string | null
+): { value: string; error?: string } {
+  const normalized = normalizeHomepageInput(draft);
+  if (normalized.error) {
+    return normalized;
+  }
+  if (!normalized.value) {
+    return { value: "" };
+  }
+  if (syncedUrl && safeHttpUrl(normalized.value) === syncedUrl) {
+    return { value: "" };
+  }
+  return { value: normalized.value };
 }
 
 interface DetailDrawerProps {
@@ -91,7 +109,9 @@ export function DetailDrawer({
   const [trackMode, setTrackMode] = useState<TrackMode>(displayRepo?.track_mode ?? "auto");
   const [includePre, setIncludePre] = useState(displayRepo?.include_prereleases ?? false);
   const [branchOverride, setBranchOverride] = useState(displayRepo?.branch_override ?? "");
-  const [homepageOverride, setHomepageOverride] = useState(displayRepo?.homepage_override ?? "");
+  const [isEditingHomepage, setIsEditingHomepage] = useState(false);
+  const [homepageDraft, setHomepageDraft] = useState("");
+  const [copiedHomepage, setCopiedHomepage] = useState(false);
   const [updateCmd, setUpdateCmd] = useState(displayRepo?.update_cmd ?? "");
   const [note, setNote] = useState(displayRepo?.note ?? "");
   const [notificationsMuted, setNotificationsMuted] = useState(displayRepo?.notifications_muted ?? false);
@@ -103,12 +123,18 @@ export function DetailDrawer({
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [expandedUpdates, setExpandedUpdates] = useState<Record<string, boolean>>({});
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copiedHomepageTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const homepageInputRef = useRef<HTMLInputElement | null>(null);
+  const lastInitializedRepoRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
+  const openRef = useRef(open);
+  openRef.current = open;
   const activeRepoId = displayRepo?.id ?? 0;
   const activeRepoIdRef = useRef(activeRepoId);
   activeRepoIdRef.current = activeRepoId;
 
-  const isCurrentMounted = (targetRepoId: number) => mountedRef.current && activeRepoIdRef.current === targetRepoId;
+  const isCurrentMounted = (targetRepoId: number) =>
+    mountedRef.current && openRef.current && activeRepoIdRef.current === targetRepoId;
 
   const clearSaved = useCallback(() => {
     if (savedTimerRef.current) {
@@ -116,6 +142,14 @@ export function DetailDrawer({
       savedTimerRef.current = null;
     }
     setSaved(false);
+  }, []);
+
+  const clearCopiedHomepage = useCallback(() => {
+    if (copiedHomepageTimerRef.current) {
+      clearTimeout(copiedHomepageTimerRef.current);
+      copiedHomepageTimerRef.current = null;
+    }
+    setCopiedHomepage(false);
   }, []);
 
   const handleCancelDelete = useCallback(() => {
@@ -131,26 +165,61 @@ export function DetailDrawer({
         clearTimeout(savedTimerRef.current);
         savedTimerRef.current = null;
       }
+      if (copiedHomepageTimerRef.current) {
+        clearTimeout(copiedHomepageTimerRef.current);
+        copiedHomepageTimerRef.current = null;
+      }
     };
   }, []);
 
   useEffect(() => {
     clearSaved();
+    clearCopiedHomepage();
+    setBusy(false);
+    setIsEditingHomepage(false);
+    setHomepageDraft("");
     setErrorMsg(null);
     setConfirmDeleteOpen(false);
     setDeleteError(null);
     setExpandedUpdates({});
     pinsDirtyRef.current = false;
-  }, [clearSaved, open, activeRepoId]);
+  }, [clearSaved, clearCopiedHomepage, open, activeRepoId]);
 
   useEffect(() => {
-    if (!open || !displayRepo) return;
+    if (isEditingHomepage) {
+      homepageInputRef.current?.focus();
+    }
+  }, [isEditingHomepage]);
+
+  useEffect(() => {
+    if (!open || !isEditingHomepage || confirmDeleteOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (!busy) {
+          setIsEditingHomepage(false);
+          setHomepageDraft("");
+          setErrorMsg(null);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, { capture: true });
+    return () => window.removeEventListener("keydown", onKeyDown, { capture: true });
+  }, [open, isEditingHomepage, confirmDeleteOpen, busy]);
+
+  useEffect(() => {
+    if (!open || !displayRepo) {
+      lastInitializedRepoRef.current = null;
+      return;
+    }
+    if (lastInitializedRepoRef.current === displayRepo.id) return;
+    lastInitializedRepoRef.current = displayRepo.id;
     setGroupId(displayRepo.group);
     setPriority(displayRepo.priority);
     setTrackMode(displayRepo.track_mode);
     setIncludePre(displayRepo.include_prereleases);
     setBranchOverride(displayRepo.branch_override ?? "");
-    setHomepageOverride(displayRepo.homepage_override ?? "");
     setUpdateCmd(displayRepo.update_cmd ?? "");
     setNote(displayRepo.note ?? "");
     setNotificationsMuted(displayRepo.notifications_muted ?? false);
@@ -194,57 +263,130 @@ export function DetailDrawer({
   const safeRepoUrl = safeHttpsUrl(displayRepo.html_url);
   const effectiveHomepage = resolveEffectiveHomepage(displayRepo);
   const syncedHomepage = safeHttpUrl(displayRepo.homepage_url);
+  const safeOverride = safeHttpUrl(displayRepo.homepage_override);
+  const hasHomepageOverride = (displayRepo.homepage_override ?? "").trim() !== "";
   const historyUrl = buildGitHubHistoryUrl(displayRepo);
   const gist = isGist(displayRepo);
   const isOpenVisual = phase === "open";
   const isClosing = phase === "closing";
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const targetRepoId = displayRepo.id;
-    const normalizedHomepage = normalizeHomepageInput(homepageOverride);
-    if (normalizedHomepage.error) {
-      setErrorMsg(normalizedHomepage.error);
-      return;
-    }
+  const openHomepageEdit = () => {
+    clearCopiedHomepage();
+    setErrorMsg(null);
+    const initialDraft =
+      (safeOverride ? displayRepo.homepage_override?.trim() || "" : "") ||
+      (syncedHomepage ? displayRepo.homepage_url?.trim() || "" : "");
+    setHomepageDraft(initialDraft);
+    setIsEditingHomepage(true);
+  };
+
+  const cancelHomepageEdit = () => {
+    setIsEditingHomepage(false);
+    setHomepageDraft("");
+    setErrorMsg(null);
+  };
+
+  const withRepoMutation = async (targetRepoId: number, work: () => Promise<void>, fallbackError: string) => {
     setBusy(true);
     setErrorMsg(null);
-    clearSaved();
     try {
-      const updated = await adapter.patchRepo(targetRepoId, {
-        group: groupId,
-        priority,
-        track_mode: gist ? "commit" : trackMode,
-        include_prereleases: gist ? false : includePre,
-        branch_override: gist ? "" : branchOverride,
-        homepage_override: normalizedHomepage.value,
-        update_cmd: updateCmd,
-        note,
-        notifications_muted: notificationsMuted,
-        ...(notificationChannels.length > 0 ? { notification_channel_ids: pinnedChannelIds } : {}),
-      });
-      if (!isCurrentMounted(targetRepoId)) return;
-      pinsDirtyRef.current = false;
-      onRepoUpdated(updated);
-      if (notificationChannels.length > 0) {
-        void onChannelsChanged();
-      }
-      setSaved(true);
-      savedTimerRef.current = setTimeout(() => {
-        savedTimerRef.current = null;
-        if (isCurrentMounted(targetRepoId)) {
-          setSaved(false);
-        }
-      }, 1500);
+      await work();
     } catch (err) {
       if (isCurrentMounted(targetRepoId)) {
-        setErrorMsg(err instanceof Error ? err.message : "Save failed");
+        setErrorMsg(err instanceof Error ? err.message : fallbackError);
       }
     } finally {
       if (isCurrentMounted(targetRepoId)) {
         setBusy(false);
       }
     }
+  };
+
+  const handleCopyHomepage = async () => {
+    if (!effectiveHomepage) return;
+    const targetRepoId = displayRepo.id;
+    clearCopiedHomepage();
+    const ok = await copyTextToClipboard(effectiveHomepage);
+    if (!ok || !isCurrentMounted(targetRepoId)) return;
+    setCopiedHomepage(true);
+    copiedHomepageTimerRef.current = setTimeout(() => {
+      copiedHomepageTimerRef.current = null;
+      if (isCurrentMounted(targetRepoId)) {
+        setCopiedHomepage(false);
+      }
+    }, 1500);
+  };
+
+  const handleSaveHomepageInline = async (overrideDraft?: string) => {
+    if (busy) return;
+    const targetRepoId = displayRepo.id;
+    const resolvedHomepage = resolveHomepageOverrideToSave(overrideDraft ?? homepageDraft, syncedHomepage);
+    if (resolvedHomepage.error) {
+      setErrorMsg(resolvedHomepage.error);
+      return;
+    }
+    await withRepoMutation(
+      targetRepoId,
+      async () => {
+        const updated = await adapter.patchRepo(targetRepoId, {
+          homepage_override: resolvedHomepage.value,
+        });
+        if (!isCurrentMounted(targetRepoId)) return;
+        clearCopiedHomepage();
+        setIsEditingHomepage(false);
+        setHomepageDraft("");
+        onRepoUpdated(updated);
+      },
+      "Save failed"
+    );
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetRepoId = displayRepo.id;
+    const resolvedHomepage = resolveHomepageOverrideToSave(
+      isEditingHomepage ? homepageDraft : (displayRepo.homepage_override ?? ""),
+      syncedHomepage
+    );
+    if (resolvedHomepage.error) {
+      setErrorMsg(resolvedHomepage.error);
+      return;
+    }
+    clearSaved();
+    await withRepoMutation(
+      targetRepoId,
+      async () => {
+        const updated = await adapter.patchRepo(targetRepoId, {
+          group: groupId,
+          priority,
+          track_mode: gist ? "commit" : trackMode,
+          include_prereleases: gist ? false : includePre,
+          branch_override: gist ? "" : branchOverride,
+          homepage_override: resolvedHomepage.value,
+          update_cmd: updateCmd,
+          note,
+          notifications_muted: notificationsMuted,
+          ...(notificationChannels.length > 0 ? { notification_channel_ids: pinnedChannelIds } : {}),
+        });
+        if (!isCurrentMounted(targetRepoId)) return;
+        pinsDirtyRef.current = false;
+        clearCopiedHomepage();
+        setIsEditingHomepage(false);
+        setHomepageDraft("");
+        onRepoUpdated(updated);
+        if (notificationChannels.length > 0) {
+          void onChannelsChanged();
+        }
+        setSaved(true);
+        savedTimerRef.current = setTimeout(() => {
+          savedTimerRef.current = null;
+          if (isCurrentMounted(targetRepoId)) {
+            setSaved(false);
+          }
+        }, 1500);
+      },
+      "Save failed"
+    );
   };
 
   const handleSwitchToCommit = async () => {
@@ -257,6 +399,7 @@ export function DetailDrawer({
       if (!isCurrentMounted(targetRepoId)) return;
       const refreshed = await adapter.refreshRepo(targetRepoId);
       if (!isCurrentMounted(targetRepoId)) return;
+      setTrackMode(refreshed.track_mode);
       onRepoUpdated(refreshed);
     } catch (err) {
       if (isCurrentMounted(targetRepoId)) {
@@ -633,31 +776,121 @@ export function DetailDrawer({
 
             <div className="flex flex-col gap-1 text-[12px] text-ink-2">
               <div className="flex items-center justify-between gap-2">
-                <label htmlFor="drawer-website-url">Website URL</label>
-                {homepageOverride.trim() !== "" && syncedHomepage && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      clearSaved();
-                      setHomepageOverride("");
-                    }}
-                    className="text-[11px] font-medium text-accent hover:underline"
-                  >
-                    Reset to GitHub
-                  </button>
+                {isEditingHomepage ? (
+                  <label htmlFor="drawer-website-url">Website URL</label>
+                ) : (
+                  <span>Website URL</span>
+                )}
+                {isEditingHomepage ? (
+                  syncedHomepage && hasHomepageOverride && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleSaveHomepageInline("")}
+                      className="text-[11px] font-medium text-accent hover:underline disabled:opacity-50"
+                    >
+                      Reset to GitHub
+                    </button>
+                  )
+                ) : (
+                  effectiveHomepage && (
+                    <span
+                      data-testid="drawer-website-source"
+                      className="rounded border border-line bg-soft px-1.5 py-0.5 text-[10px] font-medium text-muted"
+                    >
+                      {hasHomepageOverride ? "Custom" : "GitHub"}
+                    </span>
+                  )
                 )}
               </div>
-              <input
-                id="drawer-website-url"
-                type="text"
-                value={homepageOverride}
-                onChange={(e) => {
-                  clearSaved();
-                  setHomepageOverride(e.target.value);
-                }}
-                placeholder={syncedHomepage ? `${syncedHomepage} (from GitHub)` : "https://example.com"}
-                className="h-8 rounded-lg border border-line bg-card px-2 text-[13px] text-ink"
-              />
+              {isEditingHomepage ? (
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <input
+                    ref={homepageInputRef}
+                    id="drawer-website-url"
+                    type="text"
+                    value={homepageDraft}
+                    onChange={(e) => {
+                      setErrorMsg(null);
+                      setHomepageDraft(e.target.value);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.nativeEvent.isComposing && !busy) {
+                        e.preventDefault();
+                        void handleSaveHomepageInline();
+                      }
+                    }}
+                    placeholder={syncedHomepage ? `${syncedHomepage} (from GitHub)` : "https://example.com"}
+                    className="h-8 min-w-0 flex-1 rounded-lg border border-line bg-card px-2 text-[13px] text-ink"
+                  />
+                  <button
+                    type="button"
+                    aria-label="Save website URL"
+                    title="Save website URL"
+                    disabled={busy}
+                    onClick={() => void handleSaveHomepageInline()}
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent text-on-accent transition-all duration-150 ease-out hover:opacity-90 active:scale-[0.95] disabled:opacity-50"
+                  >
+                    <Check size={14} strokeWidth={2} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Cancel editing website URL"
+                    title="Cancel"
+                    disabled={busy}
+                    onClick={cancelHomepageEdit}
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-page text-muted transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft hover:text-ink active:scale-[0.95] disabled:opacity-50"
+                  >
+                    <X size={14} strokeWidth={2} aria-hidden="true" />
+                  </button>
+                </div>
+              ) : (
+                <div
+                  data-testid="drawer-website-row"
+                  className="flex min-w-0 items-center gap-1.5 rounded-lg border border-line bg-card px-2.5 py-1.5"
+                >
+                  {effectiveHomepage ? (
+                    <>
+                      <a
+                        href={effectiveHomepage}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={effectiveHomepage}
+                        data-testid="drawer-website-link"
+                        className="inline-flex min-w-0 flex-1 items-center gap-1.5 text-[13px] text-accent hover:underline"
+                      >
+                        <Globe size={13} strokeWidth={1.5} aria-hidden="true" className="shrink-0 text-muted" />
+                        <span className="truncate">{formatHomepageDisplay(effectiveHomepage)}</span>
+                        <ExternalLink size={12} strokeWidth={1.5} aria-hidden="true" className="shrink-0 opacity-70" />
+                      </a>
+                      <button
+                        type="button"
+                        aria-label={copiedHomepage ? "Copied website URL" : "Copy website URL"}
+                        title={copiedHomepage ? "Copied" : `Copy URL: ${effectiveHomepage}`}
+                        onClick={() => void handleCopyHomepage()}
+                        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-line bg-page text-ink-2 transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft hover:text-ink active:scale-[0.95]"
+                      >
+                        {copiedHomepage ? (
+                          <Check size={13} strokeWidth={2} aria-hidden="true" className="text-up" />
+                        ) : (
+                          <Copy size={13} strokeWidth={1.5} aria-hidden="true" />
+                        )}
+                      </button>
+                    </>
+                  ) : (
+                    <span className="min-w-0 flex-1 truncate text-[13px] text-muted">No website URL</span>
+                  )}
+                  <button
+                    type="button"
+                    aria-label="Edit website URL"
+                    title="Edit website URL"
+                    onClick={openHomepageEdit}
+                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-line bg-page text-ink-2 transition-all duration-150 ease-out hover:border-line-strong hover:bg-soft hover:text-ink active:scale-[0.95]"
+                  >
+                    <Pencil size={13} strokeWidth={1.5} aria-hidden="true" />
+                  </button>
+                </div>
+              )}
             </div>
 
             <label className="flex flex-col gap-1 text-[12px] text-ink-2">
