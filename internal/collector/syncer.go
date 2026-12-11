@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"sync"
 	"time"
 
@@ -40,6 +41,24 @@ func NewSyncer(st *store.Store, client *Client) *Syncer {
 		now:     func() time.Time { return time.Now().UTC() },
 		resetCh: make(chan struct{}, 1),
 	}
+}
+
+// SetNow overrides the clock function used by Syncer (intended for deterministic tests).
+func (s *Syncer) SetNow(fn func() time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if fn == nil {
+		s.now = func() time.Time { return time.Now().UTC() }
+		return
+	}
+	s.now = fn
+}
+
+func (s *Syncer) currentNow() time.Time {
+	s.mu.Lock()
+	fn := s.now
+	s.mu.Unlock()
+	return fn()
 }
 
 // SetOnUpdates registers a callback invoked asynchronously after post-bootstrap Latest Updates change.
@@ -93,7 +112,7 @@ func (s *Syncer) StartScheduler(ctx context.Context) {
 			}
 			delay := interval
 			if lastRun, err := s.store.LatestSyncRun(); err == nil {
-				delay = nextScheduledDelay(s.now(), lastRun, interval)
+				delay = nextScheduledDelay(s.currentNow(), lastRun, interval)
 			}
 			if !s.canSync() && delay == 0 {
 				delay = interval
@@ -185,7 +204,7 @@ func (s *Syncer) TriggerSync(ctx context.Context, trigger string) (*domain.SyncR
 }
 
 func (s *Syncer) executeFullSync(ctx context.Context, trigger string) (*domain.SyncRun, error) {
-	started := s.now()
+	started := s.currentNow()
 	runID, err := s.store.StartSyncRun(trigger, started)
 	if err != nil {
 		return nil, err
@@ -193,7 +212,7 @@ func (s *Syncer) executeFullSync(ctx context.Context, trigger string) (*domain.S
 
 	settings, err := s.store.GetSettings()
 	if err != nil {
-		_ = s.store.FinishSyncRun(runID, "error", 0, 1, err.Error(), s.now())
+		_ = s.store.FinishSyncRun(runID, "error", 0, 1, err.Error(), s.currentNow())
 		return nil, err
 	}
 
@@ -209,14 +228,17 @@ func (s *Syncer) executeFullSync(ctx context.Context, trigger string) (*domain.S
 		}
 		if err != nil {
 			starsErr = fmt.Sprintf("stars sync failed: %v", err)
-		} else if err := s.store.ReconcileStarredRepos(starred, settings); err != nil {
-			starsErr = fmt.Sprintf("stars reconcile failed: %v", err)
+		} else {
+			retainMissing, skipInsert := s.probeMissingStarred(ctx, starred)
+			if err := s.store.ReconcileStarredRepos(starred, settings, retainMissing, skipInsert); err != nil {
+				starsErr = fmt.Sprintf("stars reconcile failed: %v", err)
+			}
 		}
 	}
 
 	repos, err := s.store.ListAllTrackedRepos()
 	if err != nil {
-		_ = s.store.FinishSyncRun(runID, "error", 0, 1, err.Error(), s.now())
+		_ = s.store.FinishSyncRun(runID, "error", 0, 1, err.Error(), s.currentNow())
 		return nil, err
 	}
 
@@ -246,13 +268,13 @@ func (s *Syncer) executeFullSync(ctx context.Context, trigger string) (*domain.S
 		repo := repoByID[res.Target.RepoID]
 		if res.Err != nil {
 			errCount++
-			_ = s.store.MarkRepoError(repo.ID, res.Err.Error(), s.now())
+			_ = s.store.MarkRepoError(repo.ID, ClassifyError(res.Err), res.Err.Error(), s.currentNow())
 			continue
 		}
-		isNew, err := s.persistFetchedRepo(repo, res.Repo, s.now())
+		isNew, err := s.persistFetchedRepo(repo, res.Repo, s.currentNow())
 		if err != nil {
 			errCount++
-			_ = s.store.MarkRepoError(repo.ID, fmt.Sprintf("save snapshot: %v", err), s.now())
+			_ = s.store.MarkRepoError(repo.ID, domain.ErrorKindFetchError, fmt.Sprintf("save snapshot: %v", err), s.currentNow())
 			continue
 		}
 		if isNew {
@@ -282,12 +304,77 @@ func (s *Syncer) executeFullSync(ctx context.Context, trigger string) (*domain.S
 		status = "partial_error"
 	}
 
-	finished := s.now()
+	finished := s.currentNow()
 	if err := s.store.FinishSyncRun(runID, status, checked, errCount, errMsg, finished); err != nil {
 		return nil, err
 	}
 	s.emitNewUpdates(newRepoIDs)
 	return s.store.LatestSyncRun()
+}
+
+func (s *Syncer) probeMissingStarred(ctx context.Context, starred []store.StarredRepoInput) (map[string]struct{}, map[string]struct{}) {
+	existing, err := s.store.ListAllTrackedRepos()
+	if err != nil || len(existing) == 0 {
+		return nil, nil
+	}
+	rawStarredSet := make(map[string]struct{}, len(starred))
+	for _, st := range starred {
+		key := strings.ToLower(strings.TrimSpace(st.FullName))
+		if key != "" {
+			rawStarredSet[key] = struct{}{}
+		}
+	}
+
+	var repoTargets []RepoTarget
+	var gistTargets []GistTarget
+	for _, r := range existing {
+		if r.Origin != domain.OriginStarred && r.Origin != domain.OriginCustomStarred {
+			continue
+		}
+		if r.Status == "error" && r.ErrorKind == domain.ErrorKindNotFound {
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(r.FullName))
+		if _, ok := rawStarredSet[key]; ok {
+			continue
+		}
+		if r.Kind == domain.ItemGist {
+			gistTargets = append(gistTargets, GistTarget{RepoID: r.ID, FullName: r.FullName})
+		} else {
+			repoTargets = append(repoTargets, RepoTarget{RepoID: r.ID, FullName: r.FullName})
+		}
+	}
+
+	if len(repoTargets) == 0 && len(gistTargets) == 0 {
+		return nil, nil
+	}
+
+	retain := make(map[string]struct{})
+	skipInsert := make(map[string]struct{})
+	for _, res := range s.client.ProbeRepoExistence(ctx, repoTargets) {
+		key := strings.ToLower(strings.TrimSpace(res.Target.FullName))
+		if res.NotFound || res.Err != nil || res.ViewerHasStarred {
+			retain[key] = struct{}{}
+			continue
+		}
+		if res.Exists && res.CanonicalName != "" {
+			canonKey := strings.ToLower(strings.TrimSpace(res.CanonicalName))
+			if _, ok := rawStarredSet[canonKey]; ok {
+				retain[key] = struct{}{}
+				skipInsert[canonKey] = struct{}{}
+			}
+		}
+	}
+	for _, res := range s.client.ProbeGistExistence(ctx, gistTargets) {
+		key := strings.ToLower(strings.TrimSpace(res.Target.FullName))
+		if res.Err != nil || res.Gist == nil {
+			retain[key] = struct{}{}
+		}
+	}
+	if len(retain) == 0 && len(skipInsert) == 0 {
+		return nil, nil
+	}
+	return retain, skipInsert
 }
 
 // RefreshRepo fetches and persists fresh metadata for a single Tracked Repo immediately.
@@ -313,12 +400,12 @@ func (s *Syncer) RefreshRepo(ctx context.Context, repoID int64) (domain.TrackedR
 	}
 	res := results[0]
 	if res.Err != nil {
-		_ = s.store.MarkRepoError(repo.ID, res.Err.Error(), s.now())
+		_ = s.store.MarkRepoError(repo.ID, ClassifyError(res.Err), res.Err.Error(), s.currentNow())
 		return s.store.GetTrackedRepo(repo.ID)
 	}
-	isNew, err := s.persistFetchedRepo(repo, res.Repo, s.now())
+	isNew, err := s.persistFetchedRepo(repo, res.Repo, s.currentNow())
 	if err != nil {
-		_ = s.store.MarkRepoError(repo.ID, err.Error(), s.now())
+		_ = s.store.MarkRepoError(repo.ID, domain.ErrorKindFetchError, err.Error(), s.currentNow())
 		return s.store.GetTrackedRepo(repo.ID)
 	}
 	if isNew {
@@ -427,14 +514,14 @@ func (s *Syncer) syncGists(ctx context.Context, gists []domain.TrackedRepo) (che
 			errCount++
 			// A rate-limited gist keeps its previous state and is retried on the next run.
 			if !errors.Is(res.Err, ErrRateLimited) {
-				_ = s.store.MarkRepoError(repo.ID, res.Err.Error(), s.now())
+				_ = s.store.MarkRepoError(repo.ID, ClassifyError(res.Err), res.Err.Error(), s.currentNow())
 			}
 			continue
 		}
-		isNew, err := s.persistFetchedGist(repo, res.Gist, s.now())
+		isNew, err := s.persistFetchedGist(repo, res.Gist, s.currentNow())
 		if err != nil {
 			errCount++
-			_ = s.store.MarkRepoError(repo.ID, fmt.Sprintf("save snapshot: %v", err), s.now())
+			_ = s.store.MarkRepoError(repo.ID, domain.ErrorKindFetchError, fmt.Sprintf("save snapshot: %v", err), s.currentNow())
 			continue
 		}
 		if isNew {

@@ -279,7 +279,7 @@ func (s *Store) queryRepos(whereAndOrder string, args ...any) ([]domain.TrackedR
 			r.latest_kind, r.latest_label, r.latest_title, r.latest_summary, r.latest_body,
 			r.latest_published_at, r.latest_url, r.latest_is_prerelease,
 			r.branch_sha, r.branch_message, r.branch_committed_at, r.branch_url,
-			r.stale_release, r.seen_label, r.bootstrapped, r.notifications_muted, r.status, r.error_message, r.last_fetched_at,
+			r.stale_release, r.seen_label, r.bootstrapped, r.notifications_muted, r.status, r.error_message, r.error_kind, r.error_since, r.last_ok_at, r.last_fetched_at,
 			r.kind, r.gist_pushed_at, r.gist_files
 		FROM tracked_repos r
 	` + whereAndOrder
@@ -297,7 +297,7 @@ func (s *Store) queryRepos(whereAndOrder string, args ...any) ([]domain.TrackedR
 		var topicsRaw, origin, mode string
 		var lKind, lLabel, lTitle, lSum, lBody, lPub, lURL string
 		var bSHA, bMsg, bComm, bURL string
-		var lastFetched, kind, gistFiles string
+		var errKind, errSince, lastOK, lastFetched, kind, gistFiles string
 
 		if err := rows.Scan(
 			&r.ID, &r.FullName, &r.Description, &r.HTMLURL, &r.Stars, &r.Language, &topicsRaw,
@@ -305,13 +305,14 @@ func (s *Store) queryRepos(whereAndOrder string, args ...any) ([]domain.TrackedR
 			&incPre, &r.BranchOverride, &r.UpdateCmd, &r.Note,
 			&lKind, &lLabel, &lTitle, &lSum, &lBody, &lPub, &lURL, &latestPre,
 			&bSHA, &bMsg, &bComm, &bURL,
-			&stale, &r.SeenLabel, &bootstrapped, &notificationsMuted, &r.Status, &r.Error, &lastFetched,
+			&stale, &r.SeenLabel, &bootstrapped, &notificationsMuted, &r.Status, &r.Error, &errKind, &errSince, &lastOK, &lastFetched,
 			&kind, &r.GistPushedAt, &gistFiles,
 		); err != nil {
 			return nil, err
 		}
 
 		r.Kind = domain.ItemKind(kind)
+		r.ErrorKind = domain.ErrorKind(errKind)
 		if gistFiles != "" {
 			if err := json.Unmarshal([]byte(gistFiles), &r.GistFiles); err != nil {
 				return nil, fmt.Errorf("decode gist_files for repo %d: %w", r.ID, err)
@@ -327,6 +328,14 @@ func (s *Store) queryRepos(whereAndOrder string, args ...any) ([]domain.TrackedR
 		r.StaleRelease = stale == 1
 		r.Bootstrapped = bootstrapped == 1
 		r.NotificationsMuted = notificationsMuted == 1
+		if errSince != "" {
+			t := parseTime(errSince)
+			r.ErrorSince = &t
+		}
+		if lastOK != "" {
+			t := parseTime(lastOK)
+			r.LastOKAt = &t
+		}
 		if lastFetched != "" {
 			t := parseTime(lastFetched)
 			r.LastFetchedAt = &t
@@ -468,6 +477,7 @@ func (s *Store) ApplyRepoSnapshot(up RepoSnapshotUpdate) (bool, error) {
 		gistFiles = string(raw)
 	}
 
+	fetchedStr := formatTime(up.FetchedAt)
 	_, err = tx.Exec(`
 		UPDATE tracked_repos SET
 			gist_pushed_at = ?, gist_files = ?,
@@ -477,13 +487,13 @@ func (s *Store) ApplyRepoSnapshot(up RepoSnapshotUpdate) (bool, error) {
 			latest_published_at = ?, latest_url = ?, latest_is_prerelease = ?,
 			branch_sha = ?, branch_message = ?, branch_committed_at = ?, branch_url = ?,
 			stale_release = ?, seen_label = ?, bootstrapped = ?,
-			status = 'ok', error_message = '', last_fetched_at = ?
+			status = 'ok', error_message = '', error_kind = '', error_since = '', last_ok_at = ?, last_fetched_at = ?
 		WHERE id = ?
 	`, up.GistPushedAt, gistFiles, targetName, up.Description, up.HTMLURL, up.Stars, up.Language, joinTopics(up.Topics),
 		boolToInt(up.Archived), boolToInt(up.IsPrivate),
 		lKind, lLabel, lTitle, lSum, lBody, lPub, lURL, lPre,
 		bSHA, bMsg, bComm, bURL,
-		boolToInt(up.StaleRelease), seenLabel, bootstrapped, formatTime(up.FetchedAt),
+		boolToInt(up.StaleRelease), seenLabel, bootstrapped, fetchedStr, fetchedStr,
 		up.RepoID)
 	if err != nil {
 		return false, err
@@ -528,13 +538,21 @@ func (s *Store) ApplyRepoSnapshot(up RepoSnapshotUpdate) (bool, error) {
 	return isNewUpdate, nil
 }
 
-// MarkRepoError records an isolated fetch error on a Tracked Repo without clearing its previous snapshot.
-func (s *Store) MarkRepoError(repoID int64, errMsg string, fetchedAt time.Time) error {
+// MarkRepoError records an isolated Sync Error on a Tracked Repo or Tracked Gist without clearing its snapshot or last_ok_at.
+func (s *Store) MarkRepoError(repoID int64, errKind domain.ErrorKind, errMsg string, fetchedAt time.Time) error {
+	if errKind == "" {
+		errKind = domain.ErrorKindFetchError
+	}
+	fetchedStr := formatTime(fetchedAt)
 	_, err := s.db.Exec(`
 		UPDATE tracked_repos
-		SET status = 'error', error_message = ?, last_fetched_at = ?
+		SET status = 'error',
+			error_message = ?,
+			error_kind = ?,
+			error_since = CASE WHEN status = 'error' AND error_since != '' THEN error_since ELSE ? END,
+			last_fetched_at = ?
 		WHERE id = ?
-	`, errMsg, formatTime(fetchedAt), repoID)
+	`, errMsg, string(errKind), fetchedStr, fetchedStr, repoID)
 	return err
 }
 

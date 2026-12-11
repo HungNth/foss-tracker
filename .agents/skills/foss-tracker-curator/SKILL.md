@@ -12,6 +12,7 @@ Use the `foss-tracker` MCP server (`/mcp`) instead of loading or editing large `
 - **Tracked Repo**: monitored repository (`origin`: `custom`, `starred`, or `custom+starred`) with `group`, `priority` (`1`=P1 High, `2`=P2 Medium, `3`=P3 Low), `track_mode` (`auto`, `release`, `tag`, `commit`), `topics` (read-only GitHub topics), `note`, and `update_cmd`.
 - **Group**: ordered workflow category (`list_groups`, `upsert_group`).
 - **Excluded Repo**: noisy starred repo muted from star synchronization without unstarring on GitHub.
+- **Sync Error**: fetch failure (`status: "error"`) classified via `error_kind` (`not_found` for upstream 404/deleted/private repos/gists, `fetch_error` for other failures), preserving `last_ok_at`, `error_since`, `last_fetched_at`, and cached `Update History`. Filter via `search_repos(status="error", error_kind="not_found")` and inspect full details with `get_repo`.
 
 ## Workflow A: Paginated Batch Star Curation
 

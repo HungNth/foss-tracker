@@ -25,6 +25,20 @@ const (
 	defaultRetryBaseDelay   = 500 * time.Millisecond
 )
 
+// ErrRepoNotFound marks a GitHub repository that no longer exists or is inaccessible (404 / NOT_FOUND).
+var ErrRepoNotFound = errors.New("repository not found")
+
+// ClassifyError maps a collector error to a canonical domain ErrorKind.
+func ClassifyError(err error) domain.ErrorKind {
+	if err == nil {
+		return domain.ErrorKindNone
+	}
+	if errors.Is(err, ErrRepoNotFound) || errors.Is(err, ErrGistNotFound) {
+		return domain.ErrorKindNotFound
+	}
+	return domain.InferErrorKind(err.Error())
+}
+
 // RepoTarget specifies a repository, optional branch override, and Track Mode hints to fetch.
 type RepoTarget struct {
 	RepoID             int64
@@ -80,8 +94,16 @@ type graphQLResponse struct {
 }
 
 type graphQLError struct {
+	Type    string `json:"type"`
 	Message string `json:"message"`
 	Path    []any  `json:"path"`
+}
+
+func isGraphQLNotFound(gerr graphQLError) bool {
+	if strings.EqualFold(strings.TrimSpace(gerr.Type), "NOT_FOUND") {
+		return true
+	}
+	return strings.Contains(strings.ToLower(gerr.Message), "could not resolve to a repository")
 }
 
 type gqlRepoNode struct {
@@ -417,26 +439,35 @@ func (c *Client) execPass2TagsBatch(ctx context.Context, batch []RepoTarget) ([]
 	return out, nil
 }
 
-func populateBatchResults(aliasToIdx map[string]int, out []RepoFetchResult, resp *graphQLResponse) {
-	aliasErrs := make(map[int]string)
-	for _, gerr := range resp.Errors {
+func indexGraphQLAliasErrors(aliasToIdx map[string]int, errs []graphQLError) map[int]graphQLError {
+	aliasErrs := make(map[int]graphQLError)
+	for _, gerr := range errs {
 		if len(gerr.Path) > 0 {
 			if alias, ok := gerr.Path[0].(string); ok {
 				if idx, found := aliasToIdx[alias]; found {
-					aliasErrs[idx] = gerr.Message
+					aliasErrs[idx] = gerr
 				}
 			}
 		}
 	}
+	return aliasErrs
+}
+
+func populateBatchResults(aliasToIdx map[string]int, out []RepoFetchResult, resp *graphQLResponse) {
+	aliasErrs := indexGraphQLAliasErrors(aliasToIdx, resp.Errors)
 
 	for alias, idx := range aliasToIdx {
-		if msg, hasErr := aliasErrs[idx]; hasErr {
-			out[idx].Err = fmt.Errorf("%s", msg)
+		if gerr, hasErr := aliasErrs[idx]; hasErr {
+			if isGraphQLNotFound(gerr) {
+				out[idx].Err = fmt.Errorf("%w: %s", ErrRepoNotFound, gerr.Message)
+			} else {
+				out[idx].Err = fmt.Errorf("%s", gerr.Message)
+			}
 			continue
 		}
 		raw, ok := resp.Data[alias]
 		if !ok || string(bytes.TrimSpace(raw)) == "null" {
-			out[idx].Err = fmt.Errorf("repository not found")
+			out[idx].Err = ErrRepoNotFound
 			continue
 		}
 		var node gqlRepoNode
@@ -446,6 +477,98 @@ func populateBatchResults(aliasToIdx map[string]int, out []RepoFetchResult, resp
 		}
 		out[idx].Repo = convertRepoNode(node)
 	}
+}
+
+// RepoProbeResult reports whether a Tracked Repo missing from GitHub Stars still exists on GitHub.
+type RepoProbeResult struct {
+	Target           RepoTarget
+	Exists           bool
+	NotFound         bool
+	CanonicalName    string
+	ViewerHasStarred bool
+	Err              error
+}
+
+// ProbeRepoExistence checks whether repositories exist on GitHub without fetching releases or commits.
+func (c *Client) ProbeRepoExistence(ctx context.Context, targets []RepoTarget) []RepoProbeResult {
+	if len(targets) == 0 {
+		return nil
+	}
+	results := make([]RepoProbeResult, 0, len(targets))
+	bs := c.batchSize
+	if bs <= 0 {
+		bs = DefaultBatchSize
+	}
+	for i := 0; i < len(targets); i += bs {
+		end := min(i+bs, len(targets))
+		results = append(results, c.probeRepoBatch(ctx, targets[i:end])...)
+	}
+	return results
+}
+
+func (c *Client) probeRepoBatch(ctx context.Context, batch []RepoTarget) []RepoProbeResult {
+	out := make([]RepoProbeResult, len(batch))
+	var qb strings.Builder
+	qb.WriteString("query BatchReposProbe {")
+	aliasToIdx := make(map[string]int, len(batch))
+	for i, t := range batch {
+		out[i] = RepoProbeResult{Target: t}
+		owner, name, ok := strings.Cut(t.FullName, "/")
+		if !ok {
+			out[i].Err = fmt.Errorf("invalid repo name %q", t.FullName)
+			continue
+		}
+		alias := fmt.Sprintf("r%d", i)
+		aliasToIdx[alias] = i
+		fmt.Fprintf(&qb, `
+			%s: repository(owner: %q, name: %q) {
+				nameWithOwner
+				viewerHasStarred
+			}
+		`, alias, owner, name)
+	}
+	qb.WriteString("\n}")
+	if len(aliasToIdx) == 0 {
+		return out
+	}
+
+	resp, err := c.doGraphQLWithRetry(ctx, qb.String(), nil)
+	if err != nil {
+		for _, idx := range aliasToIdx {
+			out[idx].Err = err
+		}
+		return out
+	}
+
+	aliasErrs := indexGraphQLAliasErrors(aliasToIdx, resp.Errors)
+
+	for alias, idx := range aliasToIdx {
+		if gerr, hasErr := aliasErrs[idx]; hasErr {
+			if isGraphQLNotFound(gerr) {
+				out[idx].NotFound = true
+			} else {
+				out[idx].Err = fmt.Errorf("%s", gerr.Message)
+			}
+			continue
+		}
+		raw, ok := resp.Data[alias]
+		if !ok || string(bytes.TrimSpace(raw)) == "null" {
+			out[idx].NotFound = true
+			continue
+		}
+		var node struct {
+			NameWithOwner    string `json:"nameWithOwner"`
+			ViewerHasStarred bool   `json:"viewerHasStarred"`
+		}
+		if err := json.Unmarshal(raw, &node); err != nil {
+			out[idx].Err = fmt.Errorf("decode probe node: %w", err)
+			continue
+		}
+		out[idx].Exists = true
+		out[idx].CanonicalName = node.NameWithOwner
+		out[idx].ViewerHasStarred = node.ViewerHasStarred
+	}
+	return out
 }
 
 func normalizeBranchRef(branch string) string {

@@ -204,8 +204,10 @@ func (s *Store) RemoveExcludedRepo(fullName string) error {
 	return nil
 }
 
-// ReconcileStarredRepos merges fetched GitHub Stars with existing Tracked Repos and Excluded Repos.
-func (s *Store) ReconcileStarredRepos(starred []StarredRepoInput, settings domain.Settings) error {
+// ReconcileStarredRepos merges fetched GitHub Stars with existing Tracked Repos and Excluded Repos,
+// retaining missing Tracked Repos and Tracked Gists listed in retainMissing or already marked as not_found Sync Errors,
+// and skipping redundant inserts for canonical rename targets listed in skipInsert.
+func (s *Store) ReconcileStarredRepos(starred []StarredRepoInput, settings domain.Settings, retainMissing, skipInsert map[string]struct{}) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -246,18 +248,20 @@ func (s *Store) ReconcileStarredRepos(starred []StarredRepoInput, settings domai
 	}
 
 	type existingRow struct {
-		id       int64
-		fullName string
-		origin   string
+		id        int64
+		fullName  string
+		origin    string
+		status    string
+		errorKind string
 	}
 	existing := make(map[string]existingRow)
-	rows, err := tx.Query(`SELECT id, full_name, origin FROM tracked_repos`)
+	rows, err := tx.Query(`SELECT id, full_name, origin, status, error_kind FROM tracked_repos`)
 	if err != nil {
 		return err
 	}
 	for rows.Next() {
 		var r existingRow
-		if err := rows.Scan(&r.id, &r.fullName, &r.origin); err != nil {
+		if err := rows.Scan(&r.id, &r.fullName, &r.origin, &r.status, &r.errorKind); err != nil {
 			_ = rows.Close()
 			return err
 		}
@@ -287,6 +291,9 @@ func (s *Store) ReconcileStarredRepos(starred []StarredRepoInput, settings domai
 			}
 			continue
 		}
+		if _, skip := skipInsert[key]; skip {
+			continue
+		}
 		kind, htmlURL, trackMode := domain.ItemRepo, "https://github.com/"+st.FullName, domain.TrackAuto
 		if st.Kind == domain.ItemGist {
 			kind, htmlURL, trackMode = domain.ItemGist, domain.GistHTMLURL(st.FullName), domain.TrackCommit
@@ -302,6 +309,12 @@ func (s *Store) ReconcileStarredRepos(starred []StarredRepoInput, settings domai
 
 	for key, row := range existing {
 		if _, stillStarred := starredSet[key]; stillStarred {
+			continue
+		}
+		if row.status == "error" && domain.ErrorKind(row.errorKind) == domain.ErrorKindNotFound {
+			continue
+		}
+		if _, keep := retainMissing[key]; keep {
 			continue
 		}
 		switch domain.RepoOrigin(row.origin) {

@@ -72,6 +72,10 @@ _Avoid_: New (as a domain state), dirty, pending
 A scheduled or manually triggered pass that reconciles GitHub Stars and fetches fresh repository metadata and Updates from GitHub.
 _Avoid_: Crawl, scrape, poll, build
 
+**Sync Error**:
+A fetch failure recorded on a Tracked Repo or Tracked Gist during a Sync Run—classified as `not_found` when GitHub reports the upstream repository or gist was deleted or made inaccessible (404), preserving its stored metadata and Update History alongside its last accessible and first-detected failure timestamps.
+_Avoid_: Broken repo, dead link, fetch crash
+
 **App Release**:
 A published `v*` release or Git tag of FOSS Tracker itself (`HungNth/foss-tracker`), compared against the running server's embedded build version to notify the user when an upgrade is available.
 _Avoid_: Update, repo update, version alert
