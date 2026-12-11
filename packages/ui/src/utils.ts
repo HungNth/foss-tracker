@@ -122,16 +122,87 @@ export function formatSyncErrorTooltip(
   return parts.join(" · ");
 }
 
-export function safeHttpsUrl(raw: string | undefined): string | null {
+function safeUrlByProtocols(raw: string | undefined, protocols: readonly string[]): string | null {
   if (!raw) return null;
   try {
     const parsed = new URL(raw);
-    if (parsed.protocol === "https:") {
+    if (protocols.includes(parsed.protocol)) {
       return parsed.toString();
     }
     return null;
   } catch {
     return null;
+  }
+}
+
+export function safeHttpsUrl(raw: string | undefined): string | null {
+  return safeUrlByProtocols(raw, ["https:"]);
+}
+
+export function safeHttpUrl(raw: string | undefined): string | null {
+  return safeUrlByProtocols(raw, ["https:", "http:"]);
+}
+
+export function resolveEffectiveHomepage(
+  repo: Pick<TrackedRepo, "homepage_url" | "homepage_override">
+): string | null {
+  const candidate = repo.homepage_override?.trim() || repo.homepage_url?.trim();
+  return safeHttpUrl(candidate);
+}
+
+export function formatHomepageDisplay(raw: string): string {
+  return raw.replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+}
+
+function isValidHomepageHost(host: string): boolean {
+  if (!host || host.startsWith(".") || host.endsWith(".") || host.includes("..")) {
+    return false;
+  }
+  return host.toLowerCase() === "localhost" || host.includes(".");
+}
+
+export function normalizeHomepageInput(raw: string): { value: string; error?: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { value: "" };
+  if (/\s/.test(trimmed)) {
+    return { value: trimmed, error: "Website URL must not contain whitespace" };
+  }
+  const lower = trimmed.toLowerCase();
+  let candidate = trimmed;
+  if (!lower.startsWith("https://") && !lower.startsWith("http://")) {
+    const slashIdx = lower.search(/[/?#]/);
+    const beforeSlash = slashIdx === -1 ? lower : lower.slice(0, slashIdx);
+    const colonIdx = lower.indexOf(":");
+    const firstSlash = lower.indexOf("/");
+    const dotIdx = lower.indexOf(".");
+    const schemePrefix = colonIdx === -1 ? "" : lower.slice(0, colonIdx);
+    if (
+      colonIdx !== -1 &&
+      (firstSlash === -1 || colonIdx < firstSlash) &&
+      (dotIdx === -1 || colonIdx < dotIdx) &&
+      schemePrefix !== "localhost"
+    ) {
+      return { value: trimmed, error: "Website URL must use http:// or https://" };
+    }
+    if (!beforeSlash.includes(".") && beforeSlash !== "localhost" && !beforeSlash.startsWith("localhost:")) {
+      return { value: trimmed, error: "Invalid Website URL" };
+    }
+    candidate = `https://${trimmed}`;
+  }
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return { value: trimmed, error: "Website URL must use http:// or https://" };
+    }
+    if (parsed.username || parsed.password) {
+      return { value: trimmed, error: "Invalid Website URL" };
+    }
+    if (!isValidHomepageHost(parsed.hostname)) {
+      return { value: trimmed, error: "Invalid Website URL" };
+    }
+    return { value: parsed.toString() };
+  } catch {
+    return { value: trimmed, error: "Invalid Website URL" };
   }
 }
 

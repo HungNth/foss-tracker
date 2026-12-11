@@ -110,6 +110,7 @@ type gqlRepoNode struct {
 	NameWithOwner   string `json:"nameWithOwner"`
 	Description     string `json:"description"`
 	URL             string `json:"url"`
+	HomepageURL     string `json:"homepageUrl"`
 	StargazerCount  int    `json:"stargazerCount"`
 	IsArchived      bool   `json:"isArchived"`
 	IsPrivate       bool   `json:"isPrivate"`
@@ -360,6 +361,7 @@ func (c *Client) execPass1Batch(ctx context.Context, batch []RepoTarget) ([]Repo
 				nameWithOwner
 				description
 				url
+				homepageUrl
 				stargazerCount
 				isArchived
 				isPrivate
@@ -579,10 +581,12 @@ func normalizeBranchRef(branch string) string {
 }
 
 func convertRepoNode(node gqlRepoNode) *domain.FetchedRepo {
+	homepageURL, _ := domain.NormalizeHomepageURL(node.HomepageURL)
 	fr := &domain.FetchedRepo{
 		FullName:    node.NameWithOwner,
 		Description: node.Description,
 		HTMLURL:     node.URL,
+		HomepageURL: homepageURL,
 		Stars:       node.StargazerCount,
 		Archived:    node.IsArchived,
 		IsPrivate:   node.IsPrivate,

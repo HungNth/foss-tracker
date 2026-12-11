@@ -64,6 +64,8 @@ export interface TrackedRepo {
   full_name: string;
   description?: string;
   html_url: string;
+  homepage_url?: string;
+  homepage_override?: string;
   stars: number;
   language?: string;
   topics?: string[];
@@ -311,6 +313,7 @@ export interface PatchRepoInput {
   track_mode?: TrackMode;
   include_prereleases?: boolean;
   branch_override?: string;
+  homepage_override?: string;
   update_cmd?: string;
   note?: string;
   notifications_muted?: boolean;

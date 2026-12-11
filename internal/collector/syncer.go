@@ -483,6 +483,7 @@ func (s *Syncer) persistFetchedRepo(repo domain.TrackedRepo, fetched *domain.Fet
 		CanonicalName: fetched.FullName,
 		Description:   fetched.Description,
 		HTMLURL:       fetched.HTMLURL,
+		HomepageURL:   fetched.HomepageURL,
 		Stars:         fetched.Stars,
 		Language:      fetched.Language,
 		Topics:        fetched.Topics,

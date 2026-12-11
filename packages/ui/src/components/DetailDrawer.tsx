@@ -1,17 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, Ban, Bell, BellOff, Check, ChevronDown, Clock, ExternalLink, FileCode2, RefreshCw, Trash2, X } from "lucide-react";
+import { AlertTriangle, Ban, Bell, BellOff, Check, ChevronDown, Clock, ExternalLink, FileCode2, Globe, RefreshCw, Trash2, X } from "lucide-react";
 import { renderSafeMarkdown } from "../markdown";
 import type { Group, NotificationChannel, Priority, RuntimeAdapter, TrackMode, TrackedRepo, Update } from "../types";
 import {
   channelRuleMatchesRepo,
   formatExactStars,
+  formatHomepageDisplay,
   formatLocalDateTime,
   formatRelativeTime,
   formatStarsTooltip,
   formatSyncErrorTooltip,
   isGist,
   isNotFoundError,
+  normalizeHomepageInput,
   repoDisplayName,
+  resolveEffectiveHomepage,
+  safeHttpUrl,
   safeHttpsUrl,
 } from "../utils";
 import { ConfirmDeleteRepoModal } from "./ConfirmDeleteRepoModal";
@@ -87,6 +91,7 @@ export function DetailDrawer({
   const [trackMode, setTrackMode] = useState<TrackMode>(displayRepo?.track_mode ?? "auto");
   const [includePre, setIncludePre] = useState(displayRepo?.include_prereleases ?? false);
   const [branchOverride, setBranchOverride] = useState(displayRepo?.branch_override ?? "");
+  const [homepageOverride, setHomepageOverride] = useState(displayRepo?.homepage_override ?? "");
   const [updateCmd, setUpdateCmd] = useState(displayRepo?.update_cmd ?? "");
   const [note, setNote] = useState(displayRepo?.note ?? "");
   const [notificationsMuted, setNotificationsMuted] = useState(displayRepo?.notifications_muted ?? false);
@@ -145,6 +150,7 @@ export function DetailDrawer({
     setTrackMode(displayRepo.track_mode);
     setIncludePre(displayRepo.include_prereleases);
     setBranchOverride(displayRepo.branch_override ?? "");
+    setHomepageOverride(displayRepo.homepage_override ?? "");
     setUpdateCmd(displayRepo.update_cmd ?? "");
     setNote(displayRepo.note ?? "");
     setNotificationsMuted(displayRepo.notifications_muted ?? false);
@@ -186,6 +192,8 @@ export function DetailDrawer({
   }
 
   const safeRepoUrl = safeHttpsUrl(displayRepo.html_url);
+  const effectiveHomepage = resolveEffectiveHomepage(displayRepo);
+  const syncedHomepage = safeHttpUrl(displayRepo.homepage_url);
   const historyUrl = buildGitHubHistoryUrl(displayRepo);
   const gist = isGist(displayRepo);
   const isOpenVisual = phase === "open";
@@ -194,6 +202,11 @@ export function DetailDrawer({
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     const targetRepoId = displayRepo.id;
+    const normalizedHomepage = normalizeHomepageInput(homepageOverride);
+    if (normalizedHomepage.error) {
+      setErrorMsg(normalizedHomepage.error);
+      return;
+    }
     setBusy(true);
     setErrorMsg(null);
     clearSaved();
@@ -204,6 +217,7 @@ export function DetailDrawer({
         track_mode: gist ? "commit" : trackMode,
         include_prereleases: gist ? false : includePre,
         branch_override: gist ? "" : branchOverride,
+        homepage_override: normalizedHomepage.value,
         update_cmd: updateCmd,
         note,
         notifications_muted: notificationsMuted,
@@ -391,6 +405,19 @@ export function DetailDrawer({
                 </span>
               )}
               {displayRepo.language && <span>{displayRepo.language}</span>}
+              {effectiveHomepage && (
+                <a
+                  href={effectiveHomepage}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={effectiveHomepage}
+                  data-testid="drawer-repo-homepage"
+                  className="inline-flex max-w-[220px] items-center gap-1 truncate rounded border border-line bg-soft px-1.5 py-0.5 text-[11px] text-ink-2 transition-colors hover:border-line-strong hover:text-accent"
+                >
+                  <Globe size={11} strokeWidth={1.5} aria-hidden="true" className="shrink-0" />
+                  <span className="truncate">{formatHomepageDisplay(effectiveHomepage)}</span>
+                </a>
+              )}
               {displayRepo.status === "error" && (
                 <span
                   title={formatSyncErrorTooltip(displayRepo)}
@@ -603,6 +630,35 @@ export function DetailDrawer({
               <span>Include pre-releases</span>
             </label>
             )}
+
+            <div className="flex flex-col gap-1 text-[12px] text-ink-2">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="drawer-website-url">Website URL</label>
+                {homepageOverride.trim() !== "" && syncedHomepage && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearSaved();
+                      setHomepageOverride("");
+                    }}
+                    className="text-[11px] font-medium text-accent hover:underline"
+                  >
+                    Reset to GitHub
+                  </button>
+                )}
+              </div>
+              <input
+                id="drawer-website-url"
+                type="text"
+                value={homepageOverride}
+                onChange={(e) => {
+                  clearSaved();
+                  setHomepageOverride(e.target.value);
+                }}
+                placeholder={syncedHomepage ? `${syncedHomepage} (from GitHub)` : "https://example.com"}
+                className="h-8 rounded-lg border border-line bg-card px-2 text-[13px] text-ink"
+              />
+            </div>
 
             <label className="flex flex-col gap-1 text-[12px] text-ink-2">
               <span>Update command</span>

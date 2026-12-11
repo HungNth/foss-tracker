@@ -21,6 +21,7 @@ type RepoPatchInput struct {
 	TrackMode              *domain.TrackMode `json:"track_mode"`
 	IncludePrereleases     *bool             `json:"include_prereleases"`
 	BranchOverride         *string           `json:"branch_override"`
+	HomepageOverride       *string           `json:"homepage_override"`
 	UpdateCmd              *string           `json:"update_cmd"`
 	Note                   *string           `json:"note"`
 	NotificationsMuted     *bool             `json:"notifications_muted"`
@@ -31,7 +32,7 @@ type RepoPatchInput struct {
 func (p RepoPatchInput) HasConfigFields() bool {
 	return p.GroupID != nil || p.Priority != nil || p.TrackMode != nil ||
 		p.IncludePrereleases != nil || p.BranchOverride != nil ||
-		p.UpdateCmd != nil || p.Note != nil
+		p.HomepageOverride != nil || p.UpdateCmd != nil || p.Note != nil
 }
 
 // CreateGroup creates a new Group; returns ErrConflict if ID already exists.
@@ -208,6 +209,13 @@ func (s *Store) PatchRepo(id int64, patch RepoPatchInput) (domain.TrackedRepo, e
 	if patch.BranchOverride != nil {
 		cur.BranchOverride = strings.TrimSpace(*patch.BranchOverride)
 	}
+	if patch.HomepageOverride != nil {
+		normalized, err := domain.NormalizeHomepageURL(*patch.HomepageOverride)
+		if err != nil {
+			return domain.TrackedRepo{}, fmt.Errorf("%w: %v", ErrConflict, err)
+		}
+		cur.HomepageOverride = normalized
+	}
 	if patch.UpdateCmd != nil {
 		cur.UpdateCmd = strings.TrimSpace(*patch.UpdateCmd)
 	}
@@ -226,10 +234,10 @@ func (s *Store) PatchRepo(id int64, patch RepoPatchInput) (domain.TrackedRepo, e
 	if _, err := tx.Exec(`
 		UPDATE tracked_repos
 		SET group_id = ?, priority = ?, origin = ?, track_mode = ?,
-			include_prereleases = ?, branch_override = ?, update_cmd = ?, note = ?, notifications_muted = ?
+			include_prereleases = ?, branch_override = ?, homepage_override = ?, update_cmd = ?, note = ?, notifications_muted = ?
 		WHERE id = ?
 	`, cur.GroupID, int(cur.Priority), string(newOrigin), string(cur.TrackMode),
-		boolToInt(cur.IncludePrereleases), cur.BranchOverride, cur.UpdateCmd, cur.Note,
+		boolToInt(cur.IncludePrereleases), cur.BranchOverride, cur.HomepageOverride, cur.UpdateCmd, cur.Note,
 		boolToInt(cur.NotificationsMuted), id); err != nil {
 		return domain.TrackedRepo{}, err
 	}
@@ -354,6 +362,11 @@ func validateAndNormalizeConfigYAML(cfg *domain.ConfigYAML) error {
 			return fmt.Errorf("%w: repo %q has invalid track_mode %q", ErrConflict, r.Repo, r.TrackMode)
 		}
 		r.Branch = strings.TrimSpace(r.Branch)
+		homepage, err := domain.NormalizeHomepageURL(r.Homepage)
+		if err != nil {
+			return fmt.Errorf("%w: repo %q %v", ErrConflict, r.Repo, err)
+		}
+		r.Homepage = homepage
 		r.UpdateCmd = strings.TrimSpace(r.UpdateCmd)
 		r.Note = strings.TrimSpace(r.Note)
 	}
@@ -378,6 +391,11 @@ func validateAndNormalizeConfigYAML(cfg *domain.ConfigYAML) error {
 		if g.Priority < domain.PriorityHigh || g.Priority > domain.PriorityLow {
 			return fmt.Errorf("%w: gist %q priority must be 1, 2, or 3", ErrConflict, g.Gist)
 		}
+		homepage, err := domain.NormalizeHomepageURL(g.Homepage)
+		if err != nil {
+			return fmt.Errorf("%w: gist %q %v", ErrConflict, g.Gist, err)
+		}
+		g.Homepage = homepage
 		g.Note = strings.TrimSpace(g.Note)
 	}
 	return nil
@@ -480,7 +498,7 @@ func (s *Store) ImportConfigYAML(raw []byte, now time.Time) error {
 	}
 	for _, g := range cfg.Gists {
 		items = append(items, configItem{
-			ConfigRepoYAML: domain.ConfigRepoYAML{Repo: g.Gist, Group: g.Group, Priority: g.Priority, TrackMode: domain.TrackCommit, Note: g.Note},
+			ConfigRepoYAML: domain.ConfigRepoYAML{Repo: g.Gist, Group: g.Group, Priority: g.Priority, TrackMode: domain.TrackCommit, Homepage: g.Homepage, Note: g.Note},
 			Kind:           domain.ItemGist,
 		})
 	}
@@ -562,10 +580,10 @@ func (s *Store) ImportConfigYAML(raw []byte, now time.Time) error {
 			if _, err := tx.Exec(`
 				INSERT INTO tracked_repos (
 					full_name, html_url, group_id, priority, origin, track_mode,
-					include_prereleases, branch_override, update_cmd, note, status, kind
-				) VALUES (?, ?, ?, ?, 'custom', ?, ?, ?, ?, ?, 'pending', ?)
+					include_prereleases, branch_override, homepage_override, update_cmd, note, status, kind
+				) VALUES (?, ?, ?, ?, 'custom', ?, ?, ?, ?, ?, ?, 'pending', ?)
 			`, r.Repo, htmlURL, r.Group, int(r.Priority), string(r.TrackMode),
-				boolToInt(r.IncludePrereleases), r.Branch, r.UpdateCmd, r.Note, string(r.Kind)); err != nil {
+				boolToInt(r.IncludePrereleases), r.Branch, r.Homepage, r.UpdateCmd, r.Note, string(r.Kind)); err != nil {
 				return err
 			}
 		} else if err != nil {
@@ -578,10 +596,10 @@ func (s *Store) ImportConfigYAML(raw []byte, now time.Time) error {
 			if _, err := tx.Exec(`
 				UPDATE tracked_repos
 				SET group_id = ?, priority = ?, origin = ?, track_mode = ?,
-					include_prereleases = ?, branch_override = ?, update_cmd = ?, note = ?
+					include_prereleases = ?, branch_override = ?, homepage_override = ?, update_cmd = ?, note = ?
 				WHERE id = ?
 			`, r.Group, int(r.Priority), newOrigin, string(r.TrackMode),
-				boolToInt(r.IncludePrereleases), r.Branch, r.UpdateCmd, r.Note, tid); err != nil {
+				boolToInt(r.IncludePrereleases), r.Branch, r.Homepage, r.UpdateCmd, r.Note, tid); err != nil {
 				return err
 			}
 		}
@@ -622,7 +640,7 @@ func (s *Store) ImportConfigYAML(raw []byte, now time.Time) error {
 				UPDATE tracked_repos
 				SET origin = 'starred', group_id = ?, priority = ?,
 					track_mode = CASE WHEN kind = 'gist' THEN 'commit' ELSE 'auto' END,
-					include_prereleases = 0, branch_override = '', update_cmd = '', note = ''
+					include_prereleases = 0, branch_override = '', homepage_override = '', update_cmd = '', note = ''
 				WHERE id = ?
 			`, cfg.Stars.DefaultGroup, int(cfg.Stars.DefaultPriority), cr.id); err != nil {
 				return err
@@ -677,6 +695,7 @@ func (s *Store) ExportConfigYAML() ([]byte, error) {
 				Gist:     r.FullName,
 				Group:    r.GroupID,
 				Priority: r.Priority,
+				Homepage: r.HomepageOverride,
 				Note:     r.Note,
 			})
 			continue
@@ -688,6 +707,7 @@ func (s *Store) ExportConfigYAML() ([]byte, error) {
 			TrackMode:          r.TrackMode,
 			IncludePrereleases: r.IncludePrereleases,
 			Branch:             r.BranchOverride,
+			Homepage:           r.HomepageOverride,
 			UpdateCmd:          r.UpdateCmd,
 			Note:               r.Note,
 		})
