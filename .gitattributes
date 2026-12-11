@@ -1,0 +1,5 @@
+# Exclude AI agent skills and vendored examples from GitHub Linguist language stats
+.agents/** linguist-vendored
+
+# Exclude GitHub Pages documentation site from GitHub Linguist language stats
+apps/site/** linguist-documentation
