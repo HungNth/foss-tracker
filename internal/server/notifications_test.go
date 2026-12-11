@@ -772,7 +772,7 @@ func TestNotificationsTicket02_SyncRoutingAsyncDigestAndRetries(t *testing.T) {
 		StarsEnabled:      true,
 		StarsDefaultGroup: "stars",
 		StarsDefaultPrio:  domain.PriorityLow,
-	}); err != nil {
+	}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	starredPinned, err := st.GetTrackedRepoByRef("org/starred-pinned")

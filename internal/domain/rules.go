@@ -290,3 +290,17 @@ func FirstLine(msg string) string {
 	}
 	return ""
 }
+
+// InferErrorKind classifies a raw Sync Error message into a canonical ErrorKind.
+func InferErrorKind(errMsg string) ErrorKind {
+	lower := strings.ToLower(strings.TrimSpace(errMsg))
+	if lower == "" {
+		return ErrorKindNone
+	}
+	if strings.Contains(lower, "404") ||
+		strings.Contains(lower, "not found") ||
+		strings.Contains(lower, "could not resolve to a repository") {
+		return ErrorKindNotFound
+	}
+	return ErrorKindFetchError
+}

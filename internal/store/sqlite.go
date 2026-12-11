@@ -94,6 +94,9 @@ func (s *Store) migrate() error {
 			notifications_muted INTEGER NOT NULL DEFAULT 0,
 			status TEXT NOT NULL DEFAULT 'pending',
 			error_message TEXT NOT NULL DEFAULT '',
+			error_kind TEXT NOT NULL DEFAULT '',
+			error_since TEXT NOT NULL DEFAULT '',
+			last_ok_at TEXT NOT NULL DEFAULT '',
 			last_fetched_at TEXT NOT NULL DEFAULT ''
 		);`,
 		`CREATE INDEX IF NOT EXISTS idx_tracked_repos_group_prio ON tracked_repos(group_id, priority, latest_published_at DESC);`,
@@ -190,7 +193,53 @@ func (s *Store) migrate() error {
 	if err := s.ensureGistSchema(); err != nil {
 		return err
 	}
+	if err := s.ensureSyncErrorSchema(); err != nil {
+		return err
+	}
 	return s.pruneAllRepoUpdates()
+}
+
+func (s *Store) ensureSyncErrorSchema() error {
+	columns := []struct{ table, name, ddl string }{
+		{"tracked_repos", "error_kind", `ALTER TABLE tracked_repos ADD COLUMN error_kind TEXT NOT NULL DEFAULT '';`},
+		{"tracked_repos", "error_since", `ALTER TABLE tracked_repos ADD COLUMN error_since TEXT NOT NULL DEFAULT '';`},
+		{"tracked_repos", "last_ok_at", `ALTER TABLE tracked_repos ADD COLUMN last_ok_at TEXT NOT NULL DEFAULT '';`},
+	}
+	for _, c := range columns {
+		ok, err := s.columnExists(c.table, c.name)
+		if err != nil {
+			return err
+		}
+		if ok {
+			continue
+		}
+		if _, err := s.db.Exec(c.ddl); err != nil {
+			return fmt.Errorf("add %s.%s: %w", c.table, c.name, err)
+		}
+	}
+	backfills := []string{
+		`UPDATE tracked_repos
+		 SET last_ok_at = last_fetched_at
+		 WHERE status = 'ok' AND last_ok_at = '' AND last_fetched_at != '';`,
+		`UPDATE tracked_repos
+		 SET error_since = last_fetched_at
+		 WHERE status = 'error' AND error_since = '' AND last_fetched_at != '';`,
+		`UPDATE tracked_repos
+		 SET error_kind = CASE
+			WHEN lower(error_message) LIKE '%404%'
+			  OR lower(error_message) LIKE '%not found%'
+			  OR lower(error_message) LIKE '%could not resolve to a repository%'
+			THEN 'not_found'
+			ELSE 'fetch_error'
+		 END
+		 WHERE status = 'error' AND error_kind = '';`,
+	}
+	for _, stmt := range backfills {
+		if _, err := s.db.Exec(stmt); err != nil {
+			return fmt.Errorf("backfill sync error fields: %w", err)
+		}
+	}
+	return nil
 }
 
 func (s *Store) ensureGistSchema() error {

@@ -338,3 +338,56 @@ func TestFetchStarredRepos_RetriesTransient502(t *testing.T) {
 		t.Fatalf("unexpected stars: %+v", stars)
 	}
 }
+
+func TestProbeRepoExistence_ClassifiesNotFoundExistsAndErrors(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": map[string]any{
+				"r0": nil,
+				"r1": nil,
+				"r2": map[string]any{
+					"nameWithOwner":    "org/renamed-target",
+					"viewerHasStarred": false,
+				},
+				"r3": nil,
+			},
+			"errors": []map[string]any{
+				{
+					"type":    "NOT_FOUND",
+					"message": "Resource gone",
+					"path":    []string{"r0"},
+				},
+				{
+					"type":    "SERVICE_UNAVAILABLE",
+					"message": "temporary upstream timeout",
+					"path":    []string{"r3"},
+				},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	client := NewClient(srv.URL, "token", srv.Client())
+	res := client.ProbeRepoExistence(context.Background(), []RepoTarget{
+		{RepoID: 1, FullName: "org/deleted-type"},
+		{RepoID: 2, FullName: "org/deleted-null"},
+		{RepoID: 3, FullName: "org/old-name"},
+		{RepoID: 4, FullName: "org/transient"},
+	})
+	if len(res) != 4 {
+		t.Fatalf("expected 4 probe results, got %d", len(res))
+	}
+	if !res[0].NotFound || res[0].Exists || res[0].Err != nil {
+		t.Fatalf("r0 NOT_FOUND mismatch: %+v", res[0])
+	}
+	if !res[1].NotFound || res[1].Exists || res[1].Err != nil {
+		t.Fatalf("r1 null node mismatch: %+v", res[1])
+	}
+	if !res[2].Exists || res[2].NotFound || res[2].CanonicalName != "org/renamed-target" || res[2].ViewerHasStarred {
+		t.Fatalf("r2 existing renamed mismatch: %+v", res[2])
+	}
+	if res[3].NotFound || res[3].Exists || res[3].Err == nil {
+		t.Fatalf("r3 transient error mismatch: %+v", res[3])
+	}
+}

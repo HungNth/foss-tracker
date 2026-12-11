@@ -35,6 +35,15 @@ const (
 	TrackCommit  TrackMode = "commit"
 )
 
+// ErrorKind classifies a Sync Error recorded on a Tracked Repo or Tracked Gist.
+type ErrorKind string
+
+const (
+	ErrorKindNone       ErrorKind = ""
+	ErrorKindNotFound   ErrorKind = "not_found"
+	ErrorKindFetchError ErrorKind = "fetch_error"
+)
+
 // UpdateKind classifies an Update snapshot.
 type UpdateKind string
 
@@ -115,6 +124,9 @@ type TrackedRepo struct {
 	Unread              bool                   `json:"unread"`
 	Status              string                 `json:"status"`
 	Error               string                 `json:"error,omitempty"`
+	ErrorKind           ErrorKind              `json:"error_kind,omitempty"`
+	ErrorSince          *time.Time             `json:"error_since,omitempty"`
+	LastOKAt            *time.Time             `json:"last_ok_at,omitempty"`
 	Bootstrapped        bool                   `json:"-"`
 	NotificationsMuted  bool                   `json:"notifications_muted"`
 	LastFetchedAt       *time.Time             `json:"last_fetched_at,omitempty"`
@@ -318,6 +330,8 @@ type RepoQueryFilter struct {
 	Priority    int
 	Origin      string
 	Language    string
+	Status      string
+	ErrorKind   ErrorKind
 	Archived    string // "" (default: hide starred archived) | "true" | "false" | "all"
 	Unorganized *bool
 	HasNote     *bool
@@ -352,6 +366,11 @@ type CompactRepo struct {
 	StaleRelease  bool       `json:"stale_release"`
 	Unread        bool       `json:"unread"`
 	Status        string     `json:"status"`
+	Error         string     `json:"error,omitempty"`
+	ErrorKind     ErrorKind  `json:"error_kind,omitempty"`
+	ErrorSince    *time.Time `json:"error_since,omitempty"`
+	LastOKAt      *time.Time `json:"last_ok_at,omitempty"`
+	LastFetchedAt *time.Time `json:"last_fetched_at,omitempty"`
 }
 
 // RepoQueryResponse wraps paginated compact query results.

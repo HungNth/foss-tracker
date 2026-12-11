@@ -127,6 +127,19 @@ func (c *Client) FetchGists(ctx context.Context, targets []GistTarget) []GistFet
 	return results
 }
 
+// ProbeGistExistence checks whether gists still exist on GitHub via GraphQL metadata lookup without calling REST /commits.
+func (c *Client) ProbeGistExistence(ctx context.Context, targets []GistTarget) []GistFetchResult {
+	if len(targets) == 0 {
+		return nil
+	}
+	results := make([]GistFetchResult, 0, len(targets))
+	for i := 0; i < len(targets); i += gistBatchSize {
+		end := min(i+gistBatchSize, len(targets))
+		results = append(results, c.fetchGistMetaBatch(ctx, targets[i:end])...)
+	}
+	return results
+}
+
 func (c *Client) fetchGistMetaBatch(ctx context.Context, batch []GistTarget) []GistFetchResult {
 	out := make([]GistFetchResult, len(batch))
 	var qb strings.Builder
@@ -169,14 +182,7 @@ func (c *Client) fetchGistMetaBatch(ctx context.Context, batch []GistTarget) []G
 		return out
 	}
 
-	aliasErrs := make(map[string]string)
-	for _, gerr := range resp.Errors {
-		if len(gerr.Path) > 0 {
-			if alias, ok := gerr.Path[0].(string); ok {
-				aliasErrs[alias] = gerr.Message
-			}
-		}
-	}
+	aliasErrs := indexGraphQLAliasErrors(aliasToIdx, resp.Errors)
 	for alias, idx := range aliasToIdx {
 		var holder struct {
 			Gist *gqlGistNode `json:"gist"`
@@ -192,8 +198,8 @@ func (c *Client) fetchGistMetaBatch(ctx context.Context, batch []GistTarget) []G
 			out[idx].Gist = holder.Gist.toFetched()
 			continue
 		}
-		if msg, bad := aliasErrs[alias]; bad && !strings.Contains(msg, "Could not resolve") {
-			out[idx].Err = errors.New(msg)
+		if gerr, bad := aliasErrs[idx]; bad && !isGraphQLNotFound(gerr) && !strings.Contains(gerr.Message, "Could not resolve") {
+			out[idx].Err = errors.New(gerr.Message)
 			continue
 		}
 		out[idx].Err = ErrGistNotFound
