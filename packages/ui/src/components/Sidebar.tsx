@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Ban, Bell, FileCode2, Flame, FolderPlus, Layers, Menu, X } from "lucide-react";
+import { ArrowUp, Ban, Bell, FileCode2, Flame, FolderPlus, Layers, Menu, X } from "lucide-react";
 import type { FeedStats, Group } from "../types";
 
 interface SidebarProps {
@@ -107,7 +107,7 @@ export function Sidebar({ groups, stats, activeView, onSelectView, onManageGroup
                     key={g.id}
                     type="button"
                     onClick={() => pick(g.id)}
-                    className={`flex flex-col items-center justify-center gap-1 rounded-xl px-2 py-2.5 text-center transition-all duration-150 ease-out active:scale-[0.97] ${
+                    className={`flex min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-2 py-2.5 text-center transition-all duration-150 ease-out active:scale-[0.97] ${
                       active ? "bg-accent/[.10] text-ink ring-1 ring-inset ring-accent/25" : "bg-soft/60 text-ink-2 hover:bg-soft"
                     }`}
                   >
@@ -118,7 +118,27 @@ export function Sidebar({ groups, stats, activeView, onSelectView, onManageGroup
                     <span className="max-w-full truncate text-[12px] font-medium" title={g.name}>
                       {g.name}
                     </span>
-                    <span className="tnum text-[11px] text-muted">{g.unread_count}</span>
+                    <span
+                      title={`${g.unread_count} unread / ${g.total_count} ${g.total_count === 1 ? "repo" : "repos"}`}
+                      className="tnum inline-flex items-center gap-1 text-[11px]"
+                    >
+                      <span data-testid={`mobile-group-total-${g.id}`} className="text-muted">
+                        {g.total_count}
+                      </span>
+                      <span className="sr-only"> total</span>
+                      {g.unread_count > 0 && (
+                        <>
+                          <span
+                            data-testid={`mobile-group-unread-${g.id}`}
+                            className="inline-flex items-center gap-0.5 rounded-full bg-accent/15 px-1 py-0.5 text-[10px] font-medium leading-none text-accent"
+                          >
+                            <ArrowUp size={9} strokeWidth={2.2} aria-hidden="true" />
+                            <span>{g.unread_count}</span>
+                          </span>
+                          <span className="sr-only"> unread</span>
+                        </>
+                      )}
+                    </span>
                   </button>
                 );
               })}
@@ -195,12 +215,25 @@ export function Sidebar({ groups, stats, activeView, onSelectView, onManageGroup
                   </span>
                 </span>
                 <span
-                  title={`${g.unread_count} unread / ${g.total_count} repos`}
-                  className={`tnum shrink-0 rounded-full px-1.5 py-0.5 text-[11px] ${
-                    g.unread_count > 0 ? "bg-accent/15 font-medium text-accent" : "text-muted"
-                  }`}
+                  title={`${g.unread_count} unread / ${g.total_count} ${g.total_count === 1 ? "repo" : "repos"}`}
+                  className="tnum flex shrink-0 items-center gap-1.5 text-[11px]"
                 >
-                  {g.unread_count}
+                  <span data-testid={`sidebar-group-total-${g.id}`} className="text-muted">
+                    {g.total_count}
+                  </span>
+                  <span className="sr-only"> total</span>
+                  {g.unread_count > 0 && (
+                    <>
+                      <span
+                        data-testid={`sidebar-group-unread-${g.id}`}
+                        className="inline-flex items-center gap-0.5 rounded-full bg-accent/15 px-1.5 py-0.5 font-medium text-accent"
+                      >
+                        <ArrowUp size={10} strokeWidth={2.2} aria-hidden="true" />
+                        <span>{g.unread_count}</span>
+                      </span>
+                      <span className="sr-only"> unread</span>
+                    </>
+                  )}
                 </span>
               </button>
             );
