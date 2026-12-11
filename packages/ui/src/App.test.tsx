@@ -2730,40 +2730,130 @@ describe("Server-Side Feed Pagination, Bulk Seen & Lazy Notifications Projection
     expect(within(mobileMenu).getByTestId("mobile-group-unread-dev")).toHaveTextContent("1");
     await user.keyboard("{Escape}");
 
-    // 3. Detail Drawer displays synced homepage link, rejects unsafe URL, normalizes override, resets to GitHub, and works on Gists
-    await user.click(within(screen.getByTestId("repo-row-2")).getByRole("button", { name: "jdx/mise" }));
-    let drawer = await screen.findByRole("dialog", { name: "jdx/mise details" });
-    const syncedLink = within(drawer).getByTestId("drawer-repo-homepage");
-    expect(syncedLink).toHaveAttribute("href", "https://mise.jdx.dev/");
-    expect(syncedLink).toHaveTextContent("mise.jdx.dev");
+    // 3. Detail Drawer displays read-first clickable Website URL, copies URL, toggles inline Edit (Esc / Enter / Save changes / Reset), and works on Gists
+    const origClipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: writeTextMock },
+      configurable: true,
+    });
+    try {
+      await user.click(within(screen.getByTestId("repo-row-2")).getByRole("button", { name: "jdx/mise" }));
+      let drawer = await screen.findByRole("dialog", { name: "jdx/mise details" });
+      const syncedLink = within(drawer).getByTestId("drawer-repo-homepage");
+      expect(syncedLink).toHaveAttribute("href", "https://mise.jdx.dev/");
+      expect(syncedLink).toHaveTextContent("mise.jdx.dev");
 
-    const websiteInput = within(drawer).getByLabelText(/Website URL/i);
-    await user.clear(websiteInput);
-    await user.type(websiteInput, "javascript:alert(1)");
-    await user.click(within(drawer).getByRole("button", { name: "Save changes" }));
-    expect(await within(drawer).findByRole("alert")).toHaveTextContent(/http:\/\/ or https:\/\//i);
-    expect(patchSpy).not.toHaveBeenCalled();
+      const bodyWebsiteLink = within(drawer).getByTestId("drawer-website-link");
+      expect(bodyWebsiteLink).toHaveAttribute("href", "https://mise.jdx.dev/");
+      expect(bodyWebsiteLink).toHaveAttribute("target", "_blank");
+      expect(bodyWebsiteLink).toHaveAttribute("rel", "noopener noreferrer");
+      expect(within(drawer).getByTestId("drawer-website-source")).toHaveTextContent("GitHub");
+      expect(within(drawer).queryByRole("textbox", { name: "Website URL" })).not.toBeInTheDocument();
 
-    await user.clear(websiteInput);
-    await user.type(websiteInput, "custom-mise.example.org/docs");
-    await user.click(within(drawer).getByRole("button", { name: "Save changes" }));
-    await waitFor(() => expect(within(drawer).getByTestId("drawer-repo-homepage")).toHaveAttribute("href", "https://custom-mise.example.org/docs"));
-    expect(within(drawer).getByRole("button", { name: "Reset to GitHub" })).toBeInTheDocument();
+      // Copy failure keeps label as Copy website URL
+      writeTextMock.mockRejectedValueOnce(new Error("clipboard denied"));
+      await user.click(within(drawer).getByRole("button", { name: "Copy website URL" }));
+      await waitFor(() => expect(writeTextMock).toHaveBeenCalledWith("https://mise.jdx.dev/"));
+      expect(within(drawer).getByRole("button", { name: "Copy website URL" })).toBeInTheDocument();
+      expect(within(drawer).queryByRole("button", { name: "Copied website URL" })).not.toBeInTheDocument();
 
-    // Reset back to GitHub URL
-    await user.click(within(drawer).getByRole("button", { name: "Reset to GitHub" }));
-    await user.click(within(drawer).getByRole("button", { name: "Save changes" }));
-    await waitFor(() => expect(within(drawer).getByTestId("drawer-repo-homepage")).toHaveAttribute("href", "https://mise.jdx.dev/"));
-    await user.click(within(drawer).getByRole("button", { name: "Close drawer" }));
+      // Copy succeeds -> writes full URL & shows Copied state
+      await user.click(within(drawer).getByRole("button", { name: "Copy website URL" }));
+      await waitFor(() => expect(writeTextMock).toHaveBeenCalledTimes(2));
+      expect(within(drawer).getByRole("button", { name: "Copied website URL" })).toBeInTheDocument();
 
-    // Tracked Gist allows adding a manual Website URL override too
-    await user.click(within(desktopSidebar).getByRole("button", { name: /Gists/i }));
-    await waitFor(() => expect(screen.getByTestId("repo-row-11")).toBeInTheDocument());
-    await user.click(within(screen.getByTestId("repo-row-11")).getByRole("button", { name: /Handy shell prompt snippets/i }));
-    drawer = await screen.findByRole("dialog", { name: `${GIST_FIXTURE_REPO.full_name} details` });
-    expect(within(drawer).queryByTestId("drawer-repo-homepage")).not.toBeInTheDocument();
-    await user.type(within(drawer).getByLabelText(/Website URL/i), "notes.example.org/gist");
-    await user.click(within(drawer).getByRole("button", { name: "Save changes" }));
-    await waitFor(() => expect(within(drawer).getByTestId("drawer-repo-homepage")).toHaveAttribute("href", "https://notes.example.org/gist"));
+      // Edit pencil focuses pre-filled input; Escape & Cancel button exit inline edit without closing DetailDrawer or showing Reset when unoverridden
+      await user.click(within(drawer).getByRole("button", { name: "Edit website URL" }));
+      const websiteInput = within(drawer).getByRole("textbox", { name: "Website URL" });
+      expect(websiteInput).toHaveFocus();
+      expect(websiteInput).toHaveValue("https://mise.jdx.dev");
+      expect(within(drawer).queryByRole("button", { name: "Reset to GitHub" })).not.toBeInTheDocument();
+      await user.keyboard("{Escape}");
+      expect(within(drawer).queryByRole("textbox", { name: "Website URL" })).not.toBeInTheDocument();
+      expect(screen.getByRole("dialog", { name: "jdx/mise details" })).toBeInTheDocument();
+
+      await user.click(within(drawer).getByRole("button", { name: "Edit website URL" }));
+      await user.type(within(drawer).getByRole("textbox", { name: "Website URL" }), "/ignored");
+      await user.click(within(drawer).getByRole("button", { name: "Cancel editing website URL" }));
+      expect(within(drawer).queryByRole("textbox", { name: "Website URL" })).not.toBeInTheDocument();
+      expect(within(drawer).getByTestId("drawer-website-link")).toHaveAttribute("href", "https://mise.jdx.dev/");
+
+      // Saving unchanged GitHub URL persists homepage_override: "" without creating redundant override
+      await user.click(within(drawer).getByRole("button", { name: "Edit website URL" }));
+      await user.click(within(drawer).getByRole("button", { name: "Save website URL" }));
+      await waitFor(() => expect(patchSpy).toHaveBeenLastCalledWith(2, { homepage_override: "" }));
+      expect(within(drawer).getByTestId("drawer-website-source")).toHaveTextContent("GitHub");
+      expect(within(drawer).queryByRole("textbox", { name: "Website URL" })).not.toBeInTheDocument();
+
+      // Rejects unsafe URL on Enter and keeps inline edit open with draft preserved
+      await user.click(within(drawer).getByRole("button", { name: "Edit website URL" }));
+      await user.clear(within(drawer).getByRole("textbox", { name: "Website URL" }));
+      await user.type(within(drawer).getByRole("textbox", { name: "Website URL" }), "javascript:alert(1){Enter}");
+      expect(await within(drawer).findByRole("alert")).toHaveTextContent(/http:\/\/ or https:\/\//i);
+      expect(patchSpy).toHaveBeenCalledTimes(1);
+      expect(within(drawer).getByRole("textbox", { name: "Website URL" })).toHaveValue("javascript:alert(1)");
+
+      // Enter saves valid bare domain as custom override without clobbering unsaved Note edits or marking Save changes as Saved
+      await user.type(within(drawer).getByLabelText(/Note/i), "Draft note kept");
+      await user.clear(within(drawer).getByRole("textbox", { name: "Website URL" }));
+      await user.type(within(drawer).getByRole("textbox", { name: "Website URL" }), "custom-mise.example.org/docs{Enter}");
+      await waitFor(() =>
+        expect(within(drawer).getByTestId("drawer-website-link")).toHaveAttribute("href", "https://custom-mise.example.org/docs")
+      );
+      expect(within(drawer).getByTestId("drawer-repo-homepage")).toHaveAttribute("href", "https://custom-mise.example.org/docs");
+      expect(within(drawer).getByTestId("drawer-website-source")).toHaveTextContent("Custom");
+      expect(within(drawer).queryByRole("textbox", { name: "Website URL" })).not.toBeInTheDocument();
+      expect(within(drawer).getByLabelText(/Note/i)).toHaveValue("Draft note kept");
+      expect(within(drawer).getByRole("button", { name: "Save changes" })).toBeInTheDocument();
+
+      // Reset to GitHub inside Edit mode reverts to GitHub URL & read mode
+      await user.click(within(drawer).getByRole("button", { name: "Edit website URL" }));
+      await user.click(within(drawer).getByRole("button", { name: "Reset to GitHub" }));
+      await waitFor(() =>
+        expect(within(drawer).getByTestId("drawer-website-link")).toHaveAttribute("href", "https://mise.jdx.dev/")
+      );
+      expect(within(drawer).getByTestId("drawer-website-source")).toHaveTextContent("GitHub");
+
+      // Closing drawer while Copied feedback and inline Edit are open resets both cleanly on reopen
+      await user.click(within(drawer).getByRole("button", { name: "Copy website URL" }));
+      await waitFor(() => expect(within(drawer).getByRole("button", { name: "Copied website URL" })).toBeInTheDocument());
+      await user.click(within(drawer).getByRole("button", { name: "Edit website URL" }));
+      await user.click(within(drawer).getByRole("button", { name: "Close drawer" }));
+      await user.click(within(screen.getByTestId("repo-row-2")).getByRole("button", { name: "jdx/mise" }));
+      drawer = await screen.findByRole("dialog", { name: "jdx/mise details" });
+      expect(within(drawer).queryByRole("textbox", { name: "Website URL" })).not.toBeInTheDocument();
+      expect(within(drawer).getByRole("button", { name: "Copy website URL" })).toBeInTheDocument();
+
+      // Pending inline edit also saves when clicking main Save changes button
+      await user.click(within(drawer).getByRole("button", { name: "Edit website URL" }));
+      await user.clear(within(drawer).getByRole("textbox", { name: "Website URL" }));
+      await user.type(within(drawer).getByRole("textbox", { name: "Website URL" }), "via-main-save.example.org");
+      await user.click(within(drawer).getByRole("button", { name: "Save changes" }));
+      await waitFor(() =>
+        expect(within(drawer).getByTestId("drawer-website-link")).toHaveAttribute("href", "https://via-main-save.example.org/")
+      );
+      expect(within(drawer).queryByRole("textbox", { name: "Website URL" })).not.toBeInTheDocument();
+      await user.click(within(drawer).getByRole("button", { name: "Close drawer" }));
+
+      // Tracked Gist shows No website URL without Copy, and adds manual Website URL via inline Edit
+      await user.click(within(desktopSidebar).getByRole("button", { name: /Gists/i }));
+      await waitFor(() => expect(screen.getByTestId("repo-row-11")).toBeInTheDocument());
+      await user.click(within(screen.getByTestId("repo-row-11")).getByRole("button", { name: /Handy shell prompt snippets/i }));
+      drawer = await screen.findByRole("dialog", { name: `${GIST_FIXTURE_REPO.full_name} details` });
+      expect(within(drawer).queryByTestId("drawer-repo-homepage")).not.toBeInTheDocument();
+      expect(within(drawer).getByTestId("drawer-website-row")).toHaveTextContent("No website URL");
+      expect(within(drawer).queryByRole("button", { name: /Copy website URL/i })).not.toBeInTheDocument();
+      await user.click(within(drawer).getByRole("button", { name: "Edit website URL" }));
+      await user.type(within(drawer).getByRole("textbox", { name: "Website URL" }), "notes.example.org/gist");
+      await user.click(within(drawer).getByRole("button", { name: "Save website URL" }));
+      await waitFor(() =>
+        expect(within(drawer).getByTestId("drawer-website-link")).toHaveAttribute("href", "https://notes.example.org/gist")
+      );
+      expect(within(drawer).getByRole("button", { name: "Copy website URL" })).toBeInTheDocument();
+    } finally {
+      if (origClipboardDescriptor) Object.defineProperty(navigator, "clipboard", origClipboardDescriptor);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    }
   });
 });
