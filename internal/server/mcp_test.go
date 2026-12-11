@@ -173,7 +173,7 @@ func TestMCP_StreamableHTTPAuthAndAllTools(t *testing.T) {
 	}
 	var toolNames []string
 	var evToolDesc string
-	var searchToolHasOrder bool
+	var searchToolSchema string
 	for _, tool := range toolsRes.Tools {
 		toolNames = append(toolNames, tool.Name)
 		if tool.Name == "get_repo_evidence" {
@@ -181,11 +181,13 @@ func TestMCP_StreamableHTTPAuthAndAllTools(t *testing.T) {
 		}
 		if tool.Name == "search_repos" {
 			rawSchema, _ := json.Marshal(tool.InputSchema)
-			searchToolHasOrder = strings.Contains(string(rawSchema), `"order"`)
+			searchToolSchema = string(rawSchema)
 		}
 	}
-	if !searchToolHasOrder {
-		t.Fatal("expected search_repos input schema to expose 'order' property")
+	for _, prop := range []string{`"order"`, `"status"`, `"error_kind"`} {
+		if !strings.Contains(searchToolSchema, prop) {
+			t.Fatalf("expected search_repos input schema to expose %s property", prop)
+		}
 	}
 	if !strings.Contains(evToolDesc, "up to 5 cached Updates") {
 		t.Fatalf("expected get_repo_evidence description to mention up to 5 cached Updates, got %q", evToolDesc)
@@ -347,5 +349,35 @@ func TestMCP_StreamableHTTPAuthAndAllTools(t *testing.T) {
 	})
 	if err == nil && (limitRes == nil || !limitRes.IsError) {
 		t.Fatal("expected error when bulk_update_repos exceeds 50 items")
+	}
+
+	// Verify Sync Error filtering + timestamps via MCP search_repos and get_repo.
+	tFail := time.Now().UTC().Add(3 * time.Hour).Truncate(time.Second)
+	syncer.SetNow(func() time.Time { return tFail })
+	gh.mu.Lock()
+	delete(gh.repos, "caddyserver/caddy")
+	gh.stars = nil
+	gh.mu.Unlock()
+	if _, err := syncer.TriggerSync(context.Background(), "scheduled"); err != nil {
+		t.Fatal(err)
+	}
+
+	var errSearch domain.RepoQueryResponse
+	callMCPToolJSON(t, session, "search_repos", map[string]any{
+		"status":     "error",
+		"error_kind": "not_found",
+	}, &errSearch)
+	if errSearch.Total != 1 || errSearch.Repos[0].FullName != "caddyserver/caddy" {
+		t.Fatalf("expected caddyserver/caddy in MCP search_repos(status=error,error_kind=not_found), got %+v", errSearch)
+	}
+	cErr := errSearch.Repos[0]
+	if cErr.ErrorKind != domain.ErrorKindNotFound || cErr.Error == "" || cErr.LastOKAt == nil || cErr.ErrorSince == nil || !cErr.ErrorSince.Equal(tFail) || cErr.LastFetchedAt == nil {
+		t.Fatalf("unexpected MCP search_repos error payload: %+v", cErr)
+	}
+
+	var getErrRepo domain.TrackedRepo
+	callMCPToolJSON(t, session, "get_repo", map[string]any{"id_or_repo": "caddyserver/caddy"}, &getErrRepo)
+	if getErrRepo.ErrorKind != domain.ErrorKindNotFound || getErrRepo.LastOKAt == nil || getErrRepo.ErrorSince == nil || !getErrRepo.ErrorSince.Equal(tFail) {
+		t.Fatalf("unexpected MCP get_repo error payload: %+v", getErrRepo)
 	}
 }

@@ -346,3 +346,93 @@ func TestAgentAPI_SortAndOrderAcrossKeys(t *testing.T) {
 		"repo/zero-no-release", "repo/tie-old", "repo/tie-new", "repo/high", "octo/c3d4e5f60718293a4b5c6d7e8f901234",
 	})
 }
+
+func TestAgentQuery_StatusAndErrorKindFiltersWithTimestamps(t *testing.T) {
+	gh := newFakeGitHub()
+	now := time.Now().UTC()
+	gh.repos["org/healthy"] = map[string]any{
+		"nameWithOwner":  "org/healthy",
+		"url":            "https://github.com/org/healthy",
+		"stargazerCount": 250,
+	}
+	gh.repos["org/gone-404"] = map[string]any{
+		"nameWithOwner":  "org/gone-404",
+		"url":            "https://github.com/org/gone-404",
+		"stargazerCount": 900,
+	}
+	gh.repos["org/flaky-502"] = map[string]any{
+		"nameWithOwner":  "org/flaky-502",
+		"url":            "https://github.com/org/flaky-502",
+		"stargazerCount": 120,
+	}
+	gh.stars = []fakeStar{{FullName: "org/gone-404"}}
+
+	ghSrv := httptest.NewServer(gh)
+	defer ghSrv.Close()
+	st, err := store.Open(filepath.Join(t.TempDir(), "agent-err.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	for _, name := range []string{"org/healthy", "org/flaky-502"} {
+		if _, err := st.UpsertCustomRepo(store.CreateRepoInput{FullName: name, GroupID: "stars", Priority: 2}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	syncer := collector.NewSyncer(st, collector.NewClient(ghSrv.URL, "tok", ghSrv.Client()))
+	t0 := now.Add(-6 * time.Hour).Truncate(time.Second)
+	syncer.SetNow(func() time.Time { return t0 })
+	if _, err := syncer.TriggerSync(context.Background(), "manual"); err != nil {
+		t.Fatal(err)
+	}
+
+	t1 := now.Add(-3 * time.Hour).Truncate(time.Second)
+	syncer.SetNow(func() time.Time { return t1 })
+	gh.mu.Lock()
+	delete(gh.repos, "org/gone-404")
+	gh.stars = nil
+	gh.aliasErrors["org/flaky-502"] = "github graphql status 502: Bad Gateway"
+	gh.mu.Unlock()
+	if _, err := syncer.TriggerSync(context.Background(), "scheduled"); err != nil {
+		t.Fatal(err)
+	}
+
+	apiSrv := httptest.NewServer(server.New(st, syncer, server.Config{}).Handler())
+	defer apiSrv.Close()
+
+	queryResp := func(qs string) domain.RepoQueryResponse {
+		t.Helper()
+		resp, err := http.Get(apiSrv.URL + "/api/repos/query?" + qs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var out domain.RepoQueryResponse
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	errAll := queryResp("status=error")
+	if errAll.Total != 2 {
+		t.Fatalf("expected 2 error repos, got %+v", errAll)
+	}
+	only404 := queryResp("status=error&error_kind=not_found")
+	if only404.Total != 1 || only404.Repos[0].FullName != "org/gone-404" {
+		t.Fatalf("expected only org/gone-404 for error_kind=not_found, got %+v", only404)
+	}
+	got404 := only404.Repos[0]
+	if got404.ErrorKind != domain.ErrorKindNotFound || got404.Error == "" ||
+		got404.LastOKAt == nil || !got404.LastOKAt.Equal(t0) ||
+		got404.ErrorSince == nil || !got404.ErrorSince.Equal(t1) ||
+		got404.LastFetchedAt == nil || !got404.LastFetchedAt.Equal(t1) {
+		t.Fatalf("unexpected 404 CompactRepo payload: %+v", got404)
+	}
+	onlyOK := queryResp("status=ok")
+	if onlyOK.Total != 1 || onlyOK.Repos[0].FullName != "org/healthy" {
+		t.Fatalf("expected only org/healthy for status=ok, got %+v", onlyOK)
+	}
+}

@@ -58,6 +58,8 @@ func (s *Server) mcpHandler() http.Handler {
 		Priority    int    `json:"priority,omitempty" jsonschema:"Filter by Priority tier (1=P1, 2=P2, 3=P3)"`
 		Origin      string `json:"origin,omitempty" jsonschema:"Filter by Repo Origin: custom, starred, or custom+starred"`
 		Language    string `json:"language,omitempty" jsonschema:"Filter by primary programming language"`
+		Status      string `json:"status,omitempty" jsonschema:"Filter by sync status: ok, error, or pending"`
+		ErrorKind   string `json:"error_kind,omitempty" jsonschema:"Filter by Sync Error classification: not_found or fetch_error"`
 		Archived    string `json:"archived,omitempty" jsonschema:"Archived filter: omit to hide archived stars, 'false' none archived, 'true' only archived, 'all' include all"`
 		Unorganized *bool  `json:"unorganized,omitempty" jsonschema:"Set true to list only unorganized starred repos (origin == 'starred')"`
 		HasNote     *bool  `json:"has_note,omitempty" jsonschema:"Filter by whether a personal note is present"`
@@ -80,6 +82,8 @@ func (s *Server) mcpHandler() http.Handler {
 			Priority:    args.Priority,
 			Origin:      args.Origin,
 			Language:    args.Language,
+			Status:      args.Status,
+			ErrorKind:   domain.ErrorKind(strings.TrimSpace(args.ErrorKind)),
 			Archived:    args.Archived,
 			Unorganized: args.Unorganized,
 			HasNote:     args.HasNote,

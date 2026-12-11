@@ -65,6 +65,8 @@ func (s *Store) QueryRepos(filter domain.RepoQueryFilter) (domain.RepoQueryRespo
 	langFilter := strings.TrimSpace(filter.Language)
 	groupFilter := strings.TrimSpace(filter.Group)
 	originFilter := strings.TrimSpace(filter.Origin)
+	statusFilter := strings.TrimSpace(filter.Status)
+	errorKindFilter := strings.TrimSpace(string(filter.ErrorKind))
 
 	matched := make([]domain.TrackedRepo, 0)
 	for _, r := range allRepos {
@@ -95,6 +97,12 @@ func (s *Store) QueryRepos(filter domain.RepoQueryFilter) (domain.RepoQueryRespo
 			continue
 		}
 		if langFilter != "" && !strings.EqualFold(r.Language, langFilter) {
+			continue
+		}
+		if statusFilter != "" && !strings.EqualFold(r.Status, statusFilter) {
+			continue
+		}
+		if errorKindFilter != "" && !strings.EqualFold(string(r.ErrorKind), errorKindFilter) {
 			continue
 		}
 		if filter.Unorganized != nil {
@@ -174,9 +182,14 @@ func (s *Store) QueryRepos(filter domain.RepoQueryFilter) (domain.RepoQueryRespo
 			TrackMode:    r.TrackMode,
 			UpdateCmd:    r.UpdateCmd,
 			Note:         r.Note,
-			StaleRelease: r.StaleRelease,
-			Unread:       r.Unread,
-			Status:       r.Status,
+			StaleRelease:  r.StaleRelease,
+			Unread:        r.Unread,
+			Status:        r.Status,
+			Error:         r.Error,
+			ErrorKind:     r.ErrorKind,
+			ErrorSince:    r.ErrorSince,
+			LastOKAt:      r.LastOKAt,
+			LastFetchedAt: r.LastFetchedAt,
 		}
 		if r.Latest != nil {
 			c.LatestKind = r.Latest.Kind

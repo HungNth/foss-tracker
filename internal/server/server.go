@@ -632,13 +632,15 @@ func (s *Server) handleRefreshRepo(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleQueryRepos(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	filter := domain.RepoQueryFilter{
-		Query:    strings.TrimSpace(q.Get("q")),
-		Group:    strings.TrimSpace(q.Get("group")),
-		Origin:   strings.TrimSpace(q.Get("origin")),
-		Language: strings.TrimSpace(q.Get("language")),
-		Archived: strings.TrimSpace(q.Get("archived")),
-		Sort:     strings.TrimSpace(q.Get("sort")),
-		Order:    strings.TrimSpace(q.Get("order")),
+		Query:     strings.TrimSpace(q.Get("q")),
+		Group:     strings.TrimSpace(q.Get("group")),
+		Origin:    strings.TrimSpace(q.Get("origin")),
+		Language:  strings.TrimSpace(q.Get("language")),
+		Status:    strings.TrimSpace(q.Get("status")),
+		ErrorKind: domain.ErrorKind(strings.TrimSpace(q.Get("error_kind"))),
+		Archived:  strings.TrimSpace(q.Get("archived")),
+		Sort:      strings.TrimSpace(q.Get("sort")),
+		Order:     strings.TrimSpace(q.Get("order")),
 	}
 	if p := strings.TrimSpace(q.Get("priority")); p != "" {
 		if v, err := strconv.Atoi(p); err == nil && v >= 1 && v <= 3 {
