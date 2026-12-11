@@ -7,11 +7,11 @@ A personal tracker that monitors updates across selected and starred GitHub repo
 ### Tracking & Organization
 
 **Tracked Repo**:
-A GitHub repository actively monitored for updates, together with synced repository metadata (such as Star Count, description, language, and GitHub topics) and personal curation (Group, Priority, Track Mode, notes, and optional local update command).
+A GitHub repository actively monitored for updates, together with synced repository metadata (such as Star Count, homepage URL, description, language, and GitHub topics) and personal curation (Group, Priority, Track Mode, notes, optional custom homepage override, and optional local update command).
 _Avoid_: Project, package, item, entry
 
 **Tracked Gist**:
-A GitHub gist actively monitored for updates, sharing a Tracked Repo's curation (Group, Priority, notes, Seen Marker) but tracked only by its revisions, since gists have no Releases or Tags.
+A GitHub gist actively monitored for updates, sharing a Tracked Repo's curation (Group, Priority, notes, optional custom homepage override, Seen Marker) but tracked only by its revisions, since gists have no Releases or Tags.
 _Avoid_: Snippet, paste, Tracked Repo (when the gist distinction matters)
 
 **Repo Origin**:

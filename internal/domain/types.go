@@ -1,6 +1,9 @@
 package domain
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // RepoOrigin represents the provenance of a Tracked Repo.
 type RepoOrigin string
@@ -101,6 +104,8 @@ type TrackedRepo struct {
 	FullName            string                 `json:"full_name"`
 	Description         string                 `json:"description,omitempty"`
 	HTMLURL             string                 `json:"html_url"`
+	HomepageURL         string                 `json:"homepage_url,omitempty"`
+	HomepageOverride    string                 `json:"homepage_override,omitempty"`
 	Stars               int                    `json:"stars"`
 	Language            string                 `json:"language,omitempty"`
 	Topics              []string               `json:"topics,omitempty"`
@@ -130,6 +135,14 @@ type TrackedRepo struct {
 	Bootstrapped        bool                   `json:"-"`
 	NotificationsMuted  bool                   `json:"notifications_muted"`
 	LastFetchedAt       *time.Time             `json:"last_fetched_at,omitempty"`
+}
+
+// EffectiveHomepageURL returns HomepageOverride when set, falling back to the synced HomepageURL.
+func (r TrackedRepo) EffectiveHomepageURL() string {
+	if override := strings.TrimSpace(r.HomepageOverride); override != "" {
+		return override
+	}
+	return strings.TrimSpace(r.HomepageURL)
 }
 
 // ExcludedRepo is a starred repository muted from star synchronization.
@@ -265,6 +278,7 @@ type FetchedRepo struct {
 	FullName      string
 	Description   string
 	HTMLURL       string
+	HomepageURL   string
 	Stars         int
 	Language      string
 	Topics        []string
@@ -290,6 +304,7 @@ type ConfigGistYAML struct {
 	Gist     string   `yaml:"gist"`
 	Group    string   `yaml:"group"`
 	Priority Priority `yaml:"priority"`
+	Homepage string   `yaml:"homepage,omitempty"`
 	Note     string   `yaml:"note,omitempty"`
 }
 
@@ -319,6 +334,7 @@ type ConfigRepoYAML struct {
 	TrackMode          TrackMode `yaml:"track_mode,omitempty"`
 	IncludePrereleases bool      `yaml:"include_prereleases,omitempty"`
 	Branch             string    `yaml:"branch,omitempty"`
+	Homepage           string    `yaml:"homepage,omitempty"`
 	UpdateCmd          string    `yaml:"update_cmd,omitempty"`
 	Note               string    `yaml:"note,omitempty"`
 }
@@ -348,6 +364,7 @@ type CompactRepo struct {
 	FullName      string     `json:"full_name"`
 	Description   string     `json:"description,omitempty"`
 	HTMLURL       string     `json:"html_url"`
+	HomepageURL   string     `json:"homepage_url,omitempty"`
 	Stars         int        `json:"stars"`
 	Language      string     `json:"language,omitempty"`
 	Topics        []string   `json:"topics,omitempty"`
@@ -391,6 +408,7 @@ type BulkRepoItem struct {
 	TrackMode          *TrackMode `json:"track_mode,omitempty"`
 	IncludePrereleases *bool      `json:"include_prereleases,omitempty"`
 	BranchOverride     *string    `json:"branch_override,omitempty"`
+	HomepageOverride   *string    `json:"homepage_override,omitempty"`
 	UpdateCmd          *string    `json:"update_cmd,omitempty"`
 	Note               *string    `json:"note,omitempty"`
 	Exclude            bool       `json:"exclude,omitempty"`

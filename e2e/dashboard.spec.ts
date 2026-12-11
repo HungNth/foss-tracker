@@ -642,10 +642,14 @@ repos:
     const sidebarBox = await sidebar.boundingBox();
     expect(sidebarBox).not.toBeNull();
     expect(Math.round(sidebarBox!.width)).toBe(300);
-    await expect(sidebar.getByRole("button", { name: /Core Apps/i })).toContainText("1");
-    await expect(sidebar.getByRole("button", { name: /Dev & CLI/i })).toContainText("1");
-    await expect(sidebar.getByRole("button", { name: /AI & Agents/i })).toContainText("2");
-    await expect(sidebar.getByRole("button", { name: /GitHub Stars/i })).toContainText("1");
+    await expect(sidebar.getByTestId("sidebar-group-total-core")).toHaveText("2");
+    await expect(sidebar.getByTestId("sidebar-group-unread-core")).toHaveText("1");
+    await expect(sidebar.getByTestId("sidebar-group-total-dev")).toHaveText("4");
+    await expect(sidebar.getByTestId("sidebar-group-unread-dev")).toHaveText("1");
+    await expect(sidebar.getByTestId("sidebar-group-total-ai")).toHaveText("2");
+    await expect(sidebar.getByTestId("sidebar-group-unread-ai")).toHaveText("2");
+    await expect(sidebar.getByTestId("sidebar-group-total-stars")).toHaveText("1");
+    await expect(sidebar.getByTestId("sidebar-group-unread-stars")).toHaveText("1");
     await expect(page.getByTestId("filtered-count")).toContainText("9 shown");
 
     // Screenshot: Desktop 1440 Dark
@@ -1868,6 +1872,238 @@ repos: []
       const confirmDialog = page.getByRole("dialog", { name: "Confirm delete repository" });
       await confirmDialog.getByRole("button", { name: "Delete repo" }).click();
       await expect(kpiSection.getByRole("button", { name: /Sync Errors/i })).toContainText("0");
+
+      await context.close();
+    } finally {
+      proc?.kill("SIGTERM");
+      mockGhSrv?.closeAllConnections?.();
+      mockGhSrv?.close();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+});
+
+test.describe("Real-Binary Homepage URL Sync/Override & Sidebar Group Counts E2E", () => {
+  test("displays total + unread Sidebar Group counts (Desktop & 375px Mobile) and syncs/edits/resets homepage URL only in Detail Drawer", async ({
+    browser,
+  }) => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "foss-tracker-hp-e2e-"));
+    const binPath = path.join(tmpRoot, "foss-tracker-hp");
+    let mockGhSrv: http.Server | undefined;
+    let proc: ChildProcess | undefined;
+    let upstreamHomepage = "https://site-one.example.dev/";
+
+    try {
+      execSync("pnpm build:web", { cwd: REPO_ROOT, stdio: "inherit" });
+      execSync(`go build -o ${binPath} ./cmd/server`, {
+        cwd: REPO_ROOT,
+        env: { ...process.env, CGO_ENABLED: "0" },
+        stdio: "inherit",
+      });
+
+      mockGhSrv = http.createServer(async (req, res) => {
+        const urlPath = req.url ?? "";
+        if (req.method === "GET" && urlPath.startsWith("/gists/starred")) {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify([]));
+          return;
+        }
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) chunks.push(chunk as Buffer);
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}") as { query?: string };
+        const q = body.query ?? "";
+        const data: Record<string, unknown> = {};
+
+        if (q.includes("StarredRepos")) {
+          data.viewer = {
+            starredRepositories: { pageInfo: { hasNextPage: false, endCursor: "" }, nodes: [] },
+          };
+        } else if (q.includes("BatchRepos")) {
+          const matches = [...q.matchAll(/(r\d+):\s*repository\(owner:\s*"([^"]+)",\s*name:\s*"([^"]+)"\)/g)];
+          for (const [, alias, owner, name] of matches) {
+            const full = `${owner}/${name}`;
+            if (full === "org/alpha") {
+              data[alias] = {
+                nameWithOwner: "org/alpha",
+                description: "Alpha with homepage",
+                url: "https://github.com/org/alpha",
+                homepageUrl: upstreamHomepage,
+                stargazerCount: 800,
+                releases: {
+                  nodes: [
+                    {
+                      tagName: "v1.0.0",
+                      name: "v1.0.0",
+                      url: "https://github.com/org/alpha/releases/tag/v1.0.0",
+                      isDraft: false,
+                      isPrerelease: false,
+                      publishedAt: new Date(Date.now() - 2 * 3600 * 1000).toISOString(),
+                    },
+                  ],
+                },
+              };
+            } else if (full === "org/beta") {
+              data[alias] = {
+                nameWithOwner: "org/beta",
+                description: "Beta read tool",
+                url: "https://github.com/org/beta",
+                homepageUrl: "",
+                stargazerCount: 150,
+                releases: {
+                  nodes: [
+                    {
+                      tagName: "v0.4.0",
+                      name: "v0.4.0",
+                      url: "https://github.com/org/beta/releases/tag/v0.4.0",
+                      isDraft: false,
+                      isPrerelease: false,
+                      publishedAt: new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString(),
+                    },
+                  ],
+                },
+              };
+            } else {
+              data[alias] = null;
+            }
+          }
+        }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ data, errors: [] }));
+      });
+      await new Promise<void>((resolve) => mockGhSrv!.listen(0, "127.0.0.1", resolve));
+      const ghPort = (mockGhSrv.address() as { port: number }).port;
+
+      const apiPort = await new Promise<number>((resolve) => {
+        const s = http.createServer();
+        s.listen(0, "127.0.0.1", () => {
+          const p = (s.address() as { port: number }).port;
+          s.close(() => resolve(p));
+        });
+      });
+      const url = `http://127.0.0.1:${apiPort}`;
+      const seedYaml = path.join(tmpRoot, "config.yaml");
+      fs.writeFileSync(
+        seedYaml,
+        `schedule_hours: 3
+stars:
+  enabled: false
+  default_group: stars
+  default_priority: 3
+  exclude_private: true
+groups:
+  - id: tools
+    name: Tools
+    order: 1
+  - id: stars
+    name: GitHub Stars
+    order: 99
+repos:
+  - repo: org/alpha
+    group: tools
+    priority: 1
+  - repo: org/beta
+    group: tools
+    priority: 2
+`
+      );
+
+      proc = spawn(binPath, [], {
+        env: {
+          ...process.env,
+          DB_PATH: path.join(tmpRoot, "hp-e2e.db"),
+          CONFIG_PATH: seedYaml,
+          LISTEN_ADDR: `127.0.0.1:${apiPort}`,
+          GITHUB_TOKEN: "e2e-gh-token",
+          GITHUB_GRAPHQL_URL: `http://127.0.0.1:${ghPort}`,
+        },
+        stdio: "inherit",
+      });
+
+      for (let i = 0; i < 40; i++) {
+        try {
+          const r = await fetch(`${url}/api/health`);
+          if (r.ok) break;
+        } catch {
+          // retry
+        }
+        await new Promise((r) => setTimeout(r, 150));
+      }
+
+      const sync1 = await fetch(`${url}/api/sync`, { method: "POST" });
+      expect(sync1.ok).toBe(true);
+
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      const page = await context.newPage();
+      await page.goto(url);
+
+      // 1. Sidebar Group shows total=2 and ↑ unread=1; GitHub Stars shows total=0 without unread badge (Desktop & 375px Mobile)
+      const sidebar = page.getByRole("complementary", { name: "Feed navigation" });
+      await expect(sidebar.getByTestId("sidebar-group-total-tools")).toHaveText("2");
+      await expect(sidebar.getByTestId("sidebar-group-unread-tools")).toHaveText("1");
+      await expect(sidebar.getByTestId("sidebar-group-total-stars")).toHaveText("0");
+      await expect(sidebar.getByTestId("sidebar-group-unread-stars")).toHaveCount(0);
+
+      await page.setViewportSize({ width: 375, height: 812 });
+      await page.getByRole("button", { name: "Menu" }).click();
+      const mobileBeforeSeen = page.getByRole("dialog", { name: "Navigation menu" });
+      await expect(mobileBeforeSeen.getByTestId("mobile-group-total-tools")).toHaveText("2");
+      await expect(mobileBeforeSeen.getByTestId("mobile-group-unread-tools")).toHaveText("1");
+      await expect(mobileBeforeSeen.getByTestId("mobile-group-total-stars")).toHaveText("0");
+      await expect(mobileBeforeSeen.getByTestId("mobile-group-unread-stars")).toHaveCount(0);
+      const overflowUnread = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+      }));
+      expect(overflowUnread.scrollWidth).toBe(overflowUnread.innerWidth);
+      await page.keyboard.press("Escape");
+      await page.setViewportSize({ width: 1440, height: 900 });
+
+      // 2. Homepage URL omitted on Cards & Compact
+      await expect(page.getByTestId("repo-card-1")).not.toContainText("site-one.example.dev");
+      await page.getByRole("button", { name: "Compact" }).click();
+      await expect(page.getByTestId("repo-row-1")).not.toContainText("site-one.example.dev");
+
+      // 3. Detail Drawer displays synced homepage, edits override, survives next Sync Run + reload, and resets cleanly
+      await page.getByTestId("repo-row-1").getByRole("button", { name: "org/alpha" }).click();
+      const drawer = page.getByRole("dialog", { name: "org/alpha details" });
+      await expect(drawer.getByTestId("drawer-repo-homepage")).toHaveAttribute("href", "https://site-one.example.dev/");
+      await expect(drawer.getByTestId("drawer-repo-homepage")).toHaveText("site-one.example.dev");
+
+      await drawer.getByLabel(/Website URL/i).fill("custom-alpha.example.org/docs");
+      await drawer.getByRole("button", { name: "Save changes" }).click();
+      await expect(drawer.getByTestId("drawer-repo-homepage")).toHaveAttribute("href", "https://custom-alpha.example.org/docs");
+
+      // Run a second Sync Run changing upstream homepageUrl -> manual override persists across sync & reload
+      upstreamHomepage = "https://upstream-v2.example.dev/";
+      const sync2 = await fetch(`${url}/api/sync`, { method: "POST" });
+      expect(sync2.ok).toBe(true);
+
+      await page.reload();
+      await page.getByTestId("repo-row-1").getByRole("button", { name: "org/alpha" }).click();
+      const reloadedDrawer = page.getByRole("dialog", { name: "org/alpha details" });
+      await expect(reloadedDrawer.getByTestId("drawer-repo-homepage")).toHaveAttribute("href", "https://custom-alpha.example.org/docs");
+
+      // Reset to GitHub reverts back to updated upstream URL
+      await reloadedDrawer.getByRole("button", { name: "Reset to GitHub" }).click();
+      await reloadedDrawer.getByRole("button", { name: "Save changes" }).click();
+      await expect(reloadedDrawer.getByTestId("drawer-repo-homepage")).toHaveAttribute("href", "https://upstream-v2.example.dev/");
+      await reloadedDrawer.getByRole("button", { name: "Close drawer" }).click();
+
+      // 4. Mark org/alpha seen -> Tools stays total=2 and drops ↑ unread badge across Desktop & 375px Mobile Menu with zero overflow
+      await page.getByTestId("repo-row-1").getByRole("button", { name: "Seen" }).click();
+      await expect(sidebar.getByTestId("sidebar-group-total-tools")).toHaveText("2");
+      await expect(sidebar.getByTestId("sidebar-group-unread-tools")).toHaveCount(0);
+
+      await page.setViewportSize({ width: 375, height: 812 });
+      await page.getByRole("button", { name: "Menu" }).click();
+      const menu = page.getByRole("dialog", { name: "Navigation menu" });
+      await expect(menu.getByTestId("mobile-group-total-tools")).toHaveText("2");
+      await expect(menu.getByTestId("mobile-group-unread-tools")).toHaveCount(0);
+      const overflow = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+      }));
+      expect(overflow.scrollWidth).toBe(overflow.innerWidth);
 
       await context.close();
     } finally {

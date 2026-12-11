@@ -63,6 +63,8 @@ func (s *Store) migrate() error {
 			full_name TEXT NOT NULL UNIQUE COLLATE NOCASE,
 			description TEXT NOT NULL DEFAULT '',
 			html_url TEXT NOT NULL DEFAULT '',
+			homepage_url TEXT NOT NULL DEFAULT '',
+			homepage_override TEXT NOT NULL DEFAULT '',
 			stars INTEGER NOT NULL DEFAULT 0,
 			language TEXT NOT NULL DEFAULT '',
 			topics TEXT NOT NULL DEFAULT '',
@@ -196,15 +198,19 @@ func (s *Store) migrate() error {
 	if err := s.ensureSyncErrorSchema(); err != nil {
 		return err
 	}
+	if err := s.ensureHomepageSchema(); err != nil {
+		return err
+	}
 	return s.pruneAllRepoUpdates()
 }
 
-func (s *Store) ensureSyncErrorSchema() error {
-	columns := []struct{ table, name, ddl string }{
-		{"tracked_repos", "error_kind", `ALTER TABLE tracked_repos ADD COLUMN error_kind TEXT NOT NULL DEFAULT '';`},
-		{"tracked_repos", "error_since", `ALTER TABLE tracked_repos ADD COLUMN error_since TEXT NOT NULL DEFAULT '';`},
-		{"tracked_repos", "last_ok_at", `ALTER TABLE tracked_repos ADD COLUMN last_ok_at TEXT NOT NULL DEFAULT '';`},
-	}
+type columnMigration struct {
+	table string
+	name  string
+	ddl   string
+}
+
+func (s *Store) ensureColumns(columns []columnMigration) error {
 	for _, c := range columns {
 		ok, err := s.columnExists(c.table, c.name)
 		if err != nil {
@@ -216,6 +222,24 @@ func (s *Store) ensureSyncErrorSchema() error {
 		if _, err := s.db.Exec(c.ddl); err != nil {
 			return fmt.Errorf("add %s.%s: %w", c.table, c.name, err)
 		}
+	}
+	return nil
+}
+
+func (s *Store) ensureHomepageSchema() error {
+	return s.ensureColumns([]columnMigration{
+		{"tracked_repos", "homepage_url", `ALTER TABLE tracked_repos ADD COLUMN homepage_url TEXT NOT NULL DEFAULT '';`},
+		{"tracked_repos", "homepage_override", `ALTER TABLE tracked_repos ADD COLUMN homepage_override TEXT NOT NULL DEFAULT '';`},
+	})
+}
+
+func (s *Store) ensureSyncErrorSchema() error {
+	if err := s.ensureColumns([]columnMigration{
+		{"tracked_repos", "error_kind", `ALTER TABLE tracked_repos ADD COLUMN error_kind TEXT NOT NULL DEFAULT '';`},
+		{"tracked_repos", "error_since", `ALTER TABLE tracked_repos ADD COLUMN error_since TEXT NOT NULL DEFAULT '';`},
+		{"tracked_repos", "last_ok_at", `ALTER TABLE tracked_repos ADD COLUMN last_ok_at TEXT NOT NULL DEFAULT '';`},
+	}); err != nil {
+		return err
 	}
 	backfills := []string{
 		`UPDATE tracked_repos

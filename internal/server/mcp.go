@@ -155,7 +155,7 @@ func (s *Server) mcpHandler() http.Handler {
 	}
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "bulk_update_repos",
-		Description: "Batch-update up to 50 Tracked Repos (group, priority, track_mode, update_cmd, note, or exclude) in one atomic config.yaml sync. Skips manually curated repos unless overwrite=true.",
+		Description: "Batch-update up to 50 Tracked Repos (group, priority, track_mode, homepage_override, update_cmd, note, or exclude) in one atomic config.yaml sync. Skips manually curated repos unless overwrite=true.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args bulkUpdateArgs) (*mcp.CallToolResult, any, error) {
 		if len(args.Items) > maxMCPBulkItems {
 			return nil, nil, fmt.Errorf("bulk_update_repos accepts at most %d items per call (got %d)", maxMCPBulkItems, len(args.Items))

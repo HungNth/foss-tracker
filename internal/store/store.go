@@ -273,7 +273,7 @@ func splitTopics(raw string) []string {
 
 func (s *Store) queryRepos(whereAndOrder string, args ...any) ([]domain.TrackedRepo, error) {
 	query := `
-		SELECT r.id, r.full_name, r.description, r.html_url, r.stars, r.language, r.topics,
+		SELECT r.id, r.full_name, r.description, r.html_url, r.homepage_url, r.homepage_override, r.stars, r.language, r.topics,
 			r.archived, r.is_private, r.group_id, r.priority, r.origin, r.track_mode,
 			r.include_prereleases, r.branch_override, r.update_cmd, r.note,
 			r.latest_kind, r.latest_label, r.latest_title, r.latest_summary, r.latest_body,
@@ -300,7 +300,7 @@ func (s *Store) queryRepos(whereAndOrder string, args ...any) ([]domain.TrackedR
 		var errKind, errSince, lastOK, lastFetched, kind, gistFiles string
 
 		if err := rows.Scan(
-			&r.ID, &r.FullName, &r.Description, &r.HTMLURL, &r.Stars, &r.Language, &topicsRaw,
+			&r.ID, &r.FullName, &r.Description, &r.HTMLURL, &r.HomepageURL, &r.HomepageOverride, &r.Stars, &r.Language, &topicsRaw,
 			&archived, &isPriv, &r.GroupID, &r.Priority, &origin, &mode,
 			&incPre, &r.BranchOverride, &r.UpdateCmd, &r.Note,
 			&lKind, &lLabel, &lTitle, &lSum, &lBody, &lPub, &lURL, &latestPre,
@@ -372,6 +372,7 @@ type RepoSnapshotUpdate struct {
 	CanonicalName string
 	Description   string
 	HTMLURL       string
+	HomepageURL   string
 	Stars         int
 	Language      string
 	Topics        []string
@@ -481,7 +482,7 @@ func (s *Store) ApplyRepoSnapshot(up RepoSnapshotUpdate) (bool, error) {
 	_, err = tx.Exec(`
 		UPDATE tracked_repos SET
 			gist_pushed_at = ?, gist_files = ?,
-			full_name = ?, description = ?, html_url = ?, stars = ?, language = ?, topics = ?,
+			full_name = ?, description = ?, html_url = ?, homepage_url = ?, stars = ?, language = ?, topics = ?,
 			archived = ?, is_private = ?,
 			latest_kind = ?, latest_label = ?, latest_title = ?, latest_summary = ?, latest_body = ?,
 			latest_published_at = ?, latest_url = ?, latest_is_prerelease = ?,
@@ -489,7 +490,7 @@ func (s *Store) ApplyRepoSnapshot(up RepoSnapshotUpdate) (bool, error) {
 			stale_release = ?, seen_label = ?, bootstrapped = ?,
 			status = 'ok', error_message = '', error_kind = '', error_since = '', last_ok_at = ?, last_fetched_at = ?
 		WHERE id = ?
-	`, up.GistPushedAt, gistFiles, targetName, up.Description, up.HTMLURL, up.Stars, up.Language, joinTopics(up.Topics),
+	`, up.GistPushedAt, gistFiles, targetName, up.Description, up.HTMLURL, up.HomepageURL, up.Stars, up.Language, joinTopics(up.Topics),
 		boolToInt(up.Archived), boolToInt(up.IsPrivate),
 		lKind, lLabel, lTitle, lSum, lBody, lPub, lURL, lPre,
 		bSHA, bMsg, bComm, bURL,

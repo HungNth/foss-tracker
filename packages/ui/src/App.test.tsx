@@ -31,7 +31,7 @@ import {
   type Update,
 } from "./types";
 import { normalizePageSize } from "./pageSize";
-import { channelRuleMatchesRepo, isDefaultFeedQuery, looksLikeGist, matchesFeedFilter, resolveRepositoryUrl } from "./utils";
+import { channelRuleMatchesRepo, isDefaultFeedQuery, looksLikeGist, matchesFeedFilter, normalizeHomepageInput, resolveRepositoryUrl } from "./utils";
 
 function cloneFeed(feed: FeedResponse): FeedResponse {
   return JSON.parse(JSON.stringify(feed)) as FeedResponse;
@@ -307,6 +307,11 @@ export function createTestAdapter(initial: FeedResponse = KNOWN_TOTALS_FEED): {
         }));
       }
       const { notification_channel_ids: _ignored, ...rest } = patch;
+      if (rest.homepage_override !== undefined) {
+        const res = normalizeHomepageInput(rest.homepage_override);
+        if (res.error) throw new Error(res.error);
+        rest.homepage_override = res.value;
+      }
       Object.assign(repo, rest);
       const hasConfigField =
         patch.group !== undefined ||
@@ -314,6 +319,7 @@ export function createTestAdapter(initial: FeedResponse = KNOWN_TOTALS_FEED): {
         patch.track_mode !== undefined ||
         patch.include_prereleases !== undefined ||
         patch.branch_override !== undefined ||
+        patch.homepage_override !== undefined ||
         patch.update_cmd !== undefined ||
         patch.note !== undefined;
       if (hasConfigField && repo.origin === "starred") repo.origin = "custom+starred";
@@ -561,16 +567,20 @@ describe("Ticket 07: Shared UI Monitoring Feed, KPIs, Navigation & Seen Actions"
     );
 
     const sidebar = screen.getByRole("complementary", { name: "Feed navigation" });
-    expect(within(sidebar).getByRole("button", { name: /Core Apps/i })).toHaveTextContent(
+    expect(within(sidebar).getByTestId("sidebar-group-total-core")).toHaveTextContent("2");
+    expect(within(sidebar).getByTestId("sidebar-group-unread-core")).toHaveTextContent(
       String(EXPECTED_KNOWN_TOTALS.groupUnread.core)
     );
-    expect(within(sidebar).getByRole("button", { name: /Dev & CLI/i })).toHaveTextContent(
+    expect(within(sidebar).getByTestId("sidebar-group-total-dev")).toHaveTextContent("4");
+    expect(within(sidebar).getByTestId("sidebar-group-unread-dev")).toHaveTextContent(
       String(EXPECTED_KNOWN_TOTALS.groupUnread.dev)
     );
-    expect(within(sidebar).getByRole("button", { name: /AI & Agents/i })).toHaveTextContent(
+    expect(within(sidebar).getByTestId("sidebar-group-total-ai")).toHaveTextContent("2");
+    expect(within(sidebar).getByTestId("sidebar-group-unread-ai")).toHaveTextContent(
       String(EXPECTED_KNOWN_TOTALS.groupUnread.ai)
     );
-    expect(within(sidebar).getByRole("button", { name: /GitHub Stars/i })).toHaveTextContent(
+    expect(within(sidebar).getByTestId("sidebar-group-total-stars")).toHaveTextContent("1");
+    expect(within(sidebar).getByTestId("sidebar-group-unread-stars")).toHaveTextContent(
       String(EXPECTED_KNOWN_TOTALS.groupUnread.stars)
     );
 
@@ -1162,8 +1172,10 @@ describe("In-Place Detail Drawer Save & Scroll Preservation (Ticket 02)", () => 
     const kpiSection = screen.getByRole("region", { name: "Key metrics" });
     expect(within(kpiSection).getByRole("button", { name: /P1 Unread/i })).toHaveTextContent("3");
     const sidebar = screen.getByRole("complementary", { name: "Feed navigation" });
-    expect(within(sidebar).getByRole("button", { name: /Dev & CLI/i })).toHaveTextContent("2");
-    expect(within(sidebar).getByRole("button", { name: /GitHub Stars/i })).toHaveTextContent("0");
+    expect(within(sidebar).getByTestId("sidebar-group-total-dev")).toHaveTextContent("5");
+    expect(within(sidebar).getByTestId("sidebar-group-unread-dev")).toHaveTextContent("2");
+    expect(within(sidebar).getByTestId("sidebar-group-total-stars")).toHaveTextContent("0");
+    expect(within(sidebar).queryByTestId("sidebar-group-unread-stars")).not.toBeInTheDocument();
 
     // Editing any field clears transient Saved state back to Save changes
     await user.type(within(drawer).getByLabelText("Note"), "!");
@@ -1200,7 +1212,8 @@ describe("In-Place Detail Drawer Save & Scroll Preservation (Ticket 02)", () => 
     await user.click(within(drawer).getByRole("button", { name: "Mark seen" }));
     await waitFor(() => expect(within(kpiSection).getByRole("button", { name: /Total Unread/i })).toHaveTextContent("4"));
     expect(within(kpiSection).getByRole("button", { name: /P1 Unread/i })).toHaveTextContent("1");
-    expect(within(sidebar).getByRole("button", { name: /Core Apps/i })).toHaveTextContent("0");
+    expect(within(sidebar).getByTestId("sidebar-group-total-core")).toHaveTextContent("2");
+    expect(within(sidebar).queryByTestId("sidebar-group-unread-core")).not.toBeInTheDocument();
     await user.click(within(drawer).getByRole("button", { name: "Close drawer" }));
 
     // 2. Refresh on error repo (owner/broken-repo, id=7) updates Sync Errors KPI (1->0) in place
@@ -2676,5 +2689,81 @@ describe("Server-Side Feed Pagination, Bulk Seen & Lazy Notifications Projection
     const calloutNever = within(drawer).getByTestId("drawer-error-callout");
     expect(calloutNever).toHaveTextContent("Sync error");
     expect(calloutNever).toHaveTextContent("Last accessibleNever");
+  });
+
+  it("displays and edits homepage URL only in DetailDrawer and renders Sidebar Group total + ↑ unread counts across Desktop and Mobile", async () => {
+    const user = userEvent.setup();
+    const feed = cloneFeed(KNOWN_TOTALS_FEED);
+    feed.repos.push(JSON.parse(JSON.stringify(GIST_FIXTURE_REPO)) as TrackedRepo);
+    const syncedFeed = recomputeStats(feed);
+
+    const { adapter } = createTestAdapter(syncedFeed);
+    const patchSpy = vi.spyOn(adapter, "patchRepo");
+
+    render(<App adapter={adapter} now={FIXTURE_NOW} />);
+    await screen.findByTestId("repo-card-1");
+
+    // 1. Cards & Compact must NOT expose homepage text/links
+    expect(within(screen.getByTestId("repo-card-1")).queryByText(/marticliment\.com/i)).not.toBeInTheDocument();
+    expect(within(screen.getByTestId("repo-card-2")).queryByText(/mise\.jdx\.dev/i)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Compact" }));
+    expect(within(screen.getByTestId("repo-row-2")).queryByText(/mise\.jdx\.dev/i)).not.toBeInTheDocument();
+
+    // 2. Desktop & Mobile Menu show Group total_count and conditional ↑ unread_count badge (absent when 0)
+    const desktopSidebar = screen.getByRole("complementary", { name: "Feed navigation" });
+    expect(within(desktopSidebar).getByTestId("sidebar-group-total-core")).toHaveTextContent("2");
+    expect(within(desktopSidebar).getByTestId("sidebar-group-unread-core")).toHaveTextContent("1");
+    expect(within(desktopSidebar).getByTestId("sidebar-group-total-dev")).toHaveTextContent("4");
+    expect(within(desktopSidebar).getByTestId("sidebar-group-unread-dev")).toHaveTextContent("1");
+
+    // Mark Devolutions/UniGetUI seen -> Core Apps keeps total=2 and drops ↑ unread badge in both Desktop & Mobile Menu
+    await user.click(within(screen.getByTestId("repo-row-1")).getByRole("button", { name: "Seen" }));
+    await waitFor(() => expect(within(desktopSidebar).queryByTestId("sidebar-group-unread-core")).not.toBeInTheDocument());
+    expect(within(desktopSidebar).getByTestId("sidebar-group-total-core")).toHaveTextContent("2");
+
+    await user.click(screen.getByRole("button", { name: "Menu" }));
+    const mobileMenu = await screen.findByRole("dialog", { name: "Navigation menu" });
+    expect(within(mobileMenu).getByTestId("mobile-group-total-core")).toHaveTextContent("2");
+    expect(within(mobileMenu).queryByTestId("mobile-group-unread-core")).not.toBeInTheDocument();
+    expect(within(mobileMenu).getByTestId("mobile-group-total-dev")).toHaveTextContent("4");
+    expect(within(mobileMenu).getByTestId("mobile-group-unread-dev")).toHaveTextContent("1");
+    await user.keyboard("{Escape}");
+
+    // 3. Detail Drawer displays synced homepage link, rejects unsafe URL, normalizes override, resets to GitHub, and works on Gists
+    await user.click(within(screen.getByTestId("repo-row-2")).getByRole("button", { name: "jdx/mise" }));
+    let drawer = await screen.findByRole("dialog", { name: "jdx/mise details" });
+    const syncedLink = within(drawer).getByTestId("drawer-repo-homepage");
+    expect(syncedLink).toHaveAttribute("href", "https://mise.jdx.dev/");
+    expect(syncedLink).toHaveTextContent("mise.jdx.dev");
+
+    const websiteInput = within(drawer).getByLabelText(/Website URL/i);
+    await user.clear(websiteInput);
+    await user.type(websiteInput, "javascript:alert(1)");
+    await user.click(within(drawer).getByRole("button", { name: "Save changes" }));
+    expect(await within(drawer).findByRole("alert")).toHaveTextContent(/http:\/\/ or https:\/\//i);
+    expect(patchSpy).not.toHaveBeenCalled();
+
+    await user.clear(websiteInput);
+    await user.type(websiteInput, "custom-mise.example.org/docs");
+    await user.click(within(drawer).getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(within(drawer).getByTestId("drawer-repo-homepage")).toHaveAttribute("href", "https://custom-mise.example.org/docs"));
+    expect(within(drawer).getByRole("button", { name: "Reset to GitHub" })).toBeInTheDocument();
+
+    // Reset back to GitHub URL
+    await user.click(within(drawer).getByRole("button", { name: "Reset to GitHub" }));
+    await user.click(within(drawer).getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(within(drawer).getByTestId("drawer-repo-homepage")).toHaveAttribute("href", "https://mise.jdx.dev/"));
+    await user.click(within(drawer).getByRole("button", { name: "Close drawer" }));
+
+    // Tracked Gist allows adding a manual Website URL override too
+    await user.click(within(desktopSidebar).getByRole("button", { name: /Gists/i }));
+    await waitFor(() => expect(screen.getByTestId("repo-row-11")).toBeInTheDocument());
+    await user.click(within(screen.getByTestId("repo-row-11")).getByRole("button", { name: /Handy shell prompt snippets/i }));
+    drawer = await screen.findByRole("dialog", { name: `${GIST_FIXTURE_REPO.full_name} details` });
+    expect(within(drawer).queryByTestId("drawer-repo-homepage")).not.toBeInTheDocument();
+    await user.type(within(drawer).getByLabelText(/Website URL/i), "notes.example.org/gist");
+    await user.click(within(drawer).getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(within(drawer).getByTestId("drawer-repo-homepage")).toHaveAttribute("href", "https://notes.example.org/gist"));
   });
 });

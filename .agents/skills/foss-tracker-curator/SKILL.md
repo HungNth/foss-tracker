@@ -9,7 +9,7 @@ Use the `foss-tracker` MCP server (`/mcp`) instead of loading or editing large `
 
 ## Canonical Domain Vocabulary
 
-- **Tracked Repo**: monitored repository (`origin`: `custom`, `starred`, or `custom+starred`) with `group`, `priority` (`1`=P1 High, `2`=P2 Medium, `3`=P3 Low), `track_mode` (`auto`, `release`, `tag`, `commit`), `topics` (read-only GitHub topics), `note`, and `update_cmd`.
+- **Tracked Repo**: monitored repository (`origin`: `custom`, `starred`, or `custom+starred`) with `group`, `priority` (`1`=P1 High, `2`=P2 Medium, `3`=P3 Low), `track_mode` (`auto`, `release`, `tag`, `commit`), `topics` (read-only GitHub topics), `homepage_url` (effective website: `homepage_override || homepage_url`), `homepage_override`, `note`, and `update_cmd`.
 - **Group**: ordered workflow category (`list_groups`, `upsert_group`).
 - **Excluded Repo**: noisy starred repo muted from star synchronization without unstarring on GitHub.
 - **Sync Error**: fetch failure (`status: "error"`) classified via `error_kind` (`not_found` for upstream 404/deleted/private repos/gists, `fetch_error` for other failures), preserving `last_ok_at`, `error_since`, `last_fetched_at`, and cached `Update History`. Filter via `search_repos(status="error", error_kind="not_found")` and inspect full details with `get_repo`.
@@ -25,7 +25,7 @@ Use the `foss-tracker` MCP server (`/mcp`) instead of loading or editing large `
 3. **Inspect sparse repositories selectively:**
    - Only call `get_repo_readme(id_or_repo=..., max_bytes=4000)` when a repository's `description` + `topics` + name are too sparse to tell what it does.
 4. **Apply curated batches with manual-edit protection:**
-   - Call `bulk_update_repos` in batches of 20–50 items setting `group`, `priority`, concise keyword-rich `note` (what it does + key use cases for future search), optional `update_cmd` (only when well-known and unambiguous), or `exclude=true` + `exclude_reason` for irrelevant/archived noise.
+   - Call `bulk_update_repos` in batches of 20–50 items setting `group`, `priority`, concise keyword-rich `note` (what it does + key use cases for future search), optional `homepage_override` (clear with `""`), optional `update_cmd` (only when well-known and unambiguous), or `exclude=true` + `exclude_reason` for irrelevant/archived noise.
    - Leave `overwrite` omitted (`false`) by default so manually curated Tracked Repos (custom edits, moved Groups, or existing notes) are never overwritten unless the user explicitly asks for re-classification.
    - Report `{ updated, skipped, errors }` counts clearly to the user after each batch or run.
 

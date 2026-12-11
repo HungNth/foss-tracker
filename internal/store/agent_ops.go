@@ -171,6 +171,7 @@ func (s *Store) QueryRepos(filter domain.RepoQueryFilter) (domain.RepoQueryRespo
 			FullName:     r.FullName,
 			Description:  r.Description,
 			HTMLURL:      r.HTMLURL,
+			HomepageURL:  r.EffectiveHomepageURL(),
 			Stars:        r.Stars,
 			Language:     r.Language,
 			Topics:       r.Topics,
@@ -271,6 +272,7 @@ func (s *Store) BulkUpdateRepos(req domain.BulkUpdateRequest, now time.Time) (do
 			trackMode          string
 			includePrereleases int
 			branchOverride     string
+			homepageOverride   string
 			updateCmd          string
 			note               string
 			kind               string
@@ -278,14 +280,14 @@ func (s *Store) BulkUpdateRepos(req domain.BulkUpdateRequest, now time.Time) (do
 		var qErr error
 		if item.ID > 0 {
 			qErr = tx.QueryRow(`
-				SELECT id, full_name, group_id, priority, origin, track_mode, include_prereleases, branch_override, update_cmd, note, kind
+				SELECT id, full_name, group_id, priority, origin, track_mode, include_prereleases, branch_override, homepage_override, update_cmd, note, kind
 				FROM tracked_repos WHERE id = ?
-			`, item.ID).Scan(&id, &fullName, &groupID, &priority, &origin, &trackMode, &includePrereleases, &branchOverride, &updateCmd, &note, &kind)
+			`, item.ID).Scan(&id, &fullName, &groupID, &priority, &origin, &trackMode, &includePrereleases, &branchOverride, &homepageOverride, &updateCmd, &note, &kind)
 		} else if label != "" {
 			qErr = tx.QueryRow(`
-				SELECT id, full_name, group_id, priority, origin, track_mode, include_prereleases, branch_override, update_cmd, note, kind
+				SELECT id, full_name, group_id, priority, origin, track_mode, include_prereleases, branch_override, homepage_override, update_cmd, note, kind
 				FROM tracked_repos WHERE full_name = ? COLLATE NOCASE
-			`, label).Scan(&id, &fullName, &groupID, &priority, &origin, &trackMode, &includePrereleases, &branchOverride, &updateCmd, &note, &kind)
+			`, label).Scan(&id, &fullName, &groupID, &priority, &origin, &trackMode, &includePrereleases, &branchOverride, &homepageOverride, &updateCmd, &note, &kind)
 		} else {
 			resp.Errors = append(resp.Errors, domain.BulkErrorItem{Repo: label, Error: "id or repo is required"})
 			continue
@@ -302,6 +304,7 @@ func (s *Store) BulkUpdateRepos(req domain.BulkUpdateRequest, now time.Time) (do
 		if !req.Overwrite {
 			isManuallyCurated := origin != string(domain.OriginStarred) ||
 				strings.TrimSpace(note) != "" ||
+				strings.TrimSpace(homepageOverride) != "" ||
 				(settings.StarsDefaultGroup != "" && groupID != settings.StarsDefaultGroup)
 			if isManuallyCurated {
 				resp.Skipped = append(resp.Skipped, domain.BulkSkippedItem{
@@ -369,6 +372,14 @@ func (s *Store) BulkUpdateRepos(req domain.BulkUpdateRequest, now time.Time) (do
 		if item.BranchOverride != nil {
 			branchOverride = strings.TrimSpace(*item.BranchOverride)
 		}
+		if item.HomepageOverride != nil {
+			normalized, err := domain.NormalizeHomepageURL(*item.HomepageOverride)
+			if err != nil {
+				resp.Errors = append(resp.Errors, domain.BulkErrorItem{Repo: fullName, Error: err.Error()})
+				continue
+			}
+			homepageOverride = normalized
+		}
 		if item.UpdateCmd != nil {
 			updateCmd = strings.TrimSpace(*item.UpdateCmd)
 		}
@@ -384,9 +395,9 @@ func (s *Store) BulkUpdateRepos(req domain.BulkUpdateRequest, now time.Time) (do
 		if _, err := tx.Exec(`
 			UPDATE tracked_repos
 			SET group_id = ?, priority = ?, origin = ?, track_mode = ?,
-				include_prereleases = ?, branch_override = ?, update_cmd = ?, note = ?
+				include_prereleases = ?, branch_override = ?, homepage_override = ?, update_cmd = ?, note = ?
 			WHERE id = ?
-		`, groupID, int(priority), newOrigin, trackMode, includePrereleases, branchOverride, updateCmd, note, id); err != nil {
+		`, groupID, int(priority), newOrigin, trackMode, includePrereleases, branchOverride, homepageOverride, updateCmd, note, id); err != nil {
 			return domain.BulkUpdateResponse{}, err
 		}
 		resp.Updated = append(resp.Updated, fullName)

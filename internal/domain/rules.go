@@ -1,6 +1,8 @@
 package domain
 
 import (
+	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -303,4 +305,53 @@ func InferErrorKind(errMsg string) ErrorKind {
 		return ErrorKindNotFound
 	}
 	return ErrorKindFetchError
+}
+
+func isValidHomepageHost(host string) bool {
+	if host == "" || strings.HasPrefix(host, ".") || strings.HasSuffix(host, ".") || strings.Contains(host, "..") {
+		return false
+	}
+	return strings.EqualFold(host, "localhost") || strings.Contains(host, ".")
+}
+
+// NormalizeHomepageURL trims and validates a repository homepage URL, prepending https:// to bare domains
+// and rejecting non-HTTP(S) schemes or malformed values.
+func NormalizeHomepageURL(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	if strings.ContainsAny(trimmed, " \t\r\n") {
+		return "", fmt.Errorf("homepage URL must not contain whitespace")
+	}
+	lower := strings.ToLower(trimmed)
+	candidate := trimmed
+	if !strings.HasPrefix(lower, "https://") && !strings.HasPrefix(lower, "http://") {
+		beforeSlash := lower
+		if idx := strings.IndexAny(beforeSlash, "/?#"); idx != -1 {
+			beforeSlash = beforeSlash[:idx]
+		}
+		if scheme, _, hasColon := strings.Cut(lower, ":"); hasColon && !strings.Contains(scheme, "/") && !strings.Contains(scheme, ".") && scheme != "localhost" {
+			return "", fmt.Errorf("homepage URL must use http:// or https://")
+		}
+		if !strings.Contains(beforeSlash, ".") && beforeSlash != "localhost" && !strings.HasPrefix(beforeSlash, "localhost:") {
+			return "", fmt.Errorf("invalid homepage URL %q", raw)
+		}
+		candidate = "https://" + trimmed
+	}
+	parsed, err := url.Parse(candidate)
+	if err != nil {
+		return "", fmt.Errorf("invalid homepage URL: %w", err)
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return "", fmt.Errorf("homepage URL must use http:// or https://")
+	}
+	if parsed.User != nil {
+		return "", fmt.Errorf("invalid homepage URL userinfo")
+	}
+	host := parsed.Hostname()
+	if !isValidHomepageHost(host) {
+		return "", fmt.Errorf("invalid homepage URL host %q", host)
+	}
+	return parsed.String(), nil
 }
