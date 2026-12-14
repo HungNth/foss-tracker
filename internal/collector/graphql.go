@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -57,12 +58,15 @@ type RepoFetchResult struct {
 
 // Client queries the GitHub GraphQL API.
 type Client struct {
-	endpoint       string
-	token          string
-	httpClient     *http.Client
-	batchSize      int
-	tagBatchSize   int
-	retryBaseDelay time.Duration
+	endpoint          string
+	token             string
+	httpClient        *http.Client
+	batchSize         int
+	tagBatchSize      int
+	retryBaseDelay    time.Duration
+	rateMu            sync.Mutex
+	restRateRemaining int
+	restRateReset     time.Time
 }
 
 // NewClient constructs a GitHub GraphQL client.
@@ -74,12 +78,13 @@ func NewClient(endpoint, token string, httpClient *http.Client) *Client {
 		httpClient = &http.Client{Timeout: 30 * time.Second}
 	}
 	return &Client{
-		endpoint:       endpoint,
-		token:          token,
-		httpClient:     httpClient,
-		batchSize:      DefaultBatchSize,
-		tagBatchSize:   DefaultTagBatchSize,
-		retryBaseDelay: defaultRetryBaseDelay,
+		endpoint:          endpoint,
+		token:             token,
+		httpClient:        httpClient,
+		batchSize:         DefaultBatchSize,
+		tagBatchSize:      DefaultTagBatchSize,
+		retryBaseDelay:    defaultRetryBaseDelay,
+		restRateRemaining: -1,
 	}
 }
 

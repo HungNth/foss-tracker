@@ -26,6 +26,7 @@ import {
   type PatchRepoInput,
   type RuntimeAdapter,
   type Settings,
+  type StarGrowthResponse,
   type SyncRun,
   type TrackedRepo,
   type Update,
@@ -94,6 +95,7 @@ export function createTestAdapter(initial: FeedResponse = KNOWN_TOTALS_FEED): {
     syncCount: number;
     channels: NotificationChannel[];
     deliveries: Record<number, NotificationDelivery[]>;
+    starGrowth: Record<number, StarGrowthResponse>;
   };
 } {
   const state = {
@@ -102,6 +104,7 @@ export function createTestAdapter(initial: FeedResponse = KNOWN_TOTALS_FEED): {
     excluded: [] as ExcludedRepo[],
     channels: [] as NotificationChannel[],
     deliveries: {} as Record<number, NotificationDelivery[]>,
+    starGrowth: {} as Record<number, StarGrowthResponse>,
     settings: {
       stars_enabled: true,
       stars_default_group: "stars",
@@ -202,6 +205,24 @@ export function createTestAdapter(initial: FeedResponse = KNOWN_TOTALS_FEED): {
     },
     async fetchUpdates(repoId) {
       return state.updates[repoId] ?? [];
+    },
+    async fetchStarGrowth(repoId, options) {
+      void options;
+      const custom = state.starGrowth[repoId];
+      if (custom) return custom;
+      const repo = state.feed.repos.find((r) => r.id === repoId);
+      if (!repo || repo.kind === "gist") throw new Error("not found");
+      return {
+        repo_id: repoId,
+        current_stars: repo.stars,
+        source: "unavailable",
+        windows: {
+          d1: { delta: null, percent: null },
+          d7: { delta: null, percent: null },
+          d30: { delta: null, percent: null },
+        },
+        daily_series: [],
+      };
     },
     async fetchNotificationRepos(): Promise<NotificationRepoOption[]> {
       return [...state.feed.repos]
@@ -2855,5 +2876,110 @@ describe("Server-Side Feed Pagination, Bulk Seen & Lazy Notifications Projection
       if (origClipboardDescriptor) Object.defineProperty(navigator, "clipboard", origClipboardDescriptor);
       else Reflect.deleteProperty(navigator, "clipboard");
     }
+  });
+
+  it("displays Star Growth card with 24h/7d/30d deltas, sparkline, tooltips, force refresh, offline fallback, and gist omission", async () => {
+    const user = userEvent.setup();
+    const feed = cloneFeed(KNOWN_TOTALS_FEED);
+    feed.repos.push(JSON.parse(JSON.stringify(GIST_FIXTURE_REPO)) as TrackedRepo);
+    const { adapter, state } = createTestAdapter(recomputeStats(feed));
+    state.starGrowth[1] = {
+      repo_id: 1,
+      current_stars: 27500,
+      source: "github_history",
+      fetched_at: "2026-12-04T11:30:00Z",
+      as_of_date: "2026-12-03",
+      windows: {
+        d1: { delta: 42, percent: 0.2 },
+        d7: { delta: 310, percent: 1.1 },
+        d30: { delta: 1250, percent: 4.8 },
+      },
+      daily_series: [
+        { date: "2026-12-01", delta: 35 },
+        { date: "2026-12-02", delta: 50 },
+        { date: "2026-12-03", delta: 42 },
+      ],
+    };
+    state.starGrowth[2] = {
+      repo_id: 2,
+      current_stars: 12000,
+      source: "local_snapshots",
+      earliest_snapshot_at: "2026-12-02T10:00:00Z",
+      windows: {
+        d1: { delta: -3, percent: -0.02, baseline_at: "2026-12-03T12:00:00Z" },
+        d7: { delta: 0, percent: 0, baseline_at: "2026-11-27T12:00:00Z" },
+        d30: { delta: null, percent: null },
+      },
+      daily_series: [
+        { date: "2026-12-02", delta: 3 },
+        { date: "2026-12-03", delta: -3 },
+      ],
+    };
+
+    const fetchStarGrowthSpy = vi.spyOn(adapter, "fetchStarGrowth");
+    render(<App adapter={adapter} now={FIXTURE_NOW} />);
+    await waitFor(() => expect(screen.getByTestId("repo-card-1")).toBeInTheDocument());
+
+    // Cards/Compact views omit Star Growth
+    expect(screen.queryByTestId("drawer-star-growth")).not.toBeInTheDocument();
+
+    // Open Devolutions/UniGetUI Detail Drawer -> Star Growth sits below Quick Actions and above config form
+    await user.click(within(screen.getByTestId("repo-card-1")).getByRole("button", { name: "Devolutions/UniGetUI" }));
+    let drawer = await screen.findByRole("dialog", { name: "Devolutions/UniGetUI details" });
+    const growthCard = await within(drawer).findByTestId("drawer-star-growth");
+    const refreshBtn = within(drawer).getByRole("button", { name: "Refresh" });
+    const groupSelect = within(drawer).getByLabelText("Group");
+    expect(refreshBtn.compareDocumentPosition(growthCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(growthCard.compareDocumentPosition(groupSelect) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    await waitFor(() => expect(within(growthCard).getByTestId("star-growth-source")).toHaveTextContent("GitHub history"));
+    expect(within(growthCard).getByTestId("star-growth-24h")).toHaveTextContent("+42");
+    expect(within(growthCard).getByTestId("star-growth-24h").querySelector(".text-up")).toBeInTheDocument();
+    expect(within(growthCard).getByTestId("star-growth-7d")).toHaveTextContent("+310");
+    expect(within(growthCard).getByTestId("star-growth-30d")).toHaveTextContent("+1,250");
+    expect(within(growthCard).getByTestId("star-growth-24h")).toHaveAttribute("title", expect.stringContaining("+0.2%"));
+    expect(within(growthCard).getByTestId("star-growth-24h")).toHaveAttribute("title", expect.stringContaining("2026-12-03"));
+    expect(within(growthCard).getByTestId("star-growth-sparkline")).toBeInTheDocument();
+
+    // Clicking Refresh triggers force: true and updates values in place without closing drawer
+    state.starGrowth[1] = {
+      ...state.starGrowth[1],
+      windows: {
+        ...state.starGrowth[1].windows,
+        d1: { delta: 55, percent: 0.2 },
+      },
+    };
+    await user.click(refreshBtn);
+    await waitFor(() => expect(fetchStarGrowthSpy).toHaveBeenCalledWith(1, { force: true }));
+    await waitFor(() => expect(within(growthCard).getByTestId("star-growth-24h")).toHaveTextContent("+55"));
+
+    // Switch to jdx/mise: negative -3 and zero 0 use muted tone, missing 30d renders "—" with earliest_snapshot_at tooltip
+    await user.click(within(drawer).getByRole("button", { name: "Close drawer" }));
+    await user.click(within(screen.getByTestId("repo-card-2")).getByRole("button", { name: "jdx/mise" }));
+    drawer = await screen.findByRole("dialog", { name: "jdx/mise details" });
+    const miseGrowth = await within(drawer).findByTestId("drawer-star-growth");
+    await waitFor(() => expect(within(miseGrowth).getByTestId("star-growth-source")).toHaveTextContent("Local snapshots"));
+    expect(within(miseGrowth).getByTestId("star-growth-24h")).toHaveTextContent("-3");
+    expect(within(miseGrowth).getByTestId("star-growth-24h").querySelector(".text-muted")).toBeInTheDocument();
+    expect(within(miseGrowth).getByTestId("star-growth-7d")).toHaveTextContent("0");
+    expect(within(miseGrowth).getByTestId("star-growth-30d")).toHaveTextContent("—");
+    expect(within(miseGrowth).getByTestId("star-growth-30d")).toHaveAttribute("title", expect.stringContaining("Needs 30 days of snapshots"));
+
+    // Error resilience: endpoint failure shows calm inline unavailable state without breaking drawer
+    await user.click(within(drawer).getByRole("button", { name: "Close drawer" }));
+    fetchStarGrowthSpy.mockRejectedValueOnce(new Error("Offline"));
+    await user.click(within(screen.getByTestId("repo-card-3")).getByRole("button", { name: "astral-sh/uv" }));
+    drawer = await screen.findByRole("dialog", { name: "astral-sh/uv details" });
+    const uvGrowth = await within(drawer).findByTestId("drawer-star-growth");
+    await waitFor(() => expect(within(uvGrowth).getByTestId("star-growth-source")).toHaveTextContent("Unavailable"));
+    expect(within(drawer).queryByRole("alert")).not.toBeInTheDocument();
+
+    // Tracked Gist Detail Drawer omits Star Growth completely
+    await user.click(within(drawer).getByRole("button", { name: "Close drawer" }));
+    await user.click(within(screen.getByRole("complementary", { name: "Feed navigation" })).getByRole("button", { name: /Gists/i }));
+    await waitFor(() => expect(screen.getByTestId("repo-card-11")).toBeInTheDocument());
+    await user.click(within(screen.getByTestId("repo-card-11")).getByRole("button", { name: /Handy shell prompt snippets/i }));
+    const gistDrawer = await screen.findByRole("dialog", { name: `${GIST_FIXTURE_REPO.full_name} details` });
+    expect(within(gistDrawer).queryByTestId("drawer-star-growth")).not.toBeInTheDocument();
   });
 });

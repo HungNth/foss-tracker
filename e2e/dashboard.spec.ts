@@ -2145,3 +2145,287 @@ repos:
     }
   });
 });
+
+test.describe("Real-Binary Star Growth in Detail Drawer E2E", () => {
+  test("displays 24h/7d/30d Star Growth and sparkline in Detail Drawer (Desktop & 375px Mobile, Dark & Light), refreshes in place, handles 404 fallback, and omits for Gists", async ({
+    browser,
+  }) => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "foss-tracker-sg-e2e-"));
+    const binPath = path.join(tmpRoot, "foss-tracker-sg");
+    let mockGhSrv: http.Server | undefined;
+    let proc: ChildProcess | undefined;
+    let alphaDailyStars = 10;
+    let breakBroken = false;
+    const gistId = "fedcba9876543210fedcba9876543210";
+
+    const buildHistoryWeeks = (dailyVal: number) => {
+      const now = new Date();
+      const todayUTC = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+      const dow = new Date(todayUTC).getUTCDay();
+      const sunThisWeekSec = Math.floor((todayUTC - dow * 86400_000) / 1000);
+      const weeks = [];
+      for (let w = 0; w < 6; w++) {
+        const days = [0, 0, 0, 0, 0, 0, 0];
+        const limit = w === 0 ? dow + 1 : 7;
+        for (let i = 0; i < limit; i++) {
+          days[i] = dailyVal;
+        }
+        weeks.push({
+          week: sunThisWeekSec - w * 7 * 86400,
+          total: days.reduce((a, b) => a + b, 0),
+          days,
+        });
+      }
+      return weeks;
+    };
+
+    try {
+      execSync("pnpm build:web", { cwd: REPO_ROOT, stdio: "inherit" });
+      execSync(`go build -o ${binPath} ./cmd/server`, {
+        cwd: REPO_ROOT,
+        env: { ...process.env, CGO_ENABLED: "0" },
+        stdio: "inherit",
+      });
+
+      mockGhSrv = http.createServer(async (req, res) => {
+        const urlPath = (req.url ?? "").split("?")[0];
+        if (req.method === "GET" && urlPath === "/repos/org/alpha/stargazers/history") {
+          res.writeHead(200, { "Content-Type": "application/json", "X-RateLimit-Remaining": "4900" });
+          res.end(JSON.stringify(buildHistoryWeeks(alphaDailyStars)));
+          return;
+        }
+        if (req.method === "GET" && urlPath.startsWith("/gists/starred")) {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify([]));
+          return;
+        }
+        if (req.method === "GET" && urlPath === `/gists/${gistId}`) {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ id: gistId, owner: { login: "octocat" } }));
+          return;
+        }
+        if (req.method === "GET" && urlPath === `/gists/${gistId}/commits`) {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify([
+              {
+                version: "abcdef1234567890abcdef1234567890abcdef12",
+                committed_at: new Date(Date.now() - 2 * 3600 * 1000).toISOString(),
+                change_status: { additions: 3, deletions: 1, total: 4 },
+              },
+            ])
+          );
+          return;
+        }
+
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) chunks.push(chunk as Buffer);
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}") as { query?: string };
+        const q = body.query ?? "";
+        const data: Record<string, unknown> = {};
+        const errors: Array<{ type?: string; message: string; path: string[] }> = [];
+
+        if (q.includes("StarredRepos")) {
+          data.viewer = {
+            starredRepositories: { pageInfo: { hasNextPage: false, endCursor: "" }, nodes: [] },
+          };
+        } else if (q.includes("BatchGists")) {
+          const gMatches = [...q.matchAll(/(g\d+):\s*user\(login:\s*"([^"]+)"\)\s*\{\s*gist\(name:\s*"([^"]+)"\)/g)];
+          for (const [, alias, owner, id] of gMatches) {
+            data[alias] = {
+              gist: {
+                name: id,
+                description: "E2E Gist item",
+                pushedAt: new Date(Date.now() - 2 * 3600 * 1000).toISOString(),
+                isPublic: true,
+                owner: { login: owner },
+                files: [{ name: "snippet.sh", language: { name: "Shell" } }],
+              },
+            };
+          }
+        } else if (q.includes("BatchRepos")) {
+          const matches = [...q.matchAll(/(r\d+):\s*repository\(owner:\s*"([^"]+)",\s*name:\s*"([^"]+)"\)/g)];
+          for (const [, alias, owner, name] of matches) {
+            const full = `${owner}/${name}`;
+            if (full === "org/alpha") {
+              data[alias] = {
+                nameWithOwner: "org/alpha",
+                description: "Alpha momentum repo",
+                url: "https://github.com/org/alpha",
+                stargazerCount: 2500,
+                releases: {
+                  nodes: [
+                    {
+                      tagName: "v1.0.0",
+                      name: "Release v1.0.0",
+                      url: "https://github.com/org/alpha/releases/tag/v1.0.0",
+                      publishedAt: new Date(Date.now() - 3600 * 1000).toISOString(),
+                    },
+                  ],
+                },
+              };
+            } else if (full === "org/broken") {
+              if (breakBroken) {
+                data[alias] = null;
+                errors.push({ type: "NOT_FOUND", message: "Could not resolve to a Repository", path: [alias] });
+              } else {
+                data[alias] = {
+                  nameWithOwner: "org/broken",
+                  description: "Repo soon 404",
+                  url: "https://github.com/org/broken",
+                  stargazerCount: 400,
+                  releases: {
+                    nodes: [
+                      {
+                        tagName: "v0.9.0",
+                        name: "Release v0.9.0",
+                        url: "https://github.com/org/broken/releases/tag/v0.9.0",
+                        publishedAt: new Date(Date.now() - 5 * 24 * 3600 * 1000).toISOString(),
+                      },
+                    ],
+                  },
+                };
+              }
+            } else {
+              data[alias] = null;
+            }
+          }
+        }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ data, errors }));
+      });
+      await new Promise<void>((resolve) => mockGhSrv!.listen(0, "127.0.0.1", resolve));
+      const ghPort = (mockGhSrv.address() as { port: number }).port;
+
+      const apiPort = await new Promise<number>((resolve) => {
+        const s = http.createServer();
+        s.listen(0, "127.0.0.1", () => {
+          const p = (s.address() as { port: number }).port;
+          s.close(() => resolve(p));
+        });
+      });
+      const url = `http://127.0.0.1:${apiPort}`;
+      const seedYaml = path.join(tmpRoot, "config.yaml");
+      fs.writeFileSync(
+        seedYaml,
+        `schedule_hours: 3
+stars:
+  enabled: false
+  default_group: stars
+  default_priority: 3
+  exclude_private: true
+groups:
+  - id: tools
+    name: Tools
+    order: 1
+  - id: stars
+    name: GitHub Stars
+    order: 99
+repos:
+  - repo: org/alpha
+    group: tools
+    priority: 1
+  - repo: org/broken
+    group: tools
+    priority: 2
+`
+      );
+
+      proc = spawn(binPath, [], {
+        env: {
+          ...process.env,
+          DB_PATH: path.join(tmpRoot, "sg-e2e.db"),
+          CONFIG_PATH: seedYaml,
+          LISTEN_ADDR: `127.0.0.1:${apiPort}`,
+          GITHUB_TOKEN: "e2e-gh-token",
+          GITHUB_GRAPHQL_URL: `http://127.0.0.1:${ghPort}`,
+        },
+        stdio: "inherit",
+      });
+
+      for (let i = 0; i < 40; i++) {
+        try {
+          const r = await fetch(`${url}/api/health`);
+          if (r.ok) break;
+        } catch {
+          // retry
+        }
+        await new Promise((r) => setTimeout(r, 150));
+      }
+
+      // Add Tracked Gist via API, then Sync 1 (healthy) + Sync 2 (org/broken enters 404 Sync Error state)
+      const gistCreate = await fetch(`${url}/api/repos`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          repo: `https://gist.github.com/octocat/${gistId}`,
+          group: "tools",
+          priority: 3,
+          track_mode: "commit",
+        }),
+      });
+      expect(gistCreate.ok).toBe(true);
+      await fetch(`${url}/api/sync`, { method: "POST" });
+      breakBroken = true;
+      await fetch(`${url}/api/sync`, { method: "POST" });
+
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      const page = await context.newPage();
+      await page.goto(url);
+
+      // 1. Desktop Dark: open org/alpha Detail Drawer -> verify Star Growth placement, values, sparkline, and Refresh force reload
+      await page.getByTestId("repo-card-1").getByRole("button", { name: "org/alpha" }).click();
+      const drawer = page.getByRole("dialog", { name: "org/alpha details" });
+      const growthCard = drawer.getByTestId("drawer-star-growth");
+      await expect(growthCard).toBeVisible();
+      await expect(growthCard.getByTestId("star-growth-source")).toHaveText("GitHub history");
+      await expect(growthCard.getByTestId("star-growth-24h")).toContainText("+10");
+      await expect(growthCard.getByTestId("star-growth-7d")).toContainText("+70");
+      await expect(growthCard.getByTestId("star-growth-30d")).toContainText("+300");
+      await expect(growthCard.getByTestId("star-growth-sparkline")).toBeVisible();
+
+      // Verify Light theme renders cleanly too, and Refresh updates Star Growth in place
+      await drawer.getByRole("button", { name: "Close drawer" }).click();
+      await page.getByRole("button", { name: "Light theme" }).click();
+      await page.getByTestId("repo-card-1").getByRole("button", { name: "org/alpha" }).click();
+      alphaDailyStars = 25;
+      await drawer.getByRole("button", { name: "Refresh" }).click();
+      await expect(growthCard.getByTestId("star-growth-24h")).toContainText("+25");
+      await expect(growthCard.getByTestId("star-growth-7d")).toContainText("+175");
+      await expect(growthCard.getByTestId("star-growth-30d")).toContainText("+750");
+
+      // 2. Phone (375x812): zero horizontal overflow with Star Growth visible
+      await page.setViewportSize({ width: 375, height: 812 });
+      const overflow = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+      }));
+      expect(overflow.scrollWidth).toBe(overflow.innerWidth);
+      await drawer.getByRole("button", { name: "Close drawer" }).click();
+      await page.setViewportSize({ width: 1440, height: 900 });
+
+      // 3. 404 Sync Error repo shows honest Unavailable / — without breaking drawer
+      await page.getByTestId("repo-card-2").getByRole("button", { name: "org/broken" }).click();
+      const brokenDrawer = page.getByRole("dialog", { name: "org/broken details" });
+      const brokenGrowth = brokenDrawer.getByTestId("drawer-star-growth");
+      await expect(brokenGrowth.getByTestId("star-growth-source")).toHaveText("Unavailable");
+      await expect(brokenGrowth.getByTestId("star-growth-24h")).toContainText("—");
+      await expect(brokenGrowth.getByTestId("star-growth-7d")).toContainText("—");
+      await expect(brokenGrowth.getByTestId("star-growth-30d")).toContainText("—");
+      await brokenDrawer.getByRole("button", { name: "Close drawer" }).click();
+
+      // 4. Tracked Gist Detail Drawer completely omits Star Growth
+      await page.getByTestId("repo-card-3").getByRole("button", { name: /E2E Gist item/i }).click();
+      const gistDrawer = page.getByRole("dialog", { name: `octocat/${gistId} details` });
+      await expect(gistDrawer).toBeVisible();
+      await expect(gistDrawer.getByTestId("drawer-star-growth")).toHaveCount(0);
+
+      await context.close();
+    } finally {
+      proc?.kill("SIGTERM");
+      mockGhSrv?.closeAllConnections?.();
+      mockGhSrv?.close();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+});

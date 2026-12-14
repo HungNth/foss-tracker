@@ -93,6 +93,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("DELETE /api/repos/{id}", s.handleDeleteRepo)
 	s.mux.HandleFunc("POST /api/repos/{id}/refresh", s.handleRefreshRepo)
 	s.mux.HandleFunc("GET /api/repos/{id}/updates", s.handleGetRepoUpdates)
+	s.mux.HandleFunc("GET /api/repos/{id}/star-growth", s.handleGetRepoStarGrowth)
 	s.mux.HandleFunc("GET /api/repos/{id}/readme", s.handleGetRepoReadme)
 	s.mux.HandleFunc("POST /api/repos/{id}/seen", s.handleMarkRepoSeen)
 	s.mux.HandleFunc("POST /api/seen/bulk", s.handleBulkMarkSeen)

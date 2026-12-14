@@ -305,6 +305,7 @@ func (s *Syncer) executeFullSync(ctx context.Context, trigger string) (*domain.S
 	}
 
 	finished := s.currentNow()
+	_ = s.store.CompactStarSnapshots(finished)
 	if err := s.store.FinishSyncRun(runID, status, checked, errCount, errMsg, finished); err != nil {
 		return nil, err
 	}
@@ -446,6 +447,57 @@ func (s *Syncer) emitNewUpdates(repoIDs []int64) {
 	}
 }
 
+const starHistoryCacheTTL = 6 * time.Hour
+
+// GetRepoStarGrowth resolves 24h, 7d, and 30d Star Growth for a Tracked Repo using
+// graduated local Star Snapshots, on-demand GitHub /stargazers/history (6h TTL), and ordered fallback.
+func (s *Syncer) GetRepoStarGrowth(ctx context.Context, repoID int64, force bool) (domain.StarGrowthResponse, error) {
+	repo, err := s.store.GetTrackedRepo(repoID)
+	if err != nil {
+		return domain.StarGrowthResponse{}, err
+	}
+	if repo.Kind == domain.ItemGist {
+		return domain.StarGrowthResponse{}, fmt.Errorf("%w: gists have no star growth", store.ErrNotFound)
+	}
+
+	now := s.currentNow().UTC()
+	snapshots, err := s.store.ListStarSnapshots(repo.ID)
+	if err != nil {
+		return domain.StarGrowthResponse{}, err
+	}
+	localResp, graduated, coveredCount := domain.ComputeLocalStarGrowth(repo.ID, repo.Stars, snapshots, now)
+	if graduated {
+		return localResp, nil
+	}
+
+	cache, _ := s.store.GetStarHistoryCache(repo.ID)
+	if !force && cache != nil && now.Sub(cache.FetchedAt) < starHistoryCacheTTL && len(cache.Days) > 0 {
+		return domain.ComputeGitHubStarGrowth(repo.ID, repo.Stars, cache.Days, cache.AsOfDate, cache.FetchedAt, domain.StarGrowthSourceGitHubHistory), nil
+	}
+
+	canFetchRemote := !(repo.Status == "error" && repo.ErrorKind == domain.ErrorKindNotFound) && !s.client.isRESTRateLimited(now)
+	if canFetchRemote {
+		days, asOfDate, fetchErr := s.client.FetchRepoStarHistory(ctx, repo.FullName, now)
+		if fetchErr == nil && len(days) > 0 {
+			_ = s.store.UpsertStarHistoryCache(store.StarHistoryCacheEntry{
+				RepoID:    repo.ID,
+				FetchedAt: now,
+				AsOfDate:  asOfDate,
+				Days:      days,
+			})
+			return domain.ComputeGitHubStarGrowth(repo.ID, repo.Stars, days, asOfDate, now, domain.StarGrowthSourceGitHubHistory), nil
+		}
+	}
+
+	if coveredCount > 0 {
+		return localResp, nil
+	}
+	if cache != nil && len(cache.Days) > 0 {
+		return domain.ComputeGitHubStarGrowth(repo.ID, repo.Stars, cache.Days, cache.AsOfDate, cache.FetchedAt, domain.StarGrowthSourceGitHubHistoryCached), nil
+	}
+	return localResp, nil
+}
+
 // FetchRepoReadme resolves a Tracked Repo by ID or owner/name and fetches its README on demand without storing it.
 func (s *Syncer) FetchRepoReadme(ctx context.Context, ref string, maxBytes int) (domain.RepoReadmeResponse, error) {
 	repo, err := s.store.GetTrackedRepoByRef(ref)
@@ -491,9 +543,9 @@ func (s *Syncer) persistFetchedRepo(repo domain.TrackedRepo, fetched *domain.Fet
 		IsPrivate:     fetched.IsPrivate,
 		Latest:        latest,
 		BranchCommit:  branchActivity,
-		StaleRelease:  stale,
-		History:       history,
-		FetchedAt:     fetchedAt,
+		StaleRelease: stale,
+		History:      history,
+		FetchedAt:    fetchedAt,
 	})
 }
 

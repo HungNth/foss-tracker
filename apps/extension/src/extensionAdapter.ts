@@ -26,6 +26,7 @@ import {
   type PatchRepoInput,
   type RuntimeAdapter,
   type Settings,
+  type StarGrowthResponse,
   type SyncRun,
   type TrackedRepo,
   type Update,
@@ -160,6 +161,10 @@ export function createExtensionAdapter(deps: ExtensionAdapterDeps = {}): Runtime
     async fetchUpdates(repoId) {
       const res = await request<{ updates: Update[] }>(`/api/repos/${repoId}/updates`);
       return res.updates;
+    },
+    fetchStarGrowth(repoId, options) {
+      const qs = options?.force ? "?force=1" : "";
+      return request<StarGrowthResponse>(`/api/repos/${repoId}/star-growth${qs}`);
     },
     async fetchNotificationRepos() {
       const res = await request<{ repos: NotificationRepoOption[] }>("/api/notifications/repos");

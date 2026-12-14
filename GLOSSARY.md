@@ -22,6 +22,14 @@ _Avoid_: Source type, kind
 The number of GitHub users who have starred a Tracked Repo, synced as repository metadata during each Sync Run; Tracked Gists do not have a Star Count.
 _Avoid_: Stars (when ambiguous with GitHub Stars), stargazers, popularity
 
+**Star Growth**:
+The change in a Tracked Repo's Star Count over a trailing window (`24h`, `7d`, or `30d`), used to evaluate repository momentum; Tracked Gists do not have Star Growth.
+_Avoid_: Star velocity, trending score, star trend
+
+**Star Snapshot**:
+A point-in-time observation of a Tracked Repo's Star Count recorded during a Sync Run or manual refresh to build local historical growth data.
+_Avoid_: Star sample, star log, history row
+
 **Excluded Repo**:
 A starred GitHub repository or gist explicitly muted so automatic star synchronization skips it without unstarring it on GitHub.
 _Avoid_: Ignored repo, blacklisted repo, hidden repo

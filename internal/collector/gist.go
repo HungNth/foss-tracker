@@ -279,6 +279,11 @@ func (c *Client) doREST(ctx context.Context, path string, out any) (int, error) 
 		_ = resp.Body.Close()
 		if left, convErr := strconv.Atoi(resp.Header.Get("X-RateLimit-Remaining")); convErr == nil {
 			remaining = left
+			var resetUnix int64
+			if rawReset := strings.TrimSpace(resp.Header.Get("X-RateLimit-Reset")); rawReset != "" {
+				resetUnix, _ = strconv.ParseInt(rawReset, 10, 64)
+			}
+			c.recordRESTRateLimit(left, resetUnix)
 		}
 		if readErr != nil {
 			lastErr = readErr
