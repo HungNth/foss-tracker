@@ -65,9 +65,10 @@ type fakeGitHubHandler struct {
 	stars        []fakeStar
 	starsPerPage int
 	aliasErrors  map[string]string // fullName -> error message
-	readmes      map[string]string // lower(fullName) -> README content
-	batchDelay   time.Duration
-	requestCount atomic.Int32
+	readmes            map[string]string // lower(fullName) -> README content
+	batchDelay         time.Duration
+	starHistoryHandler http.HandlerFunc
+	requestCount       atomic.Int32
 }
 
 func newFakeGitHub() *fakeGitHubHandler {
@@ -186,6 +187,10 @@ func (f *fakeGitHubHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/gists/") {
 		f.serveGistREST(w, r)
+		return
+	}
+	if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/stargazers/history") && f.starHistoryHandler != nil {
+		f.starHistoryHandler(w, r)
 		return
 	}
 	var body struct {

@@ -382,9 +382,9 @@ type RepoSnapshotUpdate struct {
 	BranchCommit  *domain.DefaultBranchActivity
 	StaleRelease  bool
 	History       []domain.Update
-	GistPushedAt  string
-	GistFiles     []domain.GistFile
-	FetchedAt     time.Time
+	GistPushedAt string
+	GistFiles    []domain.GistFile
+	FetchedAt    time.Time
 }
 
 // ApplyRepoSnapshot persists a successful fetch for a Tracked Repo, including bootstrap Seen Marker and Update history.
@@ -396,10 +396,10 @@ func (s *Store) ApplyRepoSnapshot(up RepoSnapshotUpdate) (bool, error) {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var currentFullName, seenLabel, prevKind, prevLabel string
+	var currentFullName, seenLabel, prevKind, prevLabel, kind string
 	var bootstrapped int
-	if err := tx.QueryRow(`SELECT full_name, seen_label, bootstrapped, latest_kind, latest_label FROM tracked_repos WHERE id = ?`, up.RepoID).
-		Scan(&currentFullName, &seenLabel, &bootstrapped, &prevKind, &prevLabel); err != nil {
+	if err := tx.QueryRow(`SELECT full_name, seen_label, bootstrapped, latest_kind, latest_label, kind FROM tracked_repos WHERE id = ?`, up.RepoID).
+		Scan(&currentFullName, &seenLabel, &bootstrapped, &prevKind, &prevLabel, &kind); err != nil {
 		return false, err
 	}
 
@@ -531,6 +531,12 @@ func (s *Store) ApplyRepoSnapshot(up RepoSnapshotUpdate) (bool, error) {
 		  )
 	`, up.RepoID, up.RepoID, domain.MaxRepoUpdates); err != nil {
 		return false, err
+	}
+
+	if kind != string(domain.ItemGist) && !up.FetchedAt.IsZero() {
+		if _, err := tx.Exec(upsertStarSnapshotSQL, up.RepoID, fetchedStr, up.Stars); err != nil {
+			return false, err
+		}
 	}
 
 	if err := tx.Commit(); err != nil {

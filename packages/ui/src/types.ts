@@ -16,6 +16,7 @@ export type SortMode = "priority" | "recent" | "stars";
 export type SortOrder = "asc" | "desc";
 export type ErrorKind = "" | "not_found" | "fetch_error";
 export type Timeframe = "24h" | "7d" | "30d" | "all";
+export type StarGrowthSource = "local_snapshots" | "github_history" | "github_history_cached" | "unavailable";
 export type NotificationProvider = "telegram";
 export type NotificationDeliveryMode = "instant" | "digest";
 export type NotificationScopeMode = "all" | "filtered";
@@ -291,6 +292,34 @@ export interface FeedResponse {
   repos: TrackedRepo[];
 }
 
+export interface StarGrowthWindow {
+  delta: number | null;
+  percent: number | null;
+  baseline_at?: string;
+}
+
+export interface StarGrowthWindows {
+  d1: StarGrowthWindow;
+  d7: StarGrowthWindow;
+  d30: StarGrowthWindow;
+}
+
+export interface StarGrowthDay {
+  date: string;
+  delta: number;
+}
+
+export interface StarGrowthResponse {
+  repo_id: number;
+  current_stars: number;
+  source: StarGrowthSource;
+  fetched_at?: string;
+  as_of_date?: string;
+  earliest_snapshot_at?: string;
+  windows: StarGrowthWindows;
+  daily_series: StarGrowthDay[];
+}
+
 export interface AuthStatus {
   enabled: boolean;
   authenticated: boolean;
@@ -344,6 +373,7 @@ export interface RuntimeAdapter {
   readCachedFeed?: () => Promise<InitialSnapshot>;
   fetchFeed: (query?: FeedQuery) => Promise<FeedResponse>;
   fetchUpdates: (repoId: number) => Promise<Update[]>;
+  fetchStarGrowth: (repoId: number, options?: { force?: boolean }) => Promise<StarGrowthResponse>;
   fetchNotificationRepos: () => Promise<NotificationRepoOption[]>;
   triggerSync: () => Promise<SyncRun>;
   refreshRepo: (repoId: number) => Promise<TrackedRepo>;

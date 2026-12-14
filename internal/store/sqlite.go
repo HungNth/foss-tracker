@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/HungNth/foss-tracker/internal/domain"
 	_ "modernc.org/sqlite"
@@ -175,6 +176,19 @@ func (s *Store) migrate() error {
 			sent_at TEXT NOT NULL,
 			PRIMARY KEY (channel_id, repo_id, update_kind, update_label)
 		);`,
+		`CREATE TABLE IF NOT EXISTS repo_star_snapshots (
+			repo_id INTEGER NOT NULL REFERENCES tracked_repos(id) ON DELETE CASCADE,
+			captured_at TEXT NOT NULL,
+			stars INTEGER NOT NULL,
+			PRIMARY KEY (repo_id, captured_at)
+		);`,
+		`CREATE INDEX IF NOT EXISTS idx_repo_star_snapshots_repo_cap ON repo_star_snapshots(repo_id, captured_at DESC);`,
+		`CREATE TABLE IF NOT EXISTS repo_star_history_cache (
+			repo_id INTEGER PRIMARY KEY REFERENCES tracked_repos(id) ON DELETE CASCADE,
+			fetched_at TEXT NOT NULL,
+			as_of_date TEXT NOT NULL DEFAULT '',
+			daily_json TEXT NOT NULL
+		);`,
 		`INSERT OR IGNORE INTO groups (id, name, sort_order, color, description)
 			VALUES ('stars', 'GitHub Stars', 99, '#6b7280', 'Synced from GitHub Stars');`,
 		`INSERT OR IGNORE INTO settings (id, stars_enabled, stars_default_group, stars_default_priority, exclude_private, sync_interval_minutes)
@@ -201,7 +215,10 @@ func (s *Store) migrate() error {
 	if err := s.ensureHomepageSchema(); err != nil {
 		return err
 	}
-	return s.pruneAllRepoUpdates()
+	if err := s.pruneAllRepoUpdates(); err != nil {
+		return err
+	}
+	return s.CompactStarSnapshots(time.Now().UTC())
 }
 
 type columnMigration struct {

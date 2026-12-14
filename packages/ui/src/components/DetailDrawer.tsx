@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Ban, Bell, BellOff, Check, ChevronDown, Clock, Copy, ExternalLink, FileCode2, Globe, Pencil, RefreshCw, Trash2, X } from "lucide-react";
 import { renderSafeMarkdown } from "../markdown";
-import type { Group, NotificationChannel, Priority, RuntimeAdapter, TrackMode, TrackedRepo, Update } from "../types";
+import type { Group, NotificationChannel, Priority, RuntimeAdapter, StarGrowthResponse, TrackMode, TrackedRepo, Update } from "../types";
 import {
   channelRuleMatchesRepo,
   copyTextToClipboard,
@@ -20,6 +20,7 @@ import {
   safeHttpsUrl,
 } from "../utils";
 import { ConfirmDeleteRepoModal } from "./ConfirmDeleteRepoModal";
+import { StarGrowthCard } from "./StarGrowthCard";
 import { useBackdropDismiss } from "./useBackdropDismiss";
 import { useBodyScrollLock } from "./useBodyScrollLock";
 import { useOverlayPresence } from "./useOverlayPresence";
@@ -102,6 +103,9 @@ export function DetailDrawer({
 
   const [updates, setUpdates] = useState<Update[]>([]);
   const [loadingUpdates, setLoadingUpdates] = useState(true);
+  const [starGrowth, setStarGrowth] = useState<StarGrowthResponse | null>(null);
+  const [loadingStarGrowth, setLoadingStarGrowth] = useState(false);
+  const [starGrowthError, setStarGrowthError] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [groupId, setGroupId] = useState(displayRepo?.group ?? "");
@@ -253,6 +257,40 @@ export function DetailDrawer({
       active = false;
     };
   }, [adapter, open, activeRepoId]);
+
+  const activeRepoIsGist = displayRepo ? isGist(displayRepo) : false;
+
+  useEffect(() => {
+    if (!open || !activeRepoId || activeRepoIsGist) {
+      setStarGrowth(null);
+      setLoadingStarGrowth(false);
+      setStarGrowthError(false);
+      return;
+    }
+    let active = true;
+    setStarGrowth(null);
+    setLoadingStarGrowth(true);
+    setStarGrowthError(false);
+    adapter
+      .fetchStarGrowth(activeRepoId)
+      .then((res) => {
+        if (active) {
+          setStarGrowth(res);
+          setStarGrowthError(false);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setStarGrowthError(true);
+        }
+      })
+      .finally(() => {
+        if (active) setLoadingStarGrowth(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [adapter, open, activeRepoId, activeRepoIsGist]);
 
   const backdropHandlers = useBackdropDismiss(onClose);
 
@@ -414,6 +452,7 @@ export function DetailDrawer({
 
   const handleRefresh = async () => {
     const targetRepoId = displayRepo.id;
+    const targetIsGist = isGist(displayRepo);
     setBusy(true);
     setErrorMsg(null);
     try {
@@ -422,6 +461,25 @@ export function DetailDrawer({
       if (!isCurrentMounted(targetRepoId)) return;
       setUpdates(nextUpdates);
       onRepoUpdated(refreshed);
+      if (!targetIsGist) {
+        setLoadingStarGrowth(true);
+        setStarGrowthError(false);
+        try {
+          const nextGrowth = await adapter.fetchStarGrowth(targetRepoId, { force: true });
+          if (isCurrentMounted(targetRepoId)) {
+            setStarGrowth(nextGrowth);
+            setStarGrowthError(false);
+          }
+        } catch {
+          if (isCurrentMounted(targetRepoId)) {
+            setStarGrowthError(true);
+          }
+        } finally {
+          if (isCurrentMounted(targetRepoId)) {
+            setLoadingStarGrowth(false);
+          }
+        }
+      }
     } catch (err) {
       if (isCurrentMounted(targetRepoId)) {
         setErrorMsg(err instanceof Error ? err.message : "Refresh failed");
@@ -686,6 +744,15 @@ export function DetailDrawer({
               <span>Delete</span>
             </button>
           </div>
+
+          {!gist && (
+            <StarGrowthCard
+              growth={starGrowth}
+              loading={loadingStarGrowth}
+              error={starGrowthError}
+              now={now}
+            />
+          )}
 
           {/* Inline configuration form */}
           <form onSubmit={handleSave} className="space-y-3 rounded-xl border border-line bg-page p-3.5">

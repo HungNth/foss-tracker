@@ -526,4 +526,50 @@ describe("Ticket 09: Manifest V3 Extension Adapter & Background Cache", () => {
     expect(mem.localData.cached_feed).toBeUndefined();
     expect(mem.localData.cached_etag).toBeUndefined();
   });
+
+  it("fetchStarGrowth requests /api/repos/:id/star-growth (with ?force=1 when requested) and handles offline errors", async () => {
+    const mem = createMemoryStorage();
+    mem.syncData.serverUrl = "https://tracker.local";
+    mem.localData.apiToken = "secret-bearer";
+    mem.localData.cached_feed = JSON.parse(JSON.stringify(KNOWN_TOTALS_FEED));
+
+    const payload = {
+      repo_id: 1,
+      current_stars: 27500,
+      source: "github_history",
+      as_of_date: "2026-12-03",
+      windows: {
+        d1: { delta: 12, percent: 0.1 },
+        d7: { delta: 72, percent: 0.3 },
+        d30: { delta: 192, percent: 0.7 },
+      },
+      daily_series: [{ date: "2026-12-03", delta: 12 }],
+    };
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(payload), { status: 200, headers: { "Content-Type": "application/json" } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(payload), { status: 200, headers: { "Content-Type": "application/json" } }))
+      .mockRejectedValueOnce(new Error("Network error"));
+
+    const adapter = createExtensionAdapter({ storage: mem.storage, fetchFn: fetchMock });
+
+    const res = await adapter.fetchStarGrowth(1);
+    expect(res.source).toBe("github_history");
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "https://tracker.local/api/repos/1/star-growth",
+      expect.objectContaining({ headers: expect.objectContaining({ Authorization: "Bearer secret-bearer" }) })
+    );
+
+    await adapter.fetchStarGrowth(1, { force: true });
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "https://tracker.local/api/repos/1/star-growth?force=1",
+      expect.anything()
+    );
+
+    await expect(adapter.fetchStarGrowth(1)).rejects.toThrow("Network error");
+    expect(mem.localData.cached_feed).toBeDefined();
+  });
 });
